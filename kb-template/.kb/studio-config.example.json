@@ -1,0 +1,8 @@
+{
+  "workspaceRoot": "/path/to/your/studio-workspace",
+  "overrides": {
+    "example-existing-topic": {
+      "demo": "/path/to/your/code/example-demo-repo"
+    }
+  }
+}

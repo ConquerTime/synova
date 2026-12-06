@@ -1,0 +1,173 @@
+{
+  "version": 1,
+  "projects": [
+    {
+      "slug": "orion",
+      "title": "Orion 订单编排",
+      "strategy": "standard",
+      "mainFile": "self/projects/orion-project-walkthrough.md",
+      "overviewFile": "self/projects/index.md",
+      "aliases": [
+        "Orion"
+      ],
+      "sections": {
+        "pitch60": "60 秒",
+        "pitch2min": "两分钟主线稿",
+        "oneMin": "1 分钟精简版",
+        "hooks": "钩子",
+        "followups": "追问预案",
+        "boundaries": "诚实边界",
+        "modules": "分模块展开",
+        "cheatSheet": "速查卡",
+        "resume": "当前简历口径",
+        "crossFaq": "跨项目高频追问",
+        "dWarnings": "数字口径分层"
+      },
+      "deepDives": [
+        {
+          "id": "orion-inventory-deep",
+          "projectSlug": "orion",
+          "file": "self/projects/orion-inventory-sync.md",
+          "kind": "timed-h2",
+          "headingPattern": "^\\d+\\.",
+          "qaPattern": "\\*\\*([A-D]\\d+\\.[^*]+)\\*\\*\\s*\\n+([\\s\\S]*?)(?=\\n\\*\\*[A-D]\\d+\\.|\\n## |$)",
+          "title": "专题：库存同步",
+          "targetSeconds": 270
+        },
+        {
+          "id": "orion-dashboard-90s",
+          "projectSlug": "orion",
+          "file": "self/projects/orion-live-dashboard.md",
+          "kind": "single-quote",
+          "section": "90 秒主线",
+          "cardsSection": "四个展开点",
+          "cardsPattern": "\\*\\*([①②③④]\\s*[^*]+)\\*\\*\\s*\\n+([\\s\\S]*?)(?=\\n\\*\\*|$)",
+          "title": "专题：实时看板",
+          "targetSeconds": 90
+        },
+        {
+          "id": "orion-price-deep",
+          "projectSlug": "orion",
+          "file": "self/projects/orion-price-rules.md",
+          "kind": "h2-qa",
+          "headingPattern": "^[0-6]\\.",
+          "qaPattern": "\\*\\*(Q\\d+[：:][^*]+)\\*\\*\\s*\\n+([\\s\\S]*?)(?=\\n\\*\\*Q\\d+|\\n## |\\n---|$)",
+          "title": "专题：价格规则",
+          "targetSeconds": 240
+        }
+      ]
+    },
+    {
+      "slug": "nova",
+      "title": "Nova CLI 工具链",
+      "strategy": "oral",
+      "mainFile": "self/projects/nova-project-walkthrough.md",
+      "overviewFile": "self/projects/index.md",
+      "aliases": [
+        "Nova"
+      ],
+      "questionPrefixes": [
+        "Q-EX"
+      ],
+      "sections": {
+        "pitch60": "60 秒",
+        "oral": "面试口述角度",
+        "pitch2min": "两分钟主线稿",
+        "oneMin": "1 分钟精简版",
+        "hooks": "必埋的钩子",
+        "followups": "追问预案",
+        "boundaries": "诚实边界",
+        "closing": "一句话收尾",
+        "memory": "配置与插件",
+        "preview": "预览与发布",
+        "cheatSheet": "速查卡",
+        "resume": "当前简历口径",
+        "crossFaq": "跨项目高频追问",
+        "dWarnings": "数字口径分层"
+      }
+    },
+    {
+      "slug": "atlas",
+      "title": "Atlas 日志分析",
+      "strategy": "atlas",
+      "mainFile": "self/projects/atlas-platform-walkthrough.md",
+      "overviewFile": "self/projects/index.md",
+      "aliases": [
+        "Atlas"
+      ],
+      "sections": {
+        "pitch60": "60 秒",
+        "oral": "面试口述角度",
+        "pitch2min": "两分钟主线稿",
+        "oneMin": "1 分钟版",
+        "hooks": "必埋的钩子",
+        "followups": "追问预案",
+        "boundaries": "诚实边界",
+        "closing": "一句话收尾",
+        "deep": "分模块深挖弹药",
+        "cheatSheet": "速查卡",
+        "resume": "当前简历口径",
+        "crossFaq": "跨项目高频追问",
+        "dWarnings": "数字口径分层"
+      }
+    }
+  ],
+  "provenance": [
+    {
+      "id": "fx-orion-a-samples",
+      "projectSlug": "orion",
+      "pattern": "近 360 条",
+      "tier": "A",
+      "label": "A·简历口径",
+      "rule": "示例：近 360 条离线样本，由 260 + 90 两部分组成。"
+    },
+    {
+      "id": "fx-orion-a-split",
+      "projectSlug": "orion",
+      "pattern": "260 + 90",
+      "tier": "A",
+      "label": "A·简历口径",
+      "rule": "示例：260 + 90 条样本合计近 360 条。"
+    },
+    {
+      "id": "fx-nova-c-180",
+      "projectSlug": "nova",
+      "pattern": "180ms",
+      "tier": "C",
+      "label": "C·设计口径",
+      "rule": "示例：架构设计口径，非线上埋点。"
+    },
+    {
+      "id": "fx-atlas-d-old",
+      "projectSlug": "atlas",
+      "pattern": "4 秒",
+      "tier": "D",
+      "label": "D·旧版已删",
+      "rule": "示例：旧版口径，不得说简历里写了。"
+    }
+  ],
+  "knowledge": {
+    "defaultInterviewFile": "sources/interviews-ext/sample-interview-questions.md",
+    "excludeFiles": [
+      "sample-excluded-bank.md"
+    ],
+    "companyTags": [
+      "示例公司 A",
+      "示例公司 B"
+    ],
+    "helloAgentsMockFile": "sources/courses-books/sample-mock-questions.md",
+    "questionBankFile": "spaces/interview-sprints/sample-question-bank.md",
+    "cardIdMigrations": []
+  },
+  "standaloneScripts": [
+    {
+      "id": "example-intro-20s",
+      "projectSlug": "intro",
+      "title": "示例：三段式开场",
+      "targetSeconds": 20,
+      "file": "self/projects/index.md",
+      "section": "项目总览",
+      "variant": "60s"
+    }
+  ]
+}

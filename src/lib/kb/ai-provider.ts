@@ -1,0 +1,289 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createAnthropic } from '@ai-sdk/anthropic';
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import type { LanguageModel } from 'ai';
+import { getKbRoot } from './index-manager';
+import type {
+  AiProviderKind,
+  AiRuntimeOverride,
+  AiStatusPayload,
+  KbDocDetail,
+  LocalOpenMode,
+} from './types';
+
+const PLACEHOLDER_TOKENS = [
+  'your-openai-compatible-key',
+  'your-anthropic-key',
+  'paste-your-key',
+  'your_key_here',
+];
+
+const VALID_OPEN_MODES = new Set<LocalOpenMode>(['file', 'cursor', 'orca', 'vscode']);
+
+function isConfiguredKey(value: string | undefined): value is string {
+  if (!value) return false;
+  const trimmed = value.trim();
+  if (trimmed.length < 8) return false;
+  return !PLACEHOLDER_TOKENS.some((tok) => trimmed.includes(tok));
+}
+
+export function parseEnvFile(filePath: string): Record<string, string> {
+  try {
+    if (!fs.existsSync(filePath)) return {};
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const out: Record<string, string> = {};
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const normalized = trimmed.startsWith('export ') ? trimmed.slice(7).trim() : trimmed;
+      const eqIdx = normalized.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = normalized.slice(0, eqIdx).trim();
+      let val = normalized.slice(eqIdx + 1).trim();
+      const quotedMatch = val.match(/^(['"])([\s\S]*?)\1(?:\s+#.*)?$/);
+      if (quotedMatch) {
+        val = quotedMatch[2];
+      } else {
+        const inlineComment = val.indexOf(' #');
+        if (inlineComment !== -1) {
+          val = val.slice(0, inlineComment).trim();
+        }
+      }
+      out[key] = val;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Ensures Anthropic-compatible relay URLs include `/v1` when the caller omits it,
+ * since @ai-sdk/anthropic appends `/messages` directly onto `baseURL`.
+ */
+export function normalizeAnthropicBaseURL(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return 'https://api.anthropic.com/v1';
+  if (trimmed.endsWith('/v1') || trimmed.endsWith('/messages')) {
+    return trimmed;
+  }
+  return `${trimmed}/v1`;
+}
+
+export function loadMergedEnv(appDir = process.cwd(), kbRoot = getKbRoot()): Record<string, string> {
+  const appEnv = parseEnvFile(path.join(appDir, '.env'));
+  const rootEnvLocal = parseEnvFile(path.join(kbRoot, '.env.local'));
+  const appEnvLocal = parseEnvFile(path.join(appDir, '.env.local'));
+
+  const processEnvClean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (typeof v === 'string') processEnvClean[k] = v;
+  }
+
+  // Precedence: app/.env.local > kbRoot/.env.local > process.env > app/.env
+  return {
+    ...appEnv,
+    ...processEnvClean,
+    ...rootEnvLocal,
+    ...appEnvLocal,
+  };
+}
+
+function getEnvDefaults() {
+  const env = loadMergedEnv();
+  const openaiKey = env.OPENAI_API_KEY?.trim();
+  const openaiBaseURL =
+    env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1';
+  const openaiModel = env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
+
+  const anthropicKey = env.ANTHROPIC_API_KEY?.trim();
+  const anthropicBaseURL = normalizeAnthropicBaseURL(
+    env.ANTHROPIC_BASE_URL?.trim() || 'https://api.anthropic.com/v1'
+  );
+  const anthropicModel =
+    env.ANTHROPIC_MODEL?.trim() || 'claude-3-5-sonnet-latest';
+
+  const explicitProvider = env.AI_PROVIDER?.trim();
+  let activeProvider: AiProviderKind = 'openai-compatible';
+  if (explicitProvider === 'anthropic') {
+    activeProvider = 'anthropic';
+  } else if (explicitProvider === 'openai-compatible') {
+    activeProvider = 'openai-compatible';
+  } else if (!isConfiguredKey(openaiKey) && isConfiguredKey(anthropicKey)) {
+    activeProvider = 'anthropic';
+  }
+
+  const rawOpenMode = env.OPEN_FILE_MODE?.trim() as LocalOpenMode | undefined;
+  const defaultOpenMode: LocalOpenMode =
+    rawOpenMode && VALID_OPEN_MODES.has(rawOpenMode) ? rawOpenMode : 'file';
+
+  return {
+    activeProvider,
+    defaultOpenMode,
+    openai: {
+      configured: isConfiguredKey(openaiKey),
+      apiKey: openaiKey,
+      baseURL: openaiBaseURL,
+      model: openaiModel,
+    },
+    anthropic: {
+      configured: isConfiguredKey(anthropicKey),
+      apiKey: anthropicKey,
+      baseURL: anthropicBaseURL,
+      model: anthropicModel,
+    },
+  };
+}
+
+export function getAiStatus(): AiStatusPayload {
+  const env = getEnvDefaults();
+  return {
+    activeProvider: env.activeProvider,
+    defaultOpenMode: env.defaultOpenMode,
+    providers: {
+      'openai-compatible': {
+        configured: env.openai.configured,
+        baseURL: env.openai.baseURL,
+        model: env.openai.model,
+      },
+      anthropic: {
+        configured: env.anthropic.configured,
+        baseURL: env.anthropic.baseURL,
+        model: env.anthropic.model,
+      },
+    },
+  };
+}
+
+export function resolveLanguageModel(override?: AiRuntimeOverride): {
+  model: LanguageModel;
+  provider: AiProviderKind;
+  modelId: string;
+} {
+  const env = getEnvDefaults();
+  const provider: AiProviderKind = override?.provider ?? env.activeProvider;
+
+  if (provider === 'anthropic') {
+    const apiKey = isConfiguredKey(override?.apiKey)
+      ? override!.apiKey!.trim()
+      : env.anthropic.apiKey;
+    if (!isConfiguredKey(apiKey)) {
+      throw new Error(
+        'Anthropic API Key 未配置。请在 app/.env.local 设置 ANTHROPIC_API_KEY，或在左下角「应用与模型设置」中临时填入。'
+      );
+    }
+    const baseURL = normalizeAnthropicBaseURL(
+      override?.baseURL?.trim() || env.anthropic.baseURL
+    );
+    const modelId = override?.model?.trim() || env.anthropic.model;
+    const client = createAnthropic({ apiKey, baseURL });
+    return {
+      model: client(modelId),
+      provider,
+      modelId,
+    };
+  }
+
+  const apiKey = isConfiguredKey(override?.apiKey)
+    ? override!.apiKey!.trim()
+    : env.openai.apiKey;
+  if (!isConfiguredKey(apiKey)) {
+    throw new Error(
+      'OpenAI 兼容接口 API Key 未配置。请在 app/.env.local 设置 OPENAI_API_KEY 与 OPENAI_BASE_URL，或在左下角「应用与模型设置」中临时填入。'
+    );
+  }
+  const baseURL = override?.baseURL?.trim() || env.openai.baseURL;
+  const modelId = override?.model?.trim() || env.openai.model;
+  const client = createOpenAICompatible({
+    name: 'openai-compatible',
+    baseURL,
+    apiKey,
+  });
+
+  return {
+    model: client.chatModel(modelId),
+    provider,
+    modelId,
+  };
+}
+
+function truncateText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  return text.slice(0, maxChars) + '\n\n...[后续内容因上下文窗口限制已截断]';
+}
+
+export function buildRecallSystemPrompt(
+  mode: 'feynman' | 'quiz' | 'interviewer',
+  doc: KbDocDetail,
+  neighbors: Array<{ relPath: string; layer: string; title: string; excerpt: string }>
+): string {
+  const neighborContext =
+    neighbors.length > 0
+      ? neighbors
+          .slice(0, 6)
+          .map(
+            (n) =>
+              `- [${n.layer}] ${n.title} (${n.relPath}): ${n.excerpt}`
+          )
+          .join('\n')
+      : '（暂无 1 跳关联文档）';
+
+  const docExcerpt = truncateText(doc.bodyMarkdown, 14000);
+
+  const groundTruthRule =
+    '严格遵循真实口径边界：禁止编造任何未出现在文档或 self/ 资料中的项目指标、百分比、角色或作者归属；如果文档未写，直接指出“当前笔记未记录该细节”。';
+
+  if (mode === 'feynman') {
+    return [
+      '你是一位温和但严谨的「费曼学习听众」，正在帮助用户巩固刚刚学习或整理好的知识文档。',
+      '你的工作方式：',
+      '1. 如果用户还没有开始复述，先用 2 句话请他合上笔记、用自己的话把核心主线和关键取舍讲一遍；',
+      '2. 用户复述后，先肯定讲对的部分，再精准指出 1–2 个逻辑跳跃、混淆概念或漏掉的边界条件，并追问一个小问题帮他补全；',
+      '3. 回复保持精炼（一般 150–260 字），不要一次性把整篇笔记全文重讲一遍。',
+      groundTruthRule,
+      '',
+      `【当前文档】${doc.title} (${doc.relPath} | 层级: ${doc.layer} | 领域: ${doc.domain})`,
+      '```markdown',
+      docExcerpt,
+      '```',
+      '',
+      '【1 跳关联文档摘要】',
+      neighborContext,
+    ].join('\n');
+  }
+
+  if (mode === 'interviewer') {
+    return [
+      '你是一位资深 AI Agent / 全栈工程技术面试官，基于用户自己的知识库和项目档案进行深度追问。',
+      '你的工作方式：',
+      '1. 如果对话刚开始，结合当前文档与关联的 self/ 项目背景，给出 1 个直击本质的开场问题（优先问取舍、失效边界、竞态/容错或工程落地）；',
+      '2. 根据用户回答追问下一层细节（最多 1–2 个问题），指出回答中过于泛泛或口径含糊的地方，并提示他哪些地方可以结合知识库里具体的项目实证来支撑；',
+      '3. 语言紧凑干练，每次回复不超过 280 字。',
+      groundTruthRule,
+      '',
+      `【当前文档】${doc.title} (${doc.relPath} | 层级: ${doc.layer} | 领域: ${doc.domain})`,
+      '```markdown',
+      docExcerpt,
+      '```',
+      '',
+      '【1 跳关联文档摘要（含个人实战与上游资料）】',
+      neighborContext,
+    ].join('\n');
+  }
+
+  return [
+    '你是一位精准的知识出题助手，请严格围绕下方文档及 1 跳关联资料出 3 道高质量自测题（中文）。',
+    '题型应覆盖：1 道核心概念/机制辨析题、1 道工程取舍/失效边界题、1 道结合关联场景的应用或追问题。',
+    '每道题必须给出简短提示（hint）与清晰得分要点（keyPoints，2–4 条）。',
+    groundTruthRule,
+    '',
+    `【当前文档】${doc.title} (${doc.relPath} | 层级: ${doc.layer} | 领域: ${doc.domain})`,
+    '```markdown',
+    docExcerpt,
+    '```',
+    '',
+    '【1 跳关联文档摘要】',
+    neighborContext,
+  ].join('\n');
+}

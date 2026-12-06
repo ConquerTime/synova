@@ -1,0 +1,15 @@
+# App 与依赖（由公开仓 bootstrap 安装，独立升级）
+app/
+node_modules/
+
+# 本机环境与密钥
+.env.local
+.env
+
+# Companion App 本地状态（复习记录、AI 会话等）；默认不入库，保留示例配置
+.kb/*
+!.kb/*.example.json
+
+# 系统文件
+.DS_Store
+*.log

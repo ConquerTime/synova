@@ -1,0 +1,323 @@
+'use client';
+
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { formatClientError, OPEN_MODE_META } from '@/lib/kb/ui-meta';
+import { setReadingRouteKbRoot } from '@/lib/kb/reading-route';
+import type { KbSettingsPayload, KbSettingsRequest, KbSettingsResponse } from '@/lib/kb/kb-settings-types';
+import type {
+  AiRuntimeOverride,
+  AiStatusPayload,
+  DocStatus,
+  FsrsRatingKey,
+  KbCorpusResponse,
+  LocalOpenMode,
+} from '@/lib/kb/types';
+
+const AI_CONFIG_STORAGE_KEY = 'second-brain-ai-config-v1';
+const OPEN_MODE_STORAGE_KEY = 'second-brain-open-mode-v1';
+const VALID_OPEN_MODES = new Set<LocalOpenMode>(['file', 'cursor', 'orca', 'vscode']);
+
+interface KbContextValue {
+  corpus: KbCorpusResponse | null;
+  loading: boolean;
+  error: string;
+  sseConnected: boolean;
+  syncNotice: string;
+  aiStatus: AiStatusPayload | null;
+  aiStatusError: string;
+  refreshAiStatus: () => Promise<void>;
+  aiOverride: AiRuntimeOverride;
+  setAiOverride: (next: AiRuntimeOverride) => void;
+  openMode: LocalOpenMode;
+  setOpenMode: (mode: LocalOpenMode) => void;
+  paletteOpen: boolean;
+  setPaletteOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  settingsOpen: boolean;
+  setSettingsOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  refreshCorpus: (notice?: string) => Promise<void>;
+  kbSettings: KbSettingsPayload | null;
+  kbSettingsError: string;
+  refreshKbSettings: () => Promise<void>;
+  setKbRoot: (input: KbSettingsRequest) => Promise<KbSettingsPayload>;
+  rateDoc: (docId: string, rating: FsrsRatingKey, note?: string) => Promise<void>;
+  setDocStatus: (docId: string, status: DocStatus) => Promise<void>;
+  openLocalFile: (
+    relPath: string,
+    options?: { reveal?: boolean; mode?: LocalOpenMode } | boolean
+  ) => Promise<void>;
+}
+
+const KbContext = createContext<KbContextValue | null>(null);
+
+export function KbProvider({ children }: { children: React.ReactNode }) {
+  const [corpus, setCorpus] = useState<KbCorpusResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [sseConnected, setSseConnected] = useState(false);
+  const [syncNotice, setSyncNotice] = useState('');
+  const [aiStatus, setAiStatus] = useState<AiStatusPayload | null>(null);
+  const [aiStatusError, setAiStatusError] = useState('');
+  const [aiOverride, setAiOverrideState] = useState<AiRuntimeOverride>({});
+  const [openMode, setOpenModeState] = useState<LocalOpenMode>('file');
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [kbSettings, setKbSettings] = useState<KbSettingsPayload | null>(null);
+  const [kbSettingsError, setKbSettingsError] = useState('');
+
+  const flashNotice = useCallback((msg: string) => {
+    setSyncNotice(msg);
+    window.setTimeout(() => {
+      setSyncNotice((curr) => (curr === msg ? '' : curr));
+    }, 3500);
+  }, []);
+
+  const refreshCorpus = useCallback(
+    async (notice?: string) => {
+      try {
+        const res = await fetch('/api/kb', { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as KbCorpusResponse;
+        setCorpus(data);
+        setReadingRouteKbRoot(data.kbRoot);
+        setError('');
+        if (notice) flashNotice(notice);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '加载知识库失败');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [flashNotice]
+  );
+
+  const refreshKbSettings = useCallback(async () => {
+    try {
+      const res = await fetch('/api/settings/kb', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as KbSettingsPayload;
+      setKbSettings(data);
+      if (data.kbRoot) setReadingRouteKbRoot(data.kbRoot);
+      setKbSettingsError('');
+    } catch (err) {
+      setKbSettingsError(err instanceof Error ? err.message : '加载知识库设置失败');
+    }
+  }, []);
+
+  const setKbRoot = useCallback(async (input: KbSettingsRequest) => {
+    const res = await fetch('/api/settings/kb', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = (await res.json().catch(() => ({}))) as KbSettingsResponse;
+    if (!res.ok || 'error' in data) {
+      const message = 'error' in data ? data.message : `HTTP ${res.status}`;
+      throw new Error(message);
+    }
+    setKbSettings(data.settings);
+    setKbSettingsError('');
+    return data.settings;
+  }, []);
+
+  const refreshAiStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/ai/status', { cache: 'no-store' });
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        const rawText = await res.text().catch(() => '');
+        setAiStatus(null);
+        setAiStatusError(
+          formatClientError(rawText || `AI 状态接口异常 (HTTP ${res.status})`)
+        );
+        return;
+      }
+      const data = (await res.json()) as AiStatusPayload;
+      setAiStatus(data);
+      setAiStatusError('');
+
+      try {
+        const storedMode = window.localStorage.getItem(OPEN_MODE_STORAGE_KEY);
+        if (!storedMode && data.defaultOpenMode && VALID_OPEN_MODES.has(data.defaultOpenMode)) {
+          setOpenModeState(data.defaultOpenMode);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    } catch (err) {
+      setAiStatus(null);
+      setAiStatusError(formatClientError(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(AI_CONFIG_STORAGE_KEY);
+      if (raw) {
+        setAiOverrideState(JSON.parse(raw) as AiRuntimeOverride);
+      }
+      const storedMode = window.localStorage.getItem(OPEN_MODE_STORAGE_KEY);
+      if (storedMode && VALID_OPEN_MODES.has(storedMode as LocalOpenMode)) {
+        setOpenModeState(storedMode as LocalOpenMode);
+      }
+    } catch {
+      // ignore invalid stored JSON
+    }
+    void refreshCorpus();
+    void refreshAiStatus();
+    void refreshKbSettings();
+  }, [refreshCorpus, refreshAiStatus, refreshKbSettings]);
+
+  const setAiOverride = useCallback((next: AiRuntimeOverride) => {
+    setAiOverrideState(next);
+    try {
+      window.localStorage.setItem(AI_CONFIG_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
+  const setOpenMode = useCallback((mode: LocalOpenMode) => {
+    setOpenModeState(mode);
+    try {
+      window.localStorage.setItem(OPEN_MODE_STORAGE_KEY, mode);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
+  // Live SSE sync on .md edits
+  useEffect(() => {
+    const es = new EventSource('/api/events');
+    es.onopen = () => setSseConnected(true);
+    es.onerror = () => setSseConnected(false);
+    es.onmessage = (evt) => {
+      try {
+        const msg = JSON.parse(evt.data) as { type: string; file?: string };
+        if (msg.type === 'connected') {
+          setSseConnected(true);
+        } else if (msg.type === 'kb-updated') {
+          void refreshCorpus(`已同步更新：${msg.file ?? 'Markdown'}`);
+        } else if (msg.type === 'kb-switched') {
+          window.location.assign('/');
+        }
+      } catch {
+        // ignore heartbeat comments
+      }
+    };
+    return () => {
+      es.close();
+      setSseConnected(false);
+    };
+  }, [refreshCorpus]);
+
+  // Global Cmd/Ctrl+K shortcut for instant search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const rateDoc = useCallback(
+    async (docId: string, rating: FsrsRatingKey, note?: string) => {
+      const res = await fetch('/api/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'rate', docId, rating, note }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || '更新复习记录失败');
+      }
+      await refreshCorpus();
+    },
+    [refreshCorpus]
+  );
+
+  const setDocStatus = useCallback(
+    async (docId: string, status: DocStatus) => {
+      const res = await fetch('/api/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'status', docId, status }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || '更新文档状态失败');
+      }
+      await refreshCorpus('已更新消化阶段');
+    },
+    [refreshCorpus]
+  );
+
+  const openLocalFile = useCallback(
+    async (
+      relPath: string,
+      options?: { reveal?: boolean; mode?: LocalOpenMode } | boolean
+    ) => {
+      const reveal = typeof options === 'boolean' ? options : Boolean(options?.reveal);
+      const effectiveMode =
+        typeof options === 'object' && options?.mode ? options.mode : openMode;
+
+      const res = await fetch('/api/open-file', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ relPath, reveal, mode: effectiveMode }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        flashNotice(data.error || '本地打开失败');
+        return;
+      }
+      if (reveal) {
+        flashNotice('已在 Finder 中定位文件');
+      } else {
+        flashNotice(`已通过 ${OPEN_MODE_META[effectiveMode].shortLabel} 打开原文件`);
+      }
+    },
+    [flashNotice, openMode]
+  );
+
+  return (
+    <KbContext.Provider
+      value={{
+        corpus,
+        loading,
+        error,
+        sseConnected,
+        syncNotice,
+        aiStatus,
+        aiStatusError,
+        refreshAiStatus,
+        aiOverride,
+        setAiOverride,
+        openMode,
+        setOpenMode,
+        paletteOpen,
+        setPaletteOpen,
+        settingsOpen,
+        setSettingsOpen,
+        refreshCorpus,
+        kbSettings,
+        kbSettingsError,
+        refreshKbSettings,
+        setKbRoot,
+        rateDoc,
+        setDocStatus,
+        openLocalFile,
+      }}
+    >
+      {children}
+    </KbContext.Provider>
+  );
+}
+
+export function useKb(): KbContextValue {
+  const ctx = useContext(KbContext);
+  if (!ctx) throw new Error('useKb must be used inside KbProvider');
+  return ctx;
+}

@@ -1,0 +1,27 @@
+.DS_Store
+*.log
+
+# Companion App build & local runtime artifacts
+app/node_modules/
+app/.next/
+app/out/
+app/.env.local
+app/.env
+app/next-env.d.ts
+app/tsconfig.tsbuildinfo
+
+# Sidecar transient / local credential files (keep .kb/review-state.json, .kb/interview-*, and .kb/studio-*.example.json tracked!)
+.kb/*.tmp
+.kb/interview-sessions/*.tmp
+.kb/studio-sessions/*.tmp
+.kb/ai-config.local.json
+.kb/studio-*.local.json
+
+# Flat public repo (App at repo root); keep .kb/ tracked in this private repo
+node_modules/
+.next/
+out/
+.env.local
+.env
+next-env.d.ts
+tsconfig.tsbuildinfo

@@ -1,0 +1,205 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createEmptyCard, fsrs, Rating, State, type Card, type Grade } from 'ts-fsrs';
+import type {
+  DocReviewRecord,
+  DocStatus,
+  FsrsRatingKey,
+  MasteryLevel,
+  ReviewStateFile,
+} from './types';
+
+const scheduler = fsrs({ enable_short_term: false });
+
+const RATING_MAP: Record<FsrsRatingKey, Grade> = {
+  again: Rating.Again,
+  hard: Rating.Hard,
+  good: Rating.Good,
+  easy: Rating.Easy,
+};
+
+function ratingToMastery(rating: FsrsRatingKey): MasteryLevel {
+  switch (rating) {
+    case 'again':
+      return 'gap';
+    case 'hard':
+      return 'partial';
+    case 'good':
+    case 'easy':
+      return 'strong';
+  }
+}
+
+function serializeCard(card: Card): DocReviewRecord['fsrsCard'] {
+  return {
+    due: card.due.toISOString(),
+    stability: card.stability,
+    difficulty: card.difficulty,
+    scheduled_days: card.scheduled_days,
+    reps: card.reps,
+    lapses: card.lapses,
+    learning_steps: card.learning_steps,
+    state: card.state,
+    last_review: card.last_review ? card.last_review.toISOString() : undefined,
+  };
+}
+
+function deserializeCard(raw: DocReviewRecord['fsrsCard']): Card {
+  return {
+    due: new Date(raw.due),
+    stability: raw.stability,
+    difficulty: raw.difficulty,
+    scheduled_days: raw.scheduled_days,
+    reps: raw.reps,
+    lapses: raw.lapses,
+    learning_steps: raw.learning_steps ?? 0,
+    state: (raw.state as State) ?? State.New,
+    last_review: raw.last_review ? new Date(raw.last_review) : undefined,
+  };
+}
+
+export function todayYmd(now = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
+export class ReviewStore {
+  private kbDir: string;
+  private stateFile: string;
+
+  constructor(kbRoot: string) {
+    this.kbDir = path.join(kbRoot, '.kb');
+    this.stateFile = path.join(this.kbDir, 'review-state.json');
+    fs.mkdirSync(this.kbDir, { recursive: true });
+    fs.mkdirSync(path.join(this.kbDir, 'ai-sessions'), { recursive: true });
+  }
+
+  private writeAtomic(data: ReviewStateFile): void {
+    const tmp = `${this.stateFile}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, this.stateFile);
+  }
+
+  loadState(): ReviewStateFile {
+    if (!fs.existsSync(this.stateFile)) {
+      const initial: ReviewStateFile = {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        docs: {},
+      };
+      this.writeAtomic(initial);
+      return initial;
+    }
+
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')) as Partial<ReviewStateFile>;
+      return {
+        version: parsed.version ?? 1,
+        updatedAt: parsed.updatedAt ?? new Date().toISOString(),
+        docs: parsed.docs ?? {},
+      };
+    } catch {
+      const backup = `${this.stateFile}.corrupt-${Date.now()}`;
+      fs.copyFileSync(this.stateFile, backup);
+      const recovered: ReviewStateFile = {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        docs: {},
+      };
+      this.writeAtomic(recovered);
+      return recovered;
+    }
+  }
+
+  rateDocument(
+    docId: string,
+    rating: FsrsRatingKey,
+    note?: string,
+    now = new Date()
+  ): { record: DocReviewRecord; state: ReviewStateFile } {
+    const state = this.loadState();
+    const prev = state.docs[docId];
+    const baseCard = prev?.fsrsCard ? deserializeCard(prev.fsrsCard) : createEmptyCard(now);
+    const outcome = scheduler.next(baseCard, now, RATING_MAP[rating]);
+    const nextCard = outcome.card;
+    const dueAt = nextCard.due.toISOString();
+    const dueDate = dueAt.slice(0, 10);
+    const mastery = ratingToMastery(rating);
+    const streak = rating === 'again' ? 0 : (prev?.streak ?? 0) + 1;
+
+    const cleanNote = note?.trim();
+    const nextLogs = [
+      ...(prev?.logs ?? []),
+      {
+        timestamp: now.toISOString(),
+        rating,
+        ...(cleanNote ? { note: cleanNote } : {}),
+        scheduledDays: nextCard.scheduled_days,
+      },
+    ].slice(-30);
+
+    const record: DocReviewRecord = {
+      docId,
+      mastery,
+      statusOverride: prev?.statusOverride,
+      dueDate,
+      dueAt,
+      lastReviewedAt: now.toISOString(),
+      reviewCount: (prev?.reviewCount ?? 0) + 1,
+      streak,
+      fsrsCard: serializeCard(nextCard),
+      logs: nextLogs,
+    };
+
+    state.docs[docId] = record;
+    state.updatedAt = now.toISOString();
+    this.writeAtomic(state);
+    return { record, state };
+  }
+
+  setStatusOverride(
+    docId: string,
+    status: DocStatus,
+    now = new Date()
+  ): { record: DocReviewRecord; state: ReviewStateFile } {
+    const state = this.loadState();
+    const prev = state.docs[docId];
+    const baseCard = prev?.fsrsCard ? deserializeCard(prev.fsrsCard) : createEmptyCard(now);
+
+    const record: DocReviewRecord = prev
+      ? { ...prev, statusOverride: status }
+      : {
+          docId,
+          mastery: 'untested',
+          statusOverride: status,
+          dueDate: todayYmd(now),
+          dueAt: now.toISOString(),
+          reviewCount: 0,
+          streak: 0,
+          fsrsCard: serializeCard(baseCard),
+          logs: [],
+        };
+
+    state.docs[docId] = record;
+    state.updatedAt = now.toISOString();
+    this.writeAtomic(state);
+    return { record, state };
+  }
+
+  getDueDocIds(allDocIds: string[], state: ReviewStateFile, now = new Date()): string[] {
+    const today = todayYmd(now);
+    const due: Array<{ id: string; priority: number; dueDate: string }> = [];
+
+    for (const docId of allDocIds) {
+      const rec = state.docs[docId];
+      if (!rec) continue;
+      if (rec.mastery === 'gap') {
+        due.push({ id: docId, priority: 0, dueDate: rec.dueDate });
+      } else if (rec.dueDate <= today) {
+        due.push({ id: docId, priority: rec.mastery === 'partial' ? 1 : 2, dueDate: rec.dueDate });
+      }
+    }
+
+    due.sort((a, b) => a.priority - b.priority || a.dueDate.localeCompare(b.dueDate));
+    return due.map((item) => item.id);
+  }
+}

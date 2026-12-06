@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "blocked_terms": [
+    "EXAMPLE_CORP_NAME",
+    "internal-project-codename",
+    "corp-intranet.example.local",
+    "PLACEHOLDER_TEAMMATE_NAME"
+  ],
+  "alias_map": {
+    "internal-project-codename": "某个核心调度系统",
+    "EXAMPLE_CORP_NAME": "某大型工程团队",
+    "exact-internal-metric-placeholder": "泛化量级表达（如十万级日活）"
+  },
+  "sensitive_patterns": [
+    {
+      "id": "internal-url",
+      "label": "内网域名或私有地址",
+      "pattern": "https?://[a-z0-9.-]+\\.(internal|corp|local)\\b",
+      "flags": "i",
+      "severity": "block"
+    },
+    {
+      "id": "token-prefix",
+      "label": "密钥或 Token 前缀",
+      "pattern": "\\b(sk|ak|ghp|xoxb)-[A-Za-z0-9_-]{8,}\\b",
+      "flags": "",
+      "severity": "block"
+    },
+    {
+      "id": "ticket-id",
+      "label": "内部工单号占位格式",
+      "pattern": "\\b(JIRA|INC|OPS)-[0-9]{3,}\\b",
+      "flags": "",
+      "severity": "warn"
+    }
+  ],
+  "project_policies": {
+    "self/projects/example-restricted-project.md": {
+      "policy": "forbid",
+      "reason": "示例：尚未完成脱敏评审的内部项目，禁止对外发布"
+    },
+    "self/projects/example-architecture-project.md": {
+      "policy": "abstract_only",
+      "reason": "示例：仅允许公开抽象架构模式与泛化趋势，禁止暴露内部代号与精确业务指标"
+    },
+    "self/projects/example-public-demo.md": {
+      "policy": "public",
+      "reason": "示例：完全脱敏或公开技术验证项目，可直接引用"
+    }
+  }
+}
