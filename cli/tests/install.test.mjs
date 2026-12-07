@@ -50,6 +50,20 @@ test('installs a runtime tarball atomically and reuses it without --force', asyn
   assert.equal(fs.existsSync(path.join(forced.dir, 'server.js')), true);
 });
 
+test('stale temp directories from interrupted installs are cleaned up', async () => {
+  const { home } = await runtimeHome();
+  const runtimeRoot = path.join(home, 'runtime');
+  const orphan = path.join(runtimeRoot, '.tmp-interrupted');
+  fs.mkdirSync(orphan, { recursive: true });
+  fs.writeFileSync(path.join(orphan, 'partial.bin'), 'partial');
+
+  const { tarball } = await makeRuntimeTarball({ version: '1.0.0' });
+  const result = await installFromTarball(tarball, { homeDir: home });
+  assert.equal(result.installed, true);
+  assert.equal(fs.existsSync(orphan), false);
+  assert.equal(fs.existsSync(path.join(result.dir, 'server.js')), true);
+});
+
 test('failed extraction leaves no target or temp directory behind', async () => {
   const { home } = await runtimeHome();
   const { tarball } = await makeRuntimeTarball({ withServer: false });

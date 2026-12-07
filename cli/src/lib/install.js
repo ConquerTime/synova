@@ -149,8 +149,36 @@ export async function installFromTarball(
     path.join(runtimeRoot, '.install.lock'),
     lockOptions
   );
+
   let tmpDir = null;
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (tmpDir) {
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // best effort cleanup
+      }
+      tmpDir = null;
+    }
+    releaseLock();
+  };
+  const onSignal = (signal) => {
+    cleanup();
+    process.exit(signal === 'SIGINT' ? 130 : 143);
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+
   try {
+    // We hold the install lock, so leftover temp dirs belong to interrupted runs.
+    for (const entry of fs.readdirSync(runtimeRoot)) {
+      if (entry.startsWith('.tmp-')) {
+        fs.rmSync(path.join(runtimeRoot, entry), { recursive: true, force: true });
+      }
+    }
     tmpDir = fs.mkdtempSync(path.join(runtimeRoot, '.tmp-'));
     await extractRuntimePackage(resolvedTarball, tmpDir);
 
@@ -233,14 +261,9 @@ export async function installFromTarball(
 
     return { version, dir: targetDir, installed: true, integrity: computedIntegrity };
   } finally {
-    if (tmpDir) {
-      try {
-        fs.rmSync(tmpDir, { recursive: true, force: true });
-      } catch {
-        // best effort cleanup
-      }
-    }
-    releaseLock();
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
+    cleanup();
   }
 }
 
