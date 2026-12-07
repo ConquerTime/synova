@@ -75,7 +75,8 @@ test('Node version check accepts an injectable version string', () => {
 test('bin blocks Node < 24 before loading any command', async () => {
   const script =
     "Object.defineProperty(process.versions,'node',{value:'22.19.0'});" +
-    'await import(process.env.SYNOVA_CLI_BIN);';
+    "const { pathToFileURL } = await import('node:url');" +
+    'await import(pathToFileURL(process.env.SYNOVA_CLI_BIN).href);';
   const result = await new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
