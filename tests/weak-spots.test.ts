@@ -440,6 +440,53 @@ test('in-place mermaid edits keep the exact-key spot instead of dropping it as d
   assert.equal(result.drifted.length, 0);
 });
 
+test('deleting an earlier diagram lets the surviving fingerprint win the shifted index', () => {
+  const original = parseMarkdownDoc(
+    '/tmp/kb/wiki/demo/groups.md',
+    '/tmp/kb',
+    GROUP_DOC,
+    1733000000000
+  );
+  const deleted = parseMarkdownDoc(
+    '/tmp/kb/wiki/demo/groups.md',
+    '/tmp/kb',
+    GROUP_DOC.replace('```mermaid\nflowchart LR\n  A --> B\n```\n\n', ''),
+    1733000000001
+  );
+  assert.equal(deleted.mermaidBlocks.length, 1);
+  assert.equal(deleted.mermaidBlocks[0].weakSpotKey, 'mermaid:有正文:0');
+
+  const staleDeleted = weakSpot({
+    key: 'mermaid:有正文:0',
+    kind: 'mermaid',
+    anchorId: '有正文',
+    titleSnapshot: '第一张图',
+    fingerprint: original.mermaidBlocks[0].fingerprint,
+  });
+  const surviving = weakSpot({
+    key: 'mermaid:有正文:1',
+    kind: 'mermaid',
+    anchorId: '有正文',
+    titleSnapshot: '第二张图',
+    fingerprint: original.mermaidBlocks[1].fingerprint,
+  });
+
+  // 已删除图的旧记录排在前面，也不能抢先占用平移到 index 0 的存活图。
+  const result = reconcileWeakSpots(
+    deleted.headingGroups,
+    deleted.mermaidBlocks,
+    { [staleDeleted.key]: staleDeleted, [surviving.key]: surviving }
+  );
+
+  assert.equal(result.matched.length, 1);
+  assert.equal(result.matched[0].key, 'mermaid:有正文:1');
+  assert.equal(result.matched[0].currentKey, 'mermaid:有正文:0');
+  assert.deepEqual(
+    result.drifted.map((item) => item.key),
+    ['mermaid:有正文:0']
+  );
+});
+
 test('reconciliation reserves each target so two records never bind the same section', () => {
   const doc = parseMarkdownDoc(
     '/tmp/kb/wiki/demo/groups.md',

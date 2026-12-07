@@ -57,34 +57,34 @@ function fallbackHeadingGroup(
   return claimed.has(candidates[0].key) ? null : candidates[0];
 }
 
-function matchMermaidBlock(
+function exactMermaidBlock(
   record: WeakSpotRecord,
   blocks: MermaidBlock[]
 ): MermaidBlock | null {
-  const exact = blocks.find((block) => block.weakSpotKey === record.key);
-  if (!record.fingerprint) return exact ?? null;
-  if (exact && exact.fingerprint === record.fingerprint) return exact;
-
-  // 同 H2 下插入/删除更早的图会让 localIndex 平移，旧内容会出现在另一个 key。
-  // 若旧指纹在文档中唯一存在，则优先跟随内容；否则视为当前图原位编辑，保留精确 key。
-  const fingerprintMatches = blocks.filter(
-    (block) => block.fingerprint === record.fingerprint
-  );
-  if (fingerprintMatches.length === 1) return fingerprintMatches[0];
-  return exact ?? null;
+  return blocks.find((block) => block.weakSpotKey === record.key) ?? null;
 }
 
-function fallbackMermaidBlock(
+/** Tier A：精确 key 且内容指纹一致。 */
+function exactMermaidBlockWithFingerprint(
   record: WeakSpotRecord,
-  blocks: MermaidBlock[],
-  claimed: ReadonlySet<string>
+  blocks: MermaidBlock[]
 ): MermaidBlock | null {
   if (!record.fingerprint) return null;
-  const candidates = blocks.filter(
+  const exact = exactMermaidBlock(record, blocks);
+  if (!exact) return null;
+  return exact.fingerprint === record.fingerprint ? exact : null;
+}
+
+/** Tier B：旧内容指纹在文档中唯一存在（插入/删除更早图导致 localIndex 平移）。 */
+function uniqueMermaidBlockByFingerprint(
+  record: WeakSpotRecord,
+  blocks: MermaidBlock[]
+): MermaidBlock | null {
+  if (!record.fingerprint) return null;
+  const matches = blocks.filter(
     (block) => block.fingerprint === record.fingerprint
   );
-  if (candidates.length !== 1) return null;
-  return claimed.has(candidates[0].weakSpotKey) ? null : candidates[0];
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function toHeadingMatch(
@@ -126,8 +126,9 @@ function toMermaidMatch(
  * Reconciles stored active weak spots against the document's current structure:
  * exact key → unique title snapshot (h2) / content fingerprint (mermaid) → drifted.
  *
- * 两阶段匹配避免多个旧记录绑定到同一目标：先分配全部精确 key，再让回退匹配
- * 只选择未被占用的目标；仍失配的条目进入 drifted，不会静默覆盖。
+ * 分级匹配避免多个旧记录绑定到同一目标，并让内容指纹优先于裸 exact key：
+ * H2 exact → Mermaid key+指纹 → Mermaid 唯一指纹 → Mermaid 裸 exact → H2 唯一标题快照。
+ * 仍失配的条目进入 drifted，不会静默覆盖。
  */
 export function reconcileWeakSpots(
   groups: HeadingGroup[],
@@ -149,7 +150,7 @@ export function reconcileWeakSpots(
     claimed.add(match.currentKey);
   };
 
-  // Phase 1: exact stored key.
+  // Tier 1: H2 exact key；Mermaid 精确 key 且内容指纹一致。
   for (const record of records) {
     if (record.kind === 'h2') {
       const group = matchHeadingGroup(record, groups);
@@ -158,22 +159,36 @@ export function reconcileWeakSpots(
       }
       continue;
     }
-    const block = matchMermaidBlock(record, blocks);
+    const block = exactMermaidBlockWithFingerprint(record, blocks);
     if (block && !claimed.has(block.weakSpotKey)) {
       assign(record, toMermaidMatch(record, block));
     }
   }
 
-  // Phase 2: unique fallback into still-unclaimed targets.
+  // Tier 2: Mermaid 旧指纹在文档中唯一存在——先于裸精确 key 分配，
+  // 避免已删除图留下的旧记录抢走平移到同一 localIndex 的存活图。
   for (const record of records) {
-    if (matchedByKey.has(record.key)) continue;
-    if (record.kind === 'h2') {
-      const group = fallbackHeadingGroup(record, groups, claimed);
-      if (group) assign(record, toHeadingMatch(record, group));
-      continue;
+    if (record.kind !== 'mermaid' || matchedByKey.has(record.key)) continue;
+    const block = uniqueMermaidBlockByFingerprint(record, blocks);
+    if (block && !claimed.has(block.weakSpotKey)) {
+      assign(record, toMermaidMatch(record, block));
     }
-    const block = fallbackMermaidBlock(record, blocks, claimed);
-    if (block) assign(record, toMermaidMatch(record, block));
+  }
+
+  // Tier 3: Mermaid 裸精确 key（无指纹或旧指纹已不存在时的原位编辑）。
+  for (const record of records) {
+    if (record.kind !== 'mermaid' || matchedByKey.has(record.key)) continue;
+    const block = exactMermaidBlock(record, blocks);
+    if (block && !claimed.has(block.weakSpotKey)) {
+      assign(record, toMermaidMatch(record, block));
+    }
+  }
+
+  // Tier 4: H2 唯一标题快照回退。
+  for (const record of records) {
+    if (record.kind !== 'h2' || matchedByKey.has(record.key)) continue;
+    const group = fallbackHeadingGroup(record, groups, claimed);
+    if (group) assign(record, toHeadingMatch(record, group));
   }
 
   for (const record of records) {
