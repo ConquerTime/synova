@@ -132,6 +132,26 @@ function materializeSymlinks(root) {
   return materialized;
 }
 
+function removeSourceMaps(root) {
+  let removed = 0;
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const abs = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        walk(abs);
+        continue;
+      }
+      if (entry.name.endsWith('.map')) {
+        fs.rmSync(abs, { force: true });
+        removed += 1;
+      }
+    }
+  };
+  walk(root);
+  return removed;
+}
+
 function sanitizeMachinePaths(root, needle) {
   const escapedNeedle = JSON.stringify(needle).slice(1, -1);
   let replacements = 0;
@@ -212,6 +232,10 @@ try {
   const materialized = materializeSymlinks(packageDir);
   if (materialized > 0) {
     console.log(`[build-runtime] 已展开 ${materialized} 个符号链接`);
+  }
+  const removedMaps = removeSourceMaps(packageDir);
+  if (removedMaps > 0) {
+    console.log(`[build-runtime] 已移除 ${removedMaps} 个 source map`);
   }
   for (const entry of PRUNE_ENTRIES) {
     fs.rmSync(path.join(packageDir, entry), { recursive: true, force: true });

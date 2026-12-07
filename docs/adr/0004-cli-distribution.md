@@ -35,7 +35,7 @@ ADR-0003 的模型 A（`bootstrap.sh` 把公开仓 clone 到 `<kb>/app`）与模
   - `.next/static` → `.next/static`；
   - `public/`（如存在）→ `public/`；
   - 生成 `package.json`（`name: synova-runtime`、版本、`engines.node >= 24`）。
-- 组装时会移除源码、测试、文档与平台专属二进制（如 `sharp` / `@img`），展开符号链接，并清理构建机绝对路径，保证产物自包含、跨平台且不泄漏本机路径。
+- 组装时会移除源码、测试、文档、source map 与平台专属二进制（如 `sharp` / `@img`），展开符号链接，并清理构建机绝对路径，保证产物自包含、跨平台且不泄漏本机路径。
 - 用 `tar` 直接打包而不是 `npm pack`：`npm pack` 默认排除 `node_modules`，而 standalone 需要保留被跟踪的运行时依赖。产物仍保持 `package/` 前缀，可被 `npm publish <tarball>` 发布，也可被 `npm pack` 从 registry 拉取。
 - 运行时包的 `package.json` 只保留运行所需元数据（`name`、`version`、`type: module`、`engines`），不声明 App 依赖，避免安装时重复拉取。
 - 贡献者源码流程不变：`npm ci && npm run dev`。
