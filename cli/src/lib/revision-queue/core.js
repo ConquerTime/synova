@@ -559,6 +559,8 @@ function writeQueueAtomic(kbRoot, queue) {
 
 const LOCK_TIMEOUT_MS = 10000;
 const LOCK_STALE_MS = 5000;
+const LOCK_HARD_STALE_MS = 60000;
+const RECLAIM_STALE_MS = 2000;
 const LOCK_RETRY_MS = 25;
 
 function sleepSync(ms) {
@@ -571,30 +573,37 @@ function makeLockToken() {
 }
 
 /**
- * A lock is stale only when its owner is provably gone. Age is a fallback for
- * malformed/legacy locks; a live pid is never stolen, even if the holder runs
- * longer than the wait timeout.
+ * A lock is stale when its owner is provably gone, or when it exceeds a hard
+ * age cap. The age cap prevents an OS-recycled PID from wedging the queue
+ * forever. Legitimate holders only keep the lock for a single tiny write.
  */
 export function queueLockIsStale(lockPath) {
+  let stat;
   try {
-    const content = fs.readFileSync(lockPath, 'utf8').trim();
-    const pid = Number.parseInt(content.split(':')[0], 10);
-    if (Number.isInteger(pid) && pid > 0) {
-      try {
-        process.kill(pid, 0);
-        return false;
-      } catch (err) {
-        return Boolean(err && err.code === 'EPERM') ? false : true;
-      }
-    }
-  } catch {
-    // Fall through to the age check.
-  }
-  try {
-    const stat = fs.statSync(lockPath);
-    return Date.now() - stat.mtimeMs > LOCK_STALE_MS;
+    stat = fs.statSync(lockPath);
   } catch {
     return true;
+  }
+  const age = Date.now() - stat.mtimeMs;
+  if (age > LOCK_HARD_STALE_MS) return true;
+
+  let content;
+  try {
+    content = fs.readFileSync(lockPath, 'utf8').trim();
+  } catch {
+    return true;
+  }
+  const pid = Number.parseInt(content.split(':')[0], 10);
+  if (!Number.isInteger(pid) || pid <= 0) return age > LOCK_STALE_MS;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (err) {
+    const code = err && err.code;
+    if (code === 'EPERM' || code === 'EACCES') return false;
+    if (code === 'ESRCH') return true;
+    // Unknown access errors are treated as alive until the hard age cap.
+    return false;
   }
 }
 
@@ -607,22 +616,67 @@ function releaseQueueLock(lockPath, token) {
   }
 }
 
-/** Reclaims only a lock whose content stayed stale from check to unlink. */
+/**
+ * Serializes stale-lock reclamation with a short-lived gate file. The gate is
+ * released in `finally`; reclaimers that lose the race simply wait and retry.
+ */
 function reclaimQueueLock(lockPath) {
-  let before;
+  const gatePath = `${lockPath}.reclaim`;
+  let gateFd;
   try {
-    before = fs.readFileSync(lockPath, 'utf8');
-  } catch {
+    gateFd = fs.openSync(gatePath, 'wx');
+  } catch (err) {
+    if (err && err.code === 'EEXIST') {
+      try {
+        const stat = fs.statSync(gatePath);
+        if (Date.now() - stat.mtimeMs > RECLAIM_STALE_MS) fs.unlinkSync(gatePath);
+      } catch {
+        // Another reclaimer already finished.
+      }
+    }
+    return false;
+  }
+  try {
+    fs.writeFileSync(gateFd, `${process.pid}\n`);
+    fs.closeSync(gateFd);
+    gateFd = null;
+
+    let before;
+    try {
+      before = fs.readFileSync(lockPath, 'utf8');
+    } catch {
+      return true;
+    }
+    if (!queueLockIsStale(lockPath)) return false;
+    let after;
+    try {
+      after = fs.readFileSync(lockPath, 'utf8');
+    } catch {
+      return true;
+    }
+    // Only unlink the exact stale content we inspected; a new token means a
+    // competitor already reclaimed and re-acquired the lock.
+    if (after !== before) return false;
+    try {
+      fs.unlinkSync(lockPath);
+    } catch {
+      // Already gone.
+    }
     return true;
+  } finally {
+    if (gateFd !== null) {
+      try {
+        fs.closeSync(gateFd);
+      } catch {
+        // ignore close failures
+      }
+    }
+    try {
+      fs.unlinkSync(gatePath);
+    } catch {
+      // A stale gate is reclaimed by the next waiter.
+    }
   }
-  if (!queueLockIsStale(lockPath)) return false;
-  try {
-    const after = fs.readFileSync(lockPath, 'utf8');
-    if (after === before) fs.unlinkSync(lockPath);
-  } catch {
-    // Another waiter already reclaimed it.
-  }
-  return true;
 }
 
 /**
@@ -630,24 +684,23 @@ function reclaimQueueLock(lockPath) {
  * exclusive lock file. Atomic rename prevents corruption; this lock prevents a
  * later writer from silently overwriting a concurrent update.
  */
-export function withQueueFileLock(kbRoot, fn) {
+export function withQueueFileLock(kbRoot, fn, options = {}) {
   const dir = path.join(kbRoot, QUEUE_DIR_REL);
   fs.mkdirSync(dir, { recursive: true });
   const lockPath = path.join(dir, path.basename(QUEUE_LOCK_REL));
   const token = makeLockToken();
-  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : LOCK_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
   for (;;) {
     let fd;
     try {
       fd = fs.openSync(lockPath, 'wx');
     } catch (err) {
       if (!err || err.code !== 'EEXIST') throw err;
-      if (reclaimQueueLock(lockPath)) {
-        continue;
-      }
       if (Date.now() >= deadline) {
         fail('queue-locked', '修订队列正被其他进程写入，请稍后重试');
       }
+      reclaimQueueLock(lockPath);
       sleepSync(LOCK_RETRY_MS);
       continue;
     }
@@ -670,25 +723,24 @@ export function withQueueFileLock(kbRoot, fn) {
 }
 
 /** Async variant for the Next.js server: waiting must never block the event loop. */
-export async function withQueueFileLockAsync(kbRoot, fn) {
+export async function withQueueFileLockAsync(kbRoot, fn, options = {}) {
   const fsp = fs.promises;
   const dir = path.join(kbRoot, QUEUE_DIR_REL);
   await fsp.mkdir(dir, { recursive: true });
   const lockPath = path.join(dir, path.basename(QUEUE_LOCK_REL));
   const token = makeLockToken();
-  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : LOCK_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
   for (;;) {
     let handle;
     try {
       handle = await fsp.open(lockPath, 'wx');
     } catch (err) {
       if (!err || err.code !== 'EEXIST') throw err;
-      if (reclaimQueueLock(lockPath)) {
-        continue;
-      }
       if (Date.now() >= deadline) {
         fail('queue-locked', '修订队列正被其他进程写入，请稍后重试');
       }
+      reclaimQueueLock(lockPath);
       await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
       continue;
     }

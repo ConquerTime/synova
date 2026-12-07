@@ -49,8 +49,12 @@ export interface RevisionQueueCore {
   guardrailsForItem(item: Pick<RevisionItem, 'layer' | 'docKind'>): RevisionGuardrails;
   anchorSummary(anchor: RevisionAnchor): string;
   docIdFromRelPath(relPath: string): string;
-  withQueueFileLock<T>(kbRoot: string, fn: () => T): T;
-  withQueueFileLockAsync<T>(kbRoot: string, fn: () => T | Promise<T>): Promise<T>;
+  withQueueFileLock<T>(kbRoot: string, fn: () => T, options?: { timeoutMs?: number }): T;
+  withQueueFileLockAsync<T>(
+    kbRoot: string,
+    fn: () => T | Promise<T>,
+    options?: { timeoutMs?: number }
+  ): Promise<T>;
   renderBatchHandoffPrompt(items: RevisionItem[]): string;
   STATUS_LABELS: Record<string, string>;
   CHANNEL_LABELS: Record<string, string>;

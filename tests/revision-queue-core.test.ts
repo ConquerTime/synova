@@ -409,14 +409,46 @@ test('并发 read-modify-write 通过文件锁合并，不丢失更新', async (
   }
 });
 
-test('锁只回收已死亡进程的锁，活跃持有者不会被抢占', async () => {
+test('锁：活进程不被抢占、PID 复用/超龄可回收、EACCES 视为存活、等待有超时', async () => {
   const kb = makeKb();
   const lockPath = path.join(kb, '.kb', 'revision-queue.lock');
+  const gatePath = `${lockPath}.reclaim`;
   try {
     fs.mkdirSync(path.dirname(lockPath), { recursive: true });
     fs.writeFileSync(lockPath, `${process.pid}:1:alive\n`);
     assert.equal(queueCore.queueLockIsStale(lockPath), false);
 
+    // Hard age cap: an OS-recycled PID cannot wedge the queue forever.
+    const old = (Date.now() - 61000) / 1000;
+    fs.utimesSync(lockPath, old, old);
+    assert.equal(queueCore.queueLockIsStale(lockPath), true);
+
+    // EACCES (Windows protected process) means the owner is still alive.
+    fs.writeFileSync(lockPath, `${process.pid}:1:alive\n`);
+    const originalKill = process.kill;
+    const mutableProcess = process as unknown as { kill: typeof process.kill };
+    try {
+      mutableProcess.kill = () => {
+        const err = new Error('denied') as Error & { code: string };
+        err.code = 'EACCES';
+        throw err;
+      };
+      assert.equal(queueCore.queueLockIsStale(lockPath), false);
+    } finally {
+      mutableProcess.kill = originalKill;
+    }
+
+    // Waiting on a live lock has a bounded deadline and never steals it.
+    const started = Date.now();
+    expectQueueError(
+      () => queueCore.withQueueFileLock(kb, () => 'never', { timeoutMs: 150 }),
+      'queue-locked'
+    );
+    assert.ok(Date.now() - started >= 100);
+    assert.equal(fs.existsSync(lockPath), true, '活跃锁不得被等待者删除');
+    fs.unlinkSync(lockPath);
+
+    // Dead owner: two concurrent async writers race to reclaim the same lock.
     const deadPid = await new Promise<number>((resolve, reject) => {
       const child = spawn(process.execPath, ['-e', 'process.exit(0)']);
       child.once('error', reject);
@@ -425,9 +457,19 @@ test('锁只回收已死亡进程的锁，活跃持有者不会被抢占', async
     fs.writeFileSync(lockPath, `${deadPid}:1:dead\n`);
     assert.equal(queueCore.queueLockIsStale(lockPath), true);
 
-    const value = queueCore.withQueueFileLock(kb, () => 'ok');
-    assert.equal(value, 'ok');
+    const run = (note: string) =>
+      queueCore.withQueueFileLockAsync(kb, async () => {
+        const { queue } = queueCore.loadQueueFile(kb);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        queueCore.addRevisionItem(queue, baseInput({ note }));
+        queueCore.saveQueueFile(kb, queue);
+      });
+    await Promise.all([run('reclaim-A'), run('reclaim-B')]);
+
+    const loaded = queueCore.loadQueueFile(kb);
+    assert.equal(loaded.queue.items.length, 2);
     assert.equal(fs.existsSync(lockPath), false, '写入完成后只删除自己的锁');
+    assert.equal(fs.existsSync(gatePath), false, '回收互斥锁必须释放');
   } finally {
     removeTempKb(kb);
   }
