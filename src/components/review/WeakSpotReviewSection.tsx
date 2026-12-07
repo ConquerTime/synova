@@ -17,6 +17,7 @@ import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { MermaidDiagram } from '@/components/MermaidDiagram';
 import {
   buildWeakSpotBatches,
+  weakSpotIdentityKey,
   WEAK_SPOT_BATCH_SIZE,
   type WeakSpotCandidate,
 } from '@/lib/kb/weak-spot-slices';
@@ -102,11 +103,12 @@ export function WeakSpotReviewSection() {
   const completeCurrent = useCallback(
     (result: 'done' | 'skipped') => {
       if (!current) return;
-      setResults((prev) => ({ ...prev, [current.key]: result }));
+      const identity = weakSpotIdentityKey(current.docId, current.key);
+      setResults((prev) => ({ ...prev, [identity]: result }));
       if (result === 'skipped') {
         setSkippedKeys((prev) => {
           const next = new Set(prev);
-          next.add(current.key);
+          next.add(identity);
           return next;
         });
       }
@@ -206,6 +208,7 @@ export function WeakSpotReviewSection() {
 
   const detailForCurrent =
     detail && detail.id === current.docId ? detail : null;
+  const currentIdentity = weakSpotIdentityKey(current.docId, current.key);
   const group =
     detailForCurrent?.headingGroups.find(
       (item) => item.key === current.currentKey || item.key === current.key
@@ -223,7 +226,7 @@ export function WeakSpotReviewSection() {
           section.bodyMarkdown.includes(block.code)
       ) ?? null)
     : null;
-  const isRevealed = revealedKey === current.key;
+  const isRevealed = revealedKey === currentIdentity;
   const progress = Math.round((doneCount / WEAK_SPOT_BATCH_SIZE) * 100);
   const showDetailLoading = detailLoading || (!detailForCurrent && !detailError);
 
@@ -348,7 +351,7 @@ export function WeakSpotReviewSection() {
               )}
               <button
                 type="button"
-                onClick={() => setRevealedKey(isRevealed ? null : current.key)}
+                onClick={() => setRevealedKey(isRevealed ? null : currentIdentity)}
                 className="mt-3 rounded-md border border-[var(--line-hairline)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-tint)]"
               >
                 {isRevealed ? '收起原文' : '展开核对本节原文'}

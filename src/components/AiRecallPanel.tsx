@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import {
@@ -21,6 +21,7 @@ import { formatClientError } from '@/lib/kb/ui-meta';
 import { parseAssistantMessage, type SynovaVerdict } from '@/lib/kb/ai-verdict';
 import {
   reconcileWeakSpots,
+  resolveStoredWeakSpotKeys,
   type MatchedWeakSpot,
 } from '@/lib/kb/weak-spots';
 import type { KbDocDetail } from '@/lib/kb/types';
@@ -81,13 +82,22 @@ export function AiRecallPanel({
   );
   const [confirmPendingKey, setConfirmPendingKey] = useState<string | null>(null);
   const [confirmError, setConfirmError] = useState('');
+  const quizSeqRef = useRef(0);
+  const focusSignature = (focusWeakSpotKeys ?? []).join('|');
 
   useEffect(() => {
+    // 切换文档或定向聚焦项时，废弃在途出题请求并清空上一篇的题目/揭示状态。
+    quizSeqRef.current += 1;
     setFocusOverride(null);
     setSelectedFocusKeys(null);
     setConfirmedVerdictKeys(new Set());
     setConfirmError('');
-  }, [doc.id]);
+    setQuizLoading(false);
+    setQuizError('');
+    setQuestions([]);
+    setRevealedQuizIds(new Set());
+    setRevealedHints(new Set());
+  }, [doc.id, focusSignature]);
 
   const weakSpots = corpus?.reviewState.docs[doc.id]?.weakSpots;
   const activeMatches = useMemo(
@@ -115,6 +125,20 @@ export function AiRecallPanel({
   const focusMode =
     focusOverride ??
     (providedFocusKeys.length > 0 || activeMatches.length > 0);
+  const storedFocusKeys = resolveStoredWeakSpotKeys(
+    activeMatches,
+    effectiveFocusKeys
+  );
+
+  // 用户手动进入/切出弱点聚焦时，也清空旧的全篇快测题，避免模式错配。
+  useEffect(() => {
+    quizSeqRef.current += 1;
+    setQuizLoading(false);
+    setQuizError('');
+    setQuestions([]);
+    setRevealedQuizIds(new Set());
+    setRevealedHints(new Set());
+  }, [focusMode]);
 
   const activeProvider =
     aiOverride.provider ?? aiStatus?.activeProvider ?? 'openai-compatible';
@@ -155,11 +179,13 @@ export function AiRecallPanel({
       }
     );
     if (focusMode && effectiveFocusKeys.length > 0) {
-      void touchWeakSpots(doc.id, effectiveFocusKeys);
+      void touchWeakSpots(doc.id, storedFocusKeys);
     }
   };
 
   const handleGenerateQuiz = async () => {
+    const seq = quizSeqRef.current + 1;
+    quizSeqRef.current = seq;
     setQuizLoading(true);
     setQuizError('');
     setRevealedQuizIds(new Set());
@@ -188,14 +214,19 @@ export function AiRecallPanel({
       if (!res.ok || !data.questions) {
         throw new Error(data.error || '生成题目失败');
       }
+      if (seq !== quizSeqRef.current) return;
       setQuestions(data.questions);
-      if (focusMode && effectiveFocusKeys.length > 0) {
-        void touchWeakSpots(doc.id, effectiveFocusKeys);
+      if (focusMode && storedFocusKeys.length > 0) {
+        void touchWeakSpots(doc.id, storedFocusKeys);
       }
     } catch (err) {
-      setQuizError(formatClientError(err));
+      if (seq === quizSeqRef.current) {
+        setQuizError(formatClientError(err));
+      }
     } finally {
-      setQuizLoading(false);
+      if (seq === quizSeqRef.current) {
+        setQuizLoading(false);
+      }
     }
   };
 

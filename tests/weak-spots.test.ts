@@ -14,6 +14,7 @@ import {
   buildWeakSpotSummary,
   hasActiveWeakSpots,
   reconcileWeakSpots,
+  resolveStoredWeakSpotKeys,
 } from '../src/lib/kb/weak-spots';
 import { KbIndexManager } from '../src/lib/kb/index-manager';
 import { makeTempKb, removeTempKb } from './helpers/kb-fixtures';
@@ -301,6 +302,75 @@ test('reconcileWeakSpots prefers exact keys, then unique snapshot/fingerprint fa
     result.drifted.map((item) => item.key).sort(),
     ['h2:不存在', 'h2:删除'].sort()
   );
+});
+
+test('resolveStoredWeakSpotKeys maps fallback current keys back to stored keys for touch and resolve', () => {
+  const doc = parseMarkdownDoc(
+    '/tmp/kb/wiki/demo/groups.md',
+    '/tmp/kb',
+    GROUP_DOC,
+    1733000000000
+  );
+  const storedKey = 'mermaid:__root__:9';
+  const storedRecord = weakSpot({
+    key: storedKey,
+    kind: 'mermaid',
+    anchorId: '__root__',
+    titleSnapshot: '旧图',
+    fingerprint: doc.mermaidBlocks[0].fingerprint,
+  });
+
+  const reconciled = reconcileWeakSpots(
+    doc.headingGroups,
+    doc.mermaidBlocks,
+    { [storedKey]: storedRecord }
+  );
+  assert.equal(reconciled.matched[0].currentKey, 'mermaid:有正文:0');
+  const storedKeys = resolveStoredWeakSpotKeys(reconciled.matched, [
+    'mermaid:有正文:0',
+  ]);
+  assert.deepEqual(storedKeys, [storedKey]);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-weak-stored-key-'));
+  try {
+    const store = new ReviewStore(tmpDir);
+    const docId = 'wiki/demo/groups';
+    const day1 = new Date('2026-12-01T09:00:00Z');
+    const day2 = new Date('2026-12-02T09:00:00Z');
+    const day3 = new Date('2026-12-03T09:00:00Z');
+
+    store.markWeakSpot(
+      docId,
+      {
+        key: storedKey,
+        kind: 'mermaid',
+        anchorId: '__root__',
+        titleSnapshot: '旧图',
+        fingerprint: doc.mermaidBlocks[0].fingerprint,
+      },
+      day1
+    );
+
+    // currentKey（回退匹配后的结构 key）不应命中存储条目。
+    const wrong = store.touchWeakSpots(
+      docId,
+      ['mermaid:有正文:0'],
+      day2
+    );
+    assert.equal(wrong.record!.weakSpots![storedKey].lastTestedAt, undefined);
+
+    const touched = store.touchWeakSpots(docId, storedKeys, day2);
+    assert.equal(
+      touched.record!.weakSpots![storedKey].lastTestedAt,
+      day2.toISOString()
+    );
+
+    const resolved = store.resolveWeakSpot(docId, storedKeys[0], 'ai', day3);
+    assert.equal(resolved.record!.weakSpots![storedKey].status, 'resolved');
+    assert.equal(resolved.record!.weakSpots![storedKey].resolvedBy, 'ai');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('buildWeakSpotSummary counts matched active spots, docs, and drift without resolved entries', () => {

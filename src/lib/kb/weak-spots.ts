@@ -168,6 +168,31 @@ export function hasActiveWeakSpots(weakSpots: WeakSpotMap): boolean {
   return Object.values(weakSpots).some((record) => record.status === 'active');
 }
 
+/**
+ * 将 UI 面向当前文档结构的 key（回退匹配后的 currentKey）映射回存储 key。
+ * touch/resolve 等写操作必须使用存储 key，避免改名回退后写错条目。
+ */
+export function resolveStoredWeakSpotKeys(
+  matches: MatchedWeakSpot[],
+  keys: string[]
+): string[] {
+  const storedByKey = new Map<string, string>();
+  for (const match of matches) {
+    storedByKey.set(match.currentKey, match.key);
+    storedByKey.set(match.key, match.key);
+  }
+
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const key of keys) {
+    const stored = storedByKey.get(key) ?? key;
+    if (seen.has(stored)) continue;
+    seen.add(stored);
+    result.push(stored);
+  }
+  return result;
+}
+
 type WeakSpotDocLike = Pick<
   KbDocDetail,
   'id' | 'kind' | 'headingGroups' | 'mermaidBlocks'

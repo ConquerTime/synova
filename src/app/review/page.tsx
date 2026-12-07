@@ -18,6 +18,7 @@ import {
 import { useKb } from '@/components/KbProvider';
 import { AiRecallPanel } from '@/components/AiRecallPanel';
 import { OutlineRecallMode } from '@/components/OutlineRecallMode';
+import { MermaidRecallMode } from '@/components/MermaidRecallMode';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { WeakSpotReviewSection } from '@/components/review/WeakSpotReviewSection';
 import { docHref, LAYER_META, MASTERY_META } from '@/lib/kb/ui-meta';
@@ -220,6 +221,12 @@ export default function ReviewPage() {
       ).matched
     : [];
   const currentActiveWeakCount = currentWeakMatches.length;
+  const currentH2WeakCount = currentWeakMatches.filter(
+    (item) => item.kind === 'h2'
+  ).length;
+  const currentMermaidWeakCount = currentWeakMatches.filter(
+    (item) => item.kind === 'mermaid'
+  ).length;
   const currentWeakAnchorIds = new Set(
     currentWeakMatches
       .filter((item) => item.kind === 'h2')
@@ -753,33 +760,69 @@ export default function ReviewPage() {
                 </div>
 
                 {previewMode === 'outline' ? (
-                  <OutlineRecallMode
-                    key={currentDetail.id}
-                    groups={currentDetail.headingGroups}
-                    weakSpots={currentWeakSpots}
-                    currentRelPath={currentDetail.relPath}
-                    existingDocIds={existingDocIds}
-                    defaultOnlyWeak={currentActiveWeakCount > 0}
-                    onToggleWeakSpot={(group, activeMatch) => {
-                      if (activeMatch) {
-                        void resolveWeakSpot(
-                          currentDetail.id,
-                          activeMatch.key,
-                          'manual'
-                        );
-                        return;
-                      }
-                      void markWeakSpot(currentDetail.id, {
-                        key: group.key,
-                        kind: 'h2',
-                        anchorId: group.anchorId,
-                        titleSnapshot: group.heading,
-                      });
-                    }}
-                    onCleanupDrifted={(keys) =>
-                      void cleanupWeakSpots(currentDetail.id, keys)
-                    }
-                  />
+                  <div className="space-y-4">
+                    {(currentH2WeakCount > 0 ||
+                      currentMermaidWeakCount === 0) && (
+                      <OutlineRecallMode
+                        key={`${currentDetail.id}-outline`}
+                        groups={currentDetail.headingGroups}
+                        weakSpots={currentWeakSpots}
+                        currentRelPath={currentDetail.relPath}
+                        existingDocIds={existingDocIds}
+                        defaultOnlyWeak={currentActiveWeakCount > 0}
+                        onToggleWeakSpot={(group, activeMatch) => {
+                          if (activeMatch) {
+                            void resolveWeakSpot(
+                              currentDetail.id,
+                              activeMatch.key,
+                              'manual'
+                            );
+                            return;
+                          }
+                          void markWeakSpot(currentDetail.id, {
+                            key: group.key,
+                            kind: 'h2',
+                            anchorId: group.anchorId,
+                            titleSnapshot: group.heading,
+                          });
+                        }}
+                        onCleanupDrifted={(keys) =>
+                          void cleanupWeakSpots(currentDetail.id, keys)
+                        }
+                      />
+                    )}
+                    {currentMermaidWeakCount > 0 && (
+                      <MermaidRecallMode
+                        key={`${currentDetail.id}-mermaid`}
+                        blocks={currentDetail.mermaidBlocks}
+                        sections={currentDetail.sections}
+                        weakSpots={currentWeakSpots}
+                        currentRelPath={currentDetail.relPath}
+                        existingDocIds={existingDocIds}
+                        defaultOnlyWeak
+                        onToggleWeakSpot={(block, activeMatch) => {
+                          if (activeMatch) {
+                            void resolveWeakSpot(
+                              currentDetail.id,
+                              activeMatch.key,
+                              'manual'
+                            );
+                            return;
+                          }
+                          void markWeakSpot(currentDetail.id, {
+                            key: block.weakSpotKey,
+                            kind: 'mermaid',
+                            anchorId: block.parentH2AnchorId,
+                            titleSnapshot: block.heading,
+                            fingerprint: block.fingerprint,
+                          });
+                        }}
+                        onCleanupDrifted={(keys) =>
+                          void cleanupWeakSpots(currentDetail.id, keys)
+                        }
+                      />
+                    )}
+                  </div>
                 ) : (
                   <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-6">
                     <MarkdownRenderer

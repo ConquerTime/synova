@@ -5,6 +5,7 @@ import {
   buildWeakSpotSlices,
   clusterWithinBatch,
   sortWeakSpotCandidates,
+  weakSpotIdentityKey,
   WEAK_SPOT_BATCH_SIZE,
   type WeakSpotCandidate,
 } from '../src/lib/kb/weak-spot-slices';
@@ -198,6 +199,36 @@ test('sortWeakSpotCandidates is stable for full ties', () => {
   );
 });
 
+test('document-scoped identity keys isolate identical spot keys across documents', () => {
+  const docs = [doc('wiki/a'), doc('wiki/b')];
+  const spots = [
+    spot('wiki/a', 'h2:核心原理'),
+    spot('wiki/b', 'h2:核心原理'),
+    spot('wiki/a', 'mermaid:__root__:0', { kind: 'mermaid' }),
+    spot('wiki/b', 'mermaid:__root__:0', { kind: 'mermaid' }),
+  ];
+
+  assert.equal(
+    weakSpotIdentityKey('wiki/a', 'h2:核心原理'),
+    'wiki/a::h2:核心原理'
+  );
+
+  const batches = buildWeakSpotBatches(summary(spots), docs, {}, {
+    excludeKeys: new Set([
+      weakSpotIdentityKey('wiki/a', 'h2:核心原理'),
+      weakSpotIdentityKey('wiki/a', 'mermaid:__root__:0'),
+    ]),
+  });
+
+  assert.deepEqual(
+    batches.flat().map((item) => [item.docId, item.key]),
+    [
+      ['wiki/b', 'h2:核心原理'],
+      ['wiki/b', 'mermaid:__root__:0'],
+    ]
+  );
+});
+
 test('weak-spot slices exclude drifted entries, HTML docs, studio docs, and excluded keys', () => {
   const docs = [
     doc('wiki/a'),
@@ -233,7 +264,7 @@ test('weak-spot slices exclude drifted entries, HTML docs, studio docs, and excl
   );
 
   const excluded = buildWeakSpotBatches(withDrift, docs, {}, {
-    excludeKeys: new Set(['h2:a']),
+    excludeKeys: new Set([weakSpotIdentityKey('wiki/a', 'h2:a')]),
   });
   assert.equal(excluded.length, 0);
 });

@@ -7,6 +7,11 @@ import type {
 
 export const WEAK_SPOT_BATCH_SIZE = 5;
 
+/** 文档作用域复合键：同标题/同锚点的弱点在不同文档间不会互相覆盖。 */
+export function weakSpotIdentityKey(docId: string, key: string): string {
+  return `${docId}::${key}`;
+}
+
 export interface WeakSpotCandidate {
   docId: string;
   docTitle: string;
@@ -118,7 +123,9 @@ export function buildWeakSpotBatches(
 
   const candidates: WeakSpotCandidate[] = [];
   for (const spot of summary.spots) {
-    if (options?.excludeKeys?.has(spot.key)) continue;
+    if (options?.excludeKeys?.has(weakSpotIdentityKey(spot.docId, spot.key))) {
+      continue;
+    }
     if (options?.excludeDocIds?.has(spot.docId)) continue;
     if (spot.docId.startsWith('studio/')) continue;
     const doc = docById.get(spot.docId);
