@@ -42,6 +42,36 @@ test('launchExternalCommand resolves on spawn and ignores a later exit code', as
   assert.equal(child.unrefCalled, true);
 });
 
+test('launchExternalCommand forwards windowsVerbatimArguments', async () => {
+  let capturedOptions: unknown = null;
+  const child = new FakeChild();
+  const spawnImpl = (
+    _command: string,
+    _args: readonly string[],
+    options: Record<string, unknown>
+  ) => {
+    capturedOptions = options;
+    setImmediate(() => child.emit('spawn'));
+    return child;
+  };
+
+  await launchExternalCommand(
+    {
+      command: 'explorer.exe',
+      args: ['/select,"C:\\kb\\my notes\\a.md"'],
+      windowsVerbatimArguments: true,
+    },
+    { spawnImpl: spawnImpl as unknown as typeof spawn, detached: true }
+  );
+
+  assert.deepEqual(capturedOptions, {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+    windowsVerbatimArguments: true,
+  });
+});
+
 test('non-detached launches surface a non-zero exit code', async () => {
   const makeFake = (code: number) => {
     const child = new FakeChild();
@@ -101,11 +131,15 @@ test(
   { skip: process.platform !== 'win32' ? 'Windows-only integration check' : false },
   async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'synova-win-open-'));
-    const file = path.join(dir, 'a&calc&.md');
+    const file = path.join(dir, 'a&calc note.md');
     fs.writeFileSync(file, '# test\n');
     try {
       await launchExternalCommand({ command: 'explorer.exe', args: [file] });
-      await launchExternalCommand({ command: 'explorer.exe', args: ['/select,', file] });
+      await launchExternalCommand({
+        command: 'explorer.exe',
+        args: [`/select,"${file}"`],
+        windowsVerbatimArguments: true,
+      });
     } finally {
       try {
         fs.rmSync(dir, { recursive: true, force: true });

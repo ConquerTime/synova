@@ -3,6 +3,8 @@ import { spawn } from 'node:child_process';
 export interface LaunchCommand {
   command: string;
   args: string[];
+  /** Windows-only: do not let Node quote/escape the already-formed argv. */
+  windowsVerbatimArguments?: boolean;
 }
 
 export interface LaunchOptions {
@@ -31,6 +33,9 @@ export function launchExternalCommand(
         detached,
         stdio: 'ignore',
         windowsHide: true,
+        ...(command.windowsVerbatimArguments
+          ? { windowsVerbatimArguments: true }
+          : {}),
       });
     } catch (err) {
       reject(err);

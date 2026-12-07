@@ -114,7 +114,7 @@ KB 内只允许 Markdown、`AGENTS.md`、`.agents/skills/` 与 `.kb/` 状态；�
 ### D10 跨平台外部打开
 
 - macOS：`open` / `open -R` / `open -a`。
-- Windows：`explorer.exe`（文件与定位，detached 启动、不等待退出码）；定位使用单参数 `'/select,' + target`（即 `/select,C:\path\to\note.md`），符合 Explorer 的 `/select,<filename>` 语法，避免把路径当成第二个待打开参数。编辑器通过已编码的 `cursor://` / `vscode://` / `orca://` scheme URI 交给 `rundll32.exe url.dll,FileProtocolHandler`，全程不经过 `cmd.exe`，文件名中的 `&` 等元字符不会触发命令注入。
+- Windows：`explorer.exe`（文件与定位，detached 启动、不等待退出码）；定位使用 `/select,"<path>"`：只给路径加引号、`/select,` 保持在引号外，并以 `windowsVerbatimArguments` 交给 Explorer，避免 Node 默认把整个参数再包一层引号（含空格路径会被误解析）。编辑器通过已编码的 `cursor://` / `vscode://` / `orca://` scheme URI 交给 `rundll32.exe url.dll,FileProtocolHandler`，全程不经过 `cmd.exe`，文件名中的 `&` 等元字符不会触发命令注入。
 - Linux：`xdg-open`（文件/定位）、直接执行 `cursor|code|orca`（编辑器）。
 - Windows 外部打开使用 detached spawn，不等退出码（`explorer.exe` 成功时也可能返回 1）；macOS/Linux 等待退出码以保留“编辑器不存在”的错误；命令缺失/无法启动时返回清晰错误并提示改用默认应用，不阻断核心浏览/阅读。
 - `file://` URI 使用 `pathToFileURL`（服务端）与浏览器安全的编码逻辑（客户端），支持 Windows 盘符、空格、`#`/`?` 与 UNC 前缀。
@@ -161,7 +161,7 @@ PR #3 独立审计在 head `30ad7f8` 判定 FAIL，本 ADR 记录修复决策：
 
 PR #3 合并后（main `bb12ead`）对第 2 轮审计残余项的处理：
 
-- **Windows Explorer 定位**：`/select,` 与路径改为同一参数 `/select,<path>`，并补参数形态断言；Windows GUI 实机验收见下节清单。
+- **Windows Explorer 定位**：改为 `/select,"<path>"` 单参数形式，并用 `windowsVerbatimArguments` 防止 Node 把开关与路径整体加引号；补参数形态与启动选项转发测试，Windows GUI 实机验收见下节清单。
 - **sync 写回权限**：原子写入覆盖时保留目标文件原 mode，新文件缺省 0644；补 POSIX mode 测试。
 - **sync TOCTOU**：静态父目录符号链接已阻断；同账号并发目录替换的残余风险在 D7 明确记录为“未完全消除”，未引入原生依赖。
 - **registry integrity**：改为以 `npm view <pkg>@<version> dist.integrity` 的 registry 元数据为信任根；mock registry 新增 missing-integrity 与 update-latest 用例。
