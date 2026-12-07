@@ -777,7 +777,13 @@ export function DocReaderView({ docId }: { docId: string }) {
 
         <article
           ref={articleRef}
-          className={fullscreenActive ? 'min-w-0 flex-1' : 'min-w-0 lg:col-span-8'}
+          className={
+            fullscreenActive
+              ? isHtml
+                ? 'min-w-0 flex-1'
+                : 'flex min-w-0 grow shrink-0 flex-col pb-20'
+              : 'min-w-0 lg:col-span-8'
+          }
         >
           {!isHtml && mapRoute && (
             <DocRouteStartCard

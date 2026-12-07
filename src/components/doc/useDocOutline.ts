@@ -134,7 +134,6 @@ export function useDocOutline({
     docId,
     content,
     contentRootRef,
-    headerRef,
     scrollContainerRef,
     getTopBarHeight,
   ]);

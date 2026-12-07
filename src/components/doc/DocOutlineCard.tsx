@@ -64,7 +64,7 @@ export function DocOutlineCard({
           <button
             type="button"
             onClick={onClose}
-            aria-label="收起大纲"
+            aria-label="关闭大纲面板"
             title="收起大纲（Esc）"
             className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-secondary)] transition hover:bg-[var(--bg-tint)] hover:text-[var(--ink-primary)]"
           >
