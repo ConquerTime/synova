@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import chokidar, { type FSWatcher } from 'chokidar';
 import MiniSearch from 'minisearch';
+import { QUEUE_DIR_REL, QUEUE_FILE_REL } from '../../../cli/src/lib/revision-queue/core.js';
 import { parseHtmlDoc, parseMarkdownDoc, MAX_HTML_BYTES, stripMarkdownFormatting, toPosixPath } from './parser';
 import { ReviewStore } from './review-store';
 import { resolveKbRoot } from './kb-root-resolver';
@@ -35,7 +36,15 @@ export interface KbEventPayload {
   updatedAt: string;
 }
 
+/** Independent event for the revision queue's single local state file. */
+export interface QueueEventPayload {
+  type: 'queue-updated';
+  file: string;
+  updatedAt: string;
+}
+
 type Subscriber = (event: KbEventPayload) => void;
+type QueueSubscriber = (event: QueueEventPayload) => void;
 
 interface SearchDocumentRecord {
   id: string;
@@ -84,6 +93,9 @@ export class KbIndexManager {
   private watcher: FSWatcher | null = null;
   private rebuildTimer: NodeJS.Timeout | null = null;
   private subscribers = new Set<Subscriber>();
+  private queueWatcher: FSWatcher | null = null;
+  private queueTimer: NodeJS.Timeout | null = null;
+  private queueSubscribers = new Set<QueueSubscriber>();
 
   private docsById = new Map<string, KbDocDetail>();
   private edges: KbEdge[] = [];
@@ -100,6 +112,7 @@ export class KbIndexManager {
     this.rebuild();
     if (this.watchEnabled) {
       this.startWatcher();
+      this.startQueueWatcher();
     }
   }
 
@@ -359,6 +372,52 @@ export class KbIndexManager {
     this.watcher.on('unlink', handleChange);
   }
 
+  /**
+   * Watches only `.kb/revision-queue.json`. Queue writes are local state and
+   * must push `queue-updated` without touching the four-layer Markdown index.
+   */
+  private startQueueWatcher(): void {
+    const queueDir = path.join(/*turbopackIgnore: true*/ this.kbRoot, QUEUE_DIR_REL);
+    try {
+      fs.mkdirSync(queueDir, { recursive: true });
+    } catch {
+      return;
+    }
+    const queueFile = path.resolve(path.join(queueDir, path.basename(QUEUE_FILE_REL)));
+
+    this.queueWatcher = chokidar.watch(queueDir, {
+      ignoreInitial: true,
+      depth: 0,
+      awaitWriteFinish: { stabilityThreshold: 120, pollInterval: 40 },
+    });
+
+    const handleChange = (changedPath: string) => {
+      if (path.resolve(changedPath) !== queueFile) return;
+      if (this.queueTimer) clearTimeout(this.queueTimer);
+      this.queueTimer = setTimeout(() => {
+        const event: QueueEventPayload = {
+          type: 'queue-updated',
+          file: QUEUE_FILE_REL,
+          updatedAt: new Date().toISOString(),
+        };
+        for (const cb of this.queueSubscribers) {
+          try {
+            cb(event);
+          } catch {
+            // Ignore closed subscribers
+          }
+        }
+      }, 50);
+    };
+
+    this.queueWatcher.on('add', handleChange);
+    this.queueWatcher.on('change', handleChange);
+    this.queueWatcher.on('unlink', handleChange);
+    this.queueWatcher.on('error', () => {
+      // A transient watcher error must not crash the App or the index.
+    });
+  }
+
   subscribe(cb: Subscriber): () => void {
     this.subscribers.add(cb);
     return () => {
@@ -366,11 +425,23 @@ export class KbIndexManager {
     };
   }
 
+  subscribeQueue(cb: QueueSubscriber): () => void {
+    this.queueSubscribers.add(cb);
+    return () => {
+      this.queueSubscribers.delete(cb);
+    };
+  }
+
   close(): void {
     if (this.rebuildTimer) clearTimeout(this.rebuildTimer);
+    if (this.queueTimer) clearTimeout(this.queueTimer);
     if (this.watcher) {
       void this.watcher.close();
       this.watcher = null;
+    }
+    if (this.queueWatcher) {
+      void this.queueWatcher.close();
+      this.queueWatcher = null;
     }
   }
 
