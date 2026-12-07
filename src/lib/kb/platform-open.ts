@@ -7,6 +7,11 @@ export type WorkspaceOpenApp = 'finder' | 'cursor' | 'vscode' | 'orca';
 export interface ExternalOpenCommand {
   command: string;
   args: string[];
+  /**
+   * Windows-only: pass args verbatim so `/select,` stays outside the quotes
+   * around a path containing spaces.
+   */
+  windowsVerbatimArguments?: boolean;
 }
 
 const MAC_APP_BUNDLE: Record<Exclude<WorkspaceOpenApp, 'finder'>, string> = {
@@ -42,7 +47,14 @@ function buildRevealCommand(
     return { command: 'open', args: ['-R', target] };
   }
   if (platform === 'win32') {
-    return { command: 'explorer.exe', args: ['/select,', target] };
+    // Explorer's documented form is /select,<filename>; quote only the path so
+    // the switch is still parsed when the path contains spaces. Node must not
+    // re-quote the whole argument, hence windowsVerbatimArguments.
+    return {
+      command: 'explorer.exe',
+      args: [`/select,"${target}"`],
+      windowsVerbatimArguments: true,
+    };
   }
   return { command: 'xdg-open', args: [path.dirname(target)] };
 }

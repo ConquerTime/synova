@@ -26,7 +26,11 @@ test('buildLocalOpenCommand uses platform-native commands', () => {
   });
   assert.deepEqual(
     buildLocalOpenCommand('win32', 'file', 'C:\\kb\\note.md', { reveal: true }),
-    { command: 'explorer.exe', args: ['/select,', 'C:\\kb\\note.md'] }
+    {
+      command: 'explorer.exe',
+      args: ['/select,"C:\\kb\\note.md"'],
+      windowsVerbatimArguments: true,
+    }
   );
   const winEditor = buildLocalOpenCommand('win32', 'vscode', 'C:\\kb\\note.md');
   assert.deepEqual(winEditor, {
@@ -76,12 +80,22 @@ test('Windows editor commands encode cmd metacharacters and never use a shell', 
   assert.deepEqual(winFile.args, [evilPath]);
   const winReveal = buildLocalOpenCommand('win32', 'file', evilPath, { reveal: true });
   assert.equal(winReveal.command, 'explorer.exe');
-  assert.deepEqual(winReveal.args, ['/select,', evilPath]);
+  assert.deepEqual(winReveal.args, [`/select,"${evilPath}"`]);
+  assert.equal(winReveal.windowsVerbatimArguments, true);
 
   const studio = buildWorkspaceOpenCommand('win32', 'cursor', 'C:\\ws\\a&calc');
   assert.equal(studio.command, 'rundll32.exe');
   assert.equal(studio.args[1], 'cursor://file/C:/ws/a%26calc');
   assert.equal(studio.args.some((arg) => arg.includes('&')), false);
+});
+
+test('Windows reveal quotes only the path and passes args verbatim', () => {
+  const target = 'C:\\kb\\my notes\\a&calc&.md';
+  const command = buildLocalOpenCommand('win32', 'file', target, { reveal: true });
+  assert.equal(command.command, 'explorer.exe');
+  assert.equal(command.args.length, 1);
+  assert.equal(command.args[0], `/select,"${target}"`);
+  assert.equal(command.windowsVerbatimArguments, true);
 });
 
 test('buildLocalOpenUri handles Windows drive letters, spaces, and file URIs', () => {

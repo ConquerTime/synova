@@ -169,6 +169,48 @@ export async function fetchLatestRuntimeVersion({
   return validateRuntimeVersion(version, 'registry 返回的运行时版本');
 }
 
+function parseIntegrityValue(stdout) {
+  const trimmed = stdout.trim();
+  if (!trimmed || trimmed === 'undefined' || trimmed === 'null') return null;
+  let parsed;
+  try {
+    parsed = parseJsonOutput(trimmed, 'npm view');
+  } catch {
+    parsed = trimmed.replace(/^"|"$/g, '');
+  }
+  if (typeof parsed !== 'string') return null;
+  const integrity = parsed.trim();
+  return integrity || null;
+}
+
+async function fetchRuntimeIntegrity({
+  version,
+  env = process.env,
+  runNpmImpl = runNpm,
+} = {}) {
+  const resolvedVersion = validateRuntimeVersion(version, '运行时版本');
+  const result = await runNpmImpl(
+    ['view', `${RUNTIME_PACKAGE_NAME}@${resolvedVersion}`, 'dist.integrity', '--json', '--loglevel=error'],
+    { env }
+  );
+  if (result.code !== 0) {
+    throw new CliError(
+      `无法从 npm registry 查询 ${RUNTIME_PACKAGE_NAME}@${resolvedVersion} 的 integrity：${
+        result.stderr.trim() || `退出码 ${result.code}`
+      }`,
+      { hint: '检查网络与 npm registry 配置，或使用 --runtime-tarball 指定本地运行时。' }
+    );
+  }
+  const integrity = parseIntegrityValue(result.stdout);
+  if (!integrity) {
+    throw new CliError(
+      `registry 未提供 ${RUNTIME_PACKAGE_NAME}@${resolvedVersion} 的 integrity，拒绝安装。`,
+      { hint: '请检查 registry 镜像是否返回完整的包元数据。' }
+    );
+  }
+  return integrity;
+}
+
 export async function downloadRuntimeTarball({
   version,
   homeDir,
@@ -176,6 +218,14 @@ export async function downloadRuntimeTarball({
   runNpmImpl = runNpm,
 }) {
   const resolvedVersion = validateRuntimeVersion(version);
+  // Require the registry-advertised digest as the trust anchor: `npm pack`
+  // computes an integrity value from the bytes it just wrote, which cannot
+  // detect a registry that serves a tarball without ever advertising one.
+  const integrity = await fetchRuntimeIntegrity({
+    version: resolvedVersion,
+    env,
+    runNpmImpl,
+  });
   const cacheRoot = path.join(homeDir, 'cache');
   fs.mkdirSync(cacheRoot, { recursive: true });
   const tmpDir = fs.mkdtempSync(path.join(cacheRoot, 'pack-'));
@@ -217,14 +267,6 @@ export async function downloadRuntimeTarball({
     const downloaded = path.join(tmpDir, filename);
     if (!pathExists(downloaded)) {
       throw new CliError(`npm pack 未生成预期的 tarball：${downloaded}`);
-    }
-    const integrity =
-      typeof meta.integrity === 'string' ? meta.integrity.trim() : '';
-    if (!integrity) {
-      throw new CliError(
-        `npm pack 未返回 ${RUNTIME_PACKAGE_NAME}@${resolvedVersion} 的 integrity，拒绝安装。`,
-        { hint: '请升级 npm 或检查 registry 镜像是否返回了完整的包元数据。' }
-      );
     }
 
     const cached = path.join(cacheRoot, filename);
