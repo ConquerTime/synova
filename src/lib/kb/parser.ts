@@ -1,10 +1,13 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import matter from 'gray-matter';
+import { headingId, slugifyHeading } from './heading-anchors';
 import type {
   ClozeToken,
   DocStatus,
   EdgeKind,
+  HeadingGroup,
+  HeadingGroupChild,
   HeadingSection,
   KbDocDetail,
   KbLayer,
@@ -267,6 +270,213 @@ export function extractRouteLinks(
   return links;
 }
 
+export interface ScannedHeading {
+  lineIndex: number;
+  level: 1 | 2 | 3 | 4 | 5 | 6;
+  text: string;
+  anchorId: string;
+}
+
+/** Matches the visible text rehype sees before slugifying: strip inline formatting. */
+function cleanHeadingText(raw: string): string {
+  return raw
+    .replace(/\s+#+\s*$/, '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .trim();
+}
+
+/**
+ * Scans ATX h1–h6 headings outside fenced code and assigns DOM ids with the
+ * same `slugifyHeading` + occurrence accounting as `rehypeHeadingIds`, so the
+ * group keys line up with the rendered reader anchors.
+ */
+export function scanHeadings(markdown: string): ScannedHeading[] {
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const counts = new Map<string, number>();
+  const headings: ScannedHeading[] = [];
+  let inFence = false;
+
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex];
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+
+    const match = line.match(/^ {0,3}(#{1,6})[ \t]+(.+?)\s*$/);
+    if (!match) continue;
+
+    const text = cleanHeadingText(match[2]);
+    if (!text) continue;
+    const base = slugifyHeading(text);
+    const occurrence = counts.get(base) ?? 0;
+    counts.set(base, occurrence + 1);
+    headings.push({
+      lineIndex,
+      level: match[1].length as ScannedHeading['level'],
+      text,
+      anchorId: headingId(text, occurrence),
+    });
+  }
+
+  return headings;
+}
+
+interface MutableHeadingChild {
+  anchorId: string;
+  heading: string;
+  bodyLines: string[];
+}
+
+interface MutableHeadingGroup {
+  anchorId: string;
+  level: 2 | 3;
+  heading: string;
+  bodyLines: string[];
+  children: MutableHeadingChild[];
+}
+
+function finalizeHeadingGroup(group: MutableHeadingGroup): HeadingGroup | null {
+  const bodyMarkdown = group.bodyLines.join('\n').trim();
+  const children: HeadingGroupChild[] = group.children
+    .map((child) => {
+      const childBody = child.bodyLines.join('\n').trim();
+      return {
+        anchorId: child.anchorId,
+        level: 3 as const,
+        heading: child.heading,
+        bodyMarkdown: childBody,
+        anchors: childBody ? extractBoldAnchors(childBody) : [],
+      };
+    })
+    .filter((child) => child.bodyMarkdown.length > 0);
+
+  if (!bodyMarkdown && children.length === 0) return null;
+
+  const combinedParts: string[] = [];
+  if (bodyMarkdown) combinedParts.push(bodyMarkdown);
+  for (const child of children) {
+    combinedParts.push(`### ${child.heading}\n\n${child.bodyMarkdown}`);
+  }
+  const combinedBodyMarkdown = combinedParts.join('\n\n');
+
+  return {
+    key: `h2:${group.anchorId}`,
+    anchorId: group.anchorId,
+    level: group.level,
+    heading: group.heading,
+    bodyMarkdown,
+    combinedBodyMarkdown,
+    anchors: extractBoldAnchors(combinedBodyMarkdown),
+    children,
+  };
+}
+
+/**
+ * H2 分组（盲讲与卡壳弱点共用）：
+ * - 保留无直属正文但含非空 H3 的父级 H2；完全空 H2 跳过；
+ * - `关联知识` H2/H3 不进入可标红集合；
+ * - 有 H2 时忽略首个 H2 之前的引文；无 H2 时以每个非空 H3 兜底成组。
+ */
+export function extractHeadingGroups(markdown: string): HeadingGroup[] {
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const headings = scanHeadings(markdown);
+  const byLine = new Map(headings.map((heading) => [heading.lineIndex, heading]));
+  const hasH2 = headings.some((heading) => heading.level === 2);
+  const groups: HeadingGroup[] = [];
+
+  let current: MutableHeadingGroup | null = null;
+  let currentChild: MutableHeadingChild | null = null;
+  let skipBody = false;
+
+  const flush = () => {
+    if (!current) return;
+    const finalized = finalizeHeadingGroup(current);
+    if (finalized) groups.push(finalized);
+    current = null;
+    currentChild = null;
+  };
+
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex];
+    const heading = byLine.get(lineIndex);
+
+    if (heading) {
+      if (heading.level >= 4) {
+        // H4–H6 仍属于当前 H2/H3 的正文；被跳过的「关联知识」H3 内的 H4 一并跳过。
+        if (!skipBody && current) {
+          (currentChild ?? current).bodyLines.push(line);
+        }
+        continue;
+      }
+
+      skipBody = false;
+      currentChild = null;
+
+      if (heading.level === 1) {
+        flush();
+        continue;
+      }
+
+      if (heading.level === 2) {
+        flush();
+        if (heading.text !== '关联知识') {
+          current = {
+            anchorId: heading.anchorId,
+            level: 2,
+            heading: heading.text,
+            bodyLines: [],
+            children: [],
+          };
+        }
+        continue;
+      }
+
+      // H3
+      if (current && current.level === 3) {
+        flush();
+      }
+      if (heading.text === '关联知识') {
+        skipBody = true;
+        continue;
+      }
+      if (current) {
+        currentChild = {
+          anchorId: heading.anchorId,
+          heading: heading.text,
+          bodyLines: [],
+        };
+        current.children.push(currentChild);
+        continue;
+      }
+      if (!hasH2) {
+        current = {
+          anchorId: heading.anchorId,
+          level: 3,
+          heading: heading.text,
+          bodyLines: [],
+          children: [],
+        };
+      }
+      continue;
+    }
+
+    if (current && !skipBody) {
+      (currentChild ?? current).bodyLines.push(line);
+    }
+  }
+
+  flush();
+  return groups;
+}
+
 function extractHeadingSections(markdown: string): HeadingSection[] {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   const sections: HeadingSection[] = [];
@@ -312,21 +522,65 @@ function extractHeadingSections(markdown: string): HeadingSection[] {
   return sections;
 }
 
-function extractMermaidBlocksWithContext(markdown: string): MermaidBlock[] {
+export function normalizeMermaidCode(code: string): string {
+  return code
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/, ''))
+    .join('\n')
+    .trim()
+    .replace(/\n{3,}/g, '\n\n');
+}
+
+/**
+ * Deterministic 8-hex content fingerprint (FNV-1a over UTF-16 code units).
+ * Pure JS so Node and the browser produce the same value.
+ */
+export function fingerprintMermaidCode(code: string): string {
+  const normalized = normalizeMermaidCode(code);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < normalized.length; i += 1) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+export function extractMermaidBlocksWithContext(markdown: string): MermaidBlock[] {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const byLine = new Map(
+    scanHeadings(markdown).map((heading) => [heading.lineIndex, heading])
+  );
+  const localCounts = new Map<string, number>();
   const blocks: MermaidBlock[] = [];
   let nearestHeading = '架构图';
+  let parentH2AnchorId = '__root__';
+  let insideRelatedKnowledge = false;
   let inMermaid = false;
   let inOtherFence = false;
   let buf: string[] = [];
 
-  for (const line of lines) {
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex];
     const trimmed = line.trim();
-    if (!inMermaid && !inOtherFence) {
-      const h = line.match(/^#{1,4}\s+(.+)$/);
-      if (h) {
-        nearestHeading = h[1].replace(/\*\*/g, '').trim();
+    const heading = byLine.get(lineIndex);
+
+    if (heading && !inMermaid && !inOtherFence) {
+      nearestHeading = heading.text;
+      if (heading.level === 1) {
+        parentH2AnchorId = '__root__';
+        insideRelatedKnowledge = false;
+      } else if (heading.level === 2) {
+        if (heading.text === '关联知识') {
+          insideRelatedKnowledge = true;
+        } else {
+          insideRelatedKnowledge = false;
+          parentH2AnchorId = heading.anchorId;
+        }
       }
+    }
+
+    if (!inMermaid && !inOtherFence) {
       if (/^```mermaid\b/i.test(trimmed)) {
         inMermaid = true;
         buf = [];
@@ -339,11 +593,17 @@ function extractMermaidBlocksWithContext(markdown: string): MermaidBlock[] {
     } else if (inMermaid) {
       if (/^```\s*$/.test(trimmed)) {
         const code = buf.join('\n').trim();
-        if (code) {
+        if (code && !insideRelatedKnowledge) {
+          const localIndex = localCounts.get(parentH2AnchorId) ?? 0;
+          localCounts.set(parentH2AnchorId, localIndex + 1);
           blocks.push({
             id: `mermaid-${blocks.length + 1}`,
             heading: nearestHeading,
             code,
+            parentH2AnchorId,
+            localIndex,
+            fingerprint: fingerprintMermaidCode(code),
+            weakSpotKey: `mermaid:${parentH2AnchorId}:${localIndex}`,
           });
         }
         inMermaid = false;
@@ -579,6 +839,7 @@ export function parseMarkdownDoc(
   }
 
   const sections = extractHeadingSections(bodyMarkdown);
+  const headingGroups = extractHeadingGroups(bodyMarkdown);
   const mermaidBlocks = extractMermaidBlocksWithContext(bodyMarkdown);
   const oralSegments = extractOralSegments(bodyMarkdown);
   const routeLinks = extractRouteLinks(bodyMarkdown, relPath);
@@ -610,6 +871,7 @@ export function parseMarkdownDoc(
     bodyMarkdown,
     frontmatter: data,
     sections,
+    headingGroups,
     mermaidBlocks,
     oralSegments,
     rawLinks,
@@ -712,6 +974,7 @@ export function parseHtmlDoc(
     bodyMarkdown: plainBody,
     frontmatter: {},
     sections: [],
+    headingGroups: [],
     mermaidBlocks: [],
     oralSegments: [],
     rawLinks: [],

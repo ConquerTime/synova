@@ -4,7 +4,13 @@ import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { MermaidRecallMode } from '@/components/MermaidRecallMode';
 import { OralClozeMode } from '@/components/OralClozeMode';
 import { OutlineRecallMode } from '@/components/OutlineRecallMode';
-import type { KbDocDetail, StudyMode } from '@/lib/kb/types';
+import { reconcileWeakSpots } from '@/lib/kb/weak-spots';
+import type {
+  KbDocDetail,
+  StudyMode,
+  WeakSpotMarkInput,
+  WeakSpotRecord,
+} from '@/lib/kb/types';
 
 export function DocReaderBody({
   doc,
@@ -12,6 +18,11 @@ export function DocReaderBody({
   existingDocIds,
   onNavigateDoc,
   fullscreen = false,
+  weakSpots,
+  onMarkWeakSpot,
+  onResolveWeakSpot,
+  onCleanupWeakSpots,
+  defaultOnlyWeak = false,
 }: {
   doc: KbDocDetail;
   mode: StudyMode;
@@ -19,14 +30,38 @@ export function DocReaderBody({
   onNavigateDoc?: (docId: string) => void;
   /** 全屏阅读原文：卡片去圆角去边框、撑满视口高度，正文保留内边距。 */
   fullscreen?: boolean;
+  weakSpots?: Record<string, WeakSpotRecord>;
+  onMarkWeakSpot?: (input: WeakSpotMarkInput) => void;
+  onResolveWeakSpot?: (key: string) => void;
+  onCleanupWeakSpots?: (keys: string[]) => void;
+  defaultOnlyWeak?: boolean;
 }) {
   if (mode === 'outline') {
     return (
       <OutlineRecallMode
-        sections={doc.sections}
+        groups={doc.headingGroups}
+        weakSpots={weakSpots}
         currentRelPath={doc.relPath}
         existingDocIds={existingDocIds}
         onNavigateDoc={onNavigateDoc}
+        defaultOnlyWeak={defaultOnlyWeak}
+        onToggleWeakSpot={(group, activeMatch) => {
+          if (activeMatch) {
+            onResolveWeakSpot?.(activeMatch.key);
+            return;
+          }
+          onMarkWeakSpot?.({
+            key: group.key,
+            kind: 'h2',
+            anchorId: group.anchorId,
+            titleSnapshot: group.heading,
+          });
+        }}
+        onCleanupDrifted={
+          onCleanupWeakSpots
+            ? (keys) => onCleanupWeakSpots(keys)
+            : undefined
+        }
       />
     );
   }
@@ -36,9 +71,29 @@ export function DocReaderBody({
       <MermaidRecallMode
         blocks={doc.mermaidBlocks}
         sections={doc.sections}
+        weakSpots={weakSpots}
         currentRelPath={doc.relPath}
         existingDocIds={existingDocIds}
         onNavigateDoc={onNavigateDoc}
+        defaultOnlyWeak={defaultOnlyWeak}
+        onToggleWeakSpot={(block, activeMatch) => {
+          if (activeMatch) {
+            onResolveWeakSpot?.(activeMatch.key);
+            return;
+          }
+          onMarkWeakSpot?.({
+            key: block.weakSpotKey,
+            kind: 'mermaid',
+            anchorId: block.parentH2AnchorId,
+            titleSnapshot: block.heading,
+            fingerprint: block.fingerprint,
+          });
+        }}
+        onCleanupDrifted={
+          onCleanupWeakSpots
+            ? (keys) => onCleanupWeakSpots(keys)
+            : undefined
+        }
       />
     );
   }
@@ -46,6 +101,12 @@ export function DocReaderBody({
   if (mode === 'oral') {
     return <OralClozeMode segments={doc.oralSegments} />;
   }
+
+  const weakAnchorIds = new Set(
+    reconcileWeakSpots(doc.headingGroups, doc.mermaidBlocks, weakSpots)
+      .matched.filter((item) => item.kind === 'h2')
+      .map((item) => item.anchorId)
+  );
 
   return (
     <div
@@ -60,6 +121,7 @@ export function DocReaderBody({
         currentRelPath={doc.relPath}
         existingDocIds={existingDocIds}
         onNavigateDoc={onNavigateDoc}
+        weakAnchorIds={weakAnchorIds}
       />
     </div>
   );

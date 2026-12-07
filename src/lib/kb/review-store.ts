@@ -7,6 +7,9 @@ import type {
   FsrsRatingKey,
   MasteryLevel,
   ReviewStateFile,
+  WeakSpotMarkInput,
+  WeakSpotRecord,
+  WeakSpotResolvedBy,
 } from './types';
 
 const scheduler = fsrs({ enable_short_term: false });
@@ -60,6 +63,20 @@ function deserializeCard(raw: DocReviewRecord['fsrsCard']): Card {
 
 export function todayYmd(now = new Date()): string {
   return now.toISOString().slice(0, 10);
+}
+
+function createPlaceholderRecord(docId: string, now: Date): DocReviewRecord {
+  // 仅为挂载 weakSpots 或状态覆盖而建立，不进入 FSRS 到期队列。
+  return {
+    docId,
+    mastery: 'untested',
+    dueDate: todayYmd(now),
+    dueAt: now.toISOString(),
+    reviewCount: 0,
+    streak: 0,
+    fsrsCard: serializeCard(createEmptyCard(now)),
+    logs: [],
+  };
 }
 
 export class ReviewStore {
@@ -148,6 +165,7 @@ export class ReviewStore {
       streak,
       fsrsCard: serializeCard(nextCard),
       logs: nextLogs,
+      ...(prev?.weakSpots ? { weakSpots: prev.weakSpots } : {}),
     };
 
     state.docs[docId] = record;
@@ -163,21 +181,12 @@ export class ReviewStore {
   ): { record: DocReviewRecord; state: ReviewStateFile } {
     const state = this.loadState();
     const prev = state.docs[docId];
-    const baseCard = prev?.fsrsCard ? deserializeCard(prev.fsrsCard) : createEmptyCard(now);
 
     const record: DocReviewRecord = prev
       ? { ...prev, statusOverride: status }
-      : {
-          docId,
-          mastery: 'untested',
-          statusOverride: status,
-          dueDate: todayYmd(now),
-          dueAt: now.toISOString(),
-          reviewCount: 0,
-          streak: 0,
-          fsrsCard: serializeCard(baseCard),
-          logs: [],
-        };
+      : createPlaceholderRecord(docId, now);
+
+    if (!prev) record.statusOverride = status;
 
     state.docs[docId] = record;
     state.updatedAt = now.toISOString();
@@ -185,21 +194,189 @@ export class ReviewStore {
     return { record, state };
   }
 
-  getDueDocIds(allDocIds: string[], state: ReviewStateFile, now = new Date()): string[] {
+  markWeakSpot(
+    docId: string,
+    input: WeakSpotMarkInput,
+    now = new Date()
+  ): { record: DocReviewRecord; state: ReviewStateFile } {
+    const state = this.loadState();
+    const prev = state.docs[docId];
+    const record: DocReviewRecord = prev
+      ? { ...prev, weakSpots: { ...(prev.weakSpots ?? {}) } }
+      : { ...createPlaceholderRecord(docId, now), weakSpots: {} };
+
+    const weakSpots = record.weakSpots!;
+    const existing = weakSpots[input.key];
+    const stampedAt = now.toISOString();
+
+    if (!existing) {
+      weakSpots[input.key] = {
+        key: input.key,
+        kind: input.kind,
+        anchorId: input.anchorId,
+        titleSnapshot: input.titleSnapshot,
+        ...(input.fingerprint ? { fingerprint: input.fingerprint } : {}),
+        status: 'active',
+        stuckCount: 1,
+        markedAt: stampedAt,
+      };
+    } else if (existing.status === 'active') {
+      // 幂等重复标红：只刷新快照/指纹，不累计复发次数。
+      weakSpots[input.key] = {
+        ...existing,
+        kind: input.kind,
+        anchorId: input.anchorId,
+        titleSnapshot: input.titleSnapshot,
+        ...(input.fingerprint
+          ? { fingerprint: input.fingerprint }
+          : { fingerprint: existing.fingerprint }),
+      };
+    } else {
+      weakSpots[input.key] = {
+        key: input.key,
+        kind: input.kind,
+        anchorId: input.anchorId,
+        titleSnapshot: input.titleSnapshot,
+        ...(input.fingerprint ? { fingerprint: input.fingerprint } : {}),
+        status: 'active',
+        stuckCount: existing.stuckCount + 1,
+        markedAt: stampedAt,
+      };
+    }
+
+    state.docs[docId] = record;
+    state.updatedAt = stampedAt;
+    this.writeAtomic(state);
+    return { record, state };
+  }
+
+  resolveWeakSpot(
+    docId: string,
+    key: string,
+    resolvedBy: WeakSpotResolvedBy,
+    now = new Date()
+  ): { record: DocReviewRecord | null; state: ReviewStateFile } {
+    const state = this.loadState();
+    const prev = state.docs[docId];
+    if (!prev?.weakSpots?.[key]) {
+      return { record: prev ?? null, state };
+    }
+
+    const stampedAt = now.toISOString();
+    const nextSpot: WeakSpotRecord = {
+      ...prev.weakSpots[key],
+      status: 'resolved',
+      resolvedAt: stampedAt,
+      resolvedBy,
+      lastTestedAt: stampedAt,
+    };
+    const record: DocReviewRecord = {
+      ...prev,
+      weakSpots: { ...prev.weakSpots, [key]: nextSpot },
+    };
+    state.docs[docId] = record;
+    state.updatedAt = stampedAt;
+    this.writeAtomic(state);
+    return { record, state };
+  }
+
+  touchWeakSpots(
+    docId: string,
+    keys: string[],
+    now = new Date()
+  ): { record: DocReviewRecord | null; state: ReviewStateFile } {
+    const state = this.loadState();
+    const prev = state.docs[docId];
+    if (!prev?.weakSpots) return { record: prev ?? null, state };
+
+    const stampedAt = now.toISOString();
+    let touched = false;
+    const nextWeakSpots: Record<string, WeakSpotRecord> = { ...prev.weakSpots };
+    for (const key of keys) {
+      const spot = nextWeakSpots[key];
+      if (!spot) continue;
+      nextWeakSpots[key] = { ...spot, lastTestedAt: stampedAt };
+      touched = true;
+    }
+    if (!touched) return { record: prev, state };
+
+    const record: DocReviewRecord = { ...prev, weakSpots: nextWeakSpots };
+    state.docs[docId] = record;
+    state.updatedAt = stampedAt;
+    this.writeAtomic(state);
+    return { record, state };
+  }
+
+  cleanupWeakSpots(
+    docId: string,
+    keys: string[],
+    now = new Date()
+  ): { record: DocReviewRecord | null; state: ReviewStateFile } {
+    const state = this.loadState();
+    const prev = state.docs[docId];
+    if (!prev?.weakSpots) return { record: prev ?? null, state };
+
+    const nextWeakSpots: Record<string, WeakSpotRecord> = { ...prev.weakSpots };
+    let removed = false;
+    for (const key of keys) {
+      if (nextWeakSpots[key]) {
+        delete nextWeakSpots[key];
+        removed = true;
+      }
+    }
+    if (!removed) return { record: prev, state };
+
+    const stampedAt = now.toISOString();
+    const record: DocReviewRecord = { ...prev, weakSpots: nextWeakSpots };
+    state.docs[docId] = record;
+    state.updatedAt = stampedAt;
+    this.writeAtomic(state);
+    return { record, state };
+  }
+
+  getDueDocIds(
+    allDocIds: string[],
+    state: ReviewStateFile,
+    now = new Date(),
+    options?: { activeWeakSpotDocIds?: ReadonlySet<string> }
+  ): string[] {
     const today = todayYmd(now);
-    const due: Array<{ id: string; priority: number; dueDate: string }> = [];
+    const weakDocIds = options?.activeWeakSpotDocIds;
+    const due: Array<{
+      id: string;
+      priority: number;
+      dueDate: string;
+      weak: number;
+    }> = [];
 
     for (const docId of allDocIds) {
       const rec = state.docs[docId];
       if (!rec) continue;
+      // 仅因挂载弱点或状态覆盖而建立的占位记录不进入 FSRS 到期队列。
+      if (rec.reviewCount === 0 && rec.mastery === 'untested') continue;
       if (rec.mastery === 'gap') {
-        due.push({ id: docId, priority: 0, dueDate: rec.dueDate });
+        due.push({
+          id: docId,
+          priority: 0,
+          dueDate: rec.dueDate,
+          weak: weakDocIds?.has(docId) ? 0 : 1,
+        });
       } else if (rec.dueDate <= today) {
-        due.push({ id: docId, priority: rec.mastery === 'partial' ? 1 : 2, dueDate: rec.dueDate });
+        due.push({
+          id: docId,
+          priority: rec.mastery === 'partial' ? 1 : 2,
+          dueDate: rec.dueDate,
+          weak: weakDocIds?.has(docId) ? 0 : 1,
+        });
       }
     }
 
-    due.sort((a, b) => a.priority - b.priority || a.dueDate.localeCompare(b.dueDate));
+    due.sort(
+      (a, b) =>
+        a.weak - b.weak ||
+        a.priority - b.priority ||
+        a.dueDate.localeCompare(b.dueDate)
+    );
     return due.map((item) => item.id);
   }
 }

@@ -41,16 +41,36 @@ function resolveClientRelativeDocId(fromRelPath: string, rawHref: string): strin
   return normalized.replace(/\.md$/i, '');
 }
 
+function WeakSpotDot() {
+  return (
+    <span
+      title="已标记卡壳（只读提示）"
+      aria-label="已标记卡壳"
+      className="ml-2 inline-block h-2 w-2 rounded-full bg-red-500 align-middle"
+    />
+  );
+}
+
+function headingNodeId(node: unknown): string | undefined {
+  if (!node || typeof node !== 'object') return undefined;
+  const properties = (node as { properties?: Record<string, unknown> }).properties;
+  const id = properties?.id;
+  return typeof id === 'string' && id.length > 0 ? id : undefined;
+}
+
 export const MarkdownRenderer = memo(function MarkdownRenderer({
   markdown,
   currentRelPath,
   existingDocIds,
   onNavigateDoc,
+  weakAnchorIds,
 }: {
   markdown: string;
   currentRelPath: string;
   existingDocIds: Set<string>;
   onNavigateDoc?: (docId: string) => void;
+  /** 原文阅读模式：仅在已标红卡壳的标题旁展示轻量只读红点。 */
+  weakAnchorIds?: Set<string>;
 }) {
   return (
     <div className="md-prose">
@@ -58,6 +78,24 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}
         components={{
+          h2({ node, children }) {
+            const id = headingNodeId(node);
+            return (
+              <h2>
+                {children}
+                {id && weakAnchorIds?.has(id) ? <WeakSpotDot /> : null}
+              </h2>
+            );
+          },
+          h3({ node, children }) {
+            const id = headingNodeId(node);
+            return (
+              <h3>
+                {children}
+                {id && weakAnchorIds?.has(id) ? <WeakSpotDot /> : null}
+              </h3>
+            );
+          },
           a({ href, children }) {
             const raw = href ?? '';
             if (/^(https?:|mailto:|tel:)/i.test(raw)) {

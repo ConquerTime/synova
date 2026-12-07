@@ -16,6 +16,7 @@ import { useKb } from '@/components/KbProvider';
 import { OutlineRecallMode } from '@/components/OutlineRecallMode';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { docHref, LAYER_META, MASTERY_META } from '@/lib/kb/ui-meta';
+import { reconcileWeakSpots } from '@/lib/kb/weak-spots';
 import {
   buildRouteQueue,
   computeRouteProgress,
@@ -30,7 +31,14 @@ import type { FsrsRatingKey, KbDocDetail } from '@/lib/kb/types';
 type ReviewTab = 'due' | 'sprint' | 'map';
 
 export default function ReviewPage() {
-  const { corpus, loading, rateDoc } = useKb();
+  const {
+    corpus,
+    loading,
+    rateDoc,
+    markWeakSpot,
+    resolveWeakSpot,
+    cleanupWeakSpots,
+  } = useKb();
   const [tab, setTab] = useState<ReviewTab>('due');
 
   // Sprint builder controls
@@ -686,9 +694,38 @@ export default function ReviewPage() {
 
                 {previewMode === 'outline' ? (
                   <OutlineRecallMode
-                    sections={currentDetail.sections}
+                    groups={currentDetail.headingGroups}
+                    weakSpots={
+                      corpus.reviewState.docs[currentDetail.id]?.weakSpots
+                    }
                     currentRelPath={currentDetail.relPath}
                     existingDocIds={existingDocIds}
+                    defaultOnlyWeak={
+                      reconcileWeakSpots(
+                        currentDetail.headingGroups,
+                        currentDetail.mermaidBlocks,
+                        corpus.reviewState.docs[currentDetail.id]?.weakSpots
+                      ).matched.length > 0
+                    }
+                    onToggleWeakSpot={(group, activeMatch) => {
+                      if (activeMatch) {
+                        void resolveWeakSpot(
+                          currentDetail.id,
+                          activeMatch.key,
+                          'manual'
+                        );
+                        return;
+                      }
+                      void markWeakSpot(currentDetail.id, {
+                        key: group.key,
+                        kind: 'h2',
+                        anchorId: group.anchorId,
+                        titleSnapshot: group.heading,
+                      });
+                    }}
+                    onCleanupDrifted={(keys) =>
+                      void cleanupWeakSpots(currentDetail.id, keys)
+                    }
                   />
                 ) : (
                   <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-6">
