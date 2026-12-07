@@ -1,7 +1,9 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import {
+  launchExternalCommand,
+  type LaunchCommand,
+} from '@/lib/kb/external-launch';
 import { resolveSafeKbFile } from '@/lib/kb/path-guard';
 import type {
   DriftState,
@@ -11,7 +13,6 @@ import type {
   StudioTrack,
   WorkspaceConfig,
   WorkspaceConfigStatus,
-  WorkspaceOpenApp,
   WorkspaceRenderManifestSummary,
   WorkspaceStatus,
   WorkspaceTarget,
@@ -19,34 +20,18 @@ import type {
 } from './types';
 import { isPlainObject } from './utils';
 
-const execFileAsync = promisify(execFile);
-
 export const STUDIO_LOCAL_CONFIG_REL_PATH = '.kb/studio-config.local.json';
 
 const CONFIG_GUIDANCE =
   '未检测到可用的本机外部工作区配置 .kb/studio-config.local.json。可执行 `cp .kb/studio-config.example.json .kb/studio-config.local.json` 并填入本机 workspaceRoot（受 .gitignore 隔离，绝不入库）。未挂载时所有仓内创作、安检、分镜与复制 storyboard.json 功能均 100% 正常可用。';
 
-const APP_BUNDLE_NAME: Record<Exclude<WorkspaceOpenApp, 'finder'>, string> = {
-  cursor: 'Cursor',
-  vscode: 'Visual Studio Code',
-  orca: 'Orca',
+export type WorkspaceLaunchCommand = LaunchCommand;
+
+export type WorkspaceLauncher = (launch: WorkspaceLaunchCommand) => Promise<void>;
+
+export const defaultWorkspaceLauncher: WorkspaceLauncher = async (launch) => {
+  await launchExternalCommand(launch);
 };
-
-export type WorkspaceLauncher = (args: string[]) => Promise<void>;
-
-export const defaultWorkspaceLauncher: WorkspaceLauncher = async (args: string[]) => {
-  await execFileAsync('open', args);
-};
-
-/**
- * Builds macOS `open` CLI argument array for opening an external workspace directory.
- */
-export function buildWorkspaceOpenArgs(app: WorkspaceOpenApp, resolvedDir: string): string[] {
-  if (app === 'finder') {
-    return [resolvedDir];
-  }
-  return ['-a', APP_BUNDLE_NAME[app], resolvedDir];
-}
 
 /**
  * Strictly validates `workspace.subpath` from `00-brief.md`:
@@ -70,12 +55,19 @@ export function isValidWorkspaceSubpath(subpath: string): boolean {
   return true;
 }
 
-function isSafeAbsoluteConfigRoot(rawPath: string): boolean {
+export function isSafeAbsoluteConfigRoot(
+  rawPath: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
   if (!rawPath || typeof rawPath !== 'string') return false;
   const trimmed = rawPath.trim();
-  if (!trimmed || trimmed.includes('\0') || trimmed.includes('\\')) return false;
-  if (!path.isAbsolute(trimmed)) return false;
-  const segments = trimmed.split('/');
+  if (!trimmed || trimmed.includes('\0')) return false;
+  // On Windows absolute paths legitimately contain backslashes; on POSIX keep
+  // rejecting them as a traversal-defence measure.
+  if (platform !== 'win32' && trimmed.includes('\\')) return false;
+  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+  if (!pathApi.isAbsolute(trimmed)) return false;
+  const segments = trimmed.split(/[\\/]+/);
   if (segments.some((seg) => seg === '..' || seg === '.')) return false;
   return true;
 }

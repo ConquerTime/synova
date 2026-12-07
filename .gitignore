@@ -25,3 +25,7 @@ out/
 .env
 next-env.d.ts
 tsconfig.tsbuildinfo
+
+# CLI / runtime build artifacts
+cli/assets/
+dist/

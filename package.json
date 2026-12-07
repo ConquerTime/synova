@@ -10,7 +10,10 @@
     "build": "next build",
     "start": "next start -H 0.0.0.0 -p 3210",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "node --import tsx --test \"tests/*.test.ts\"",
+    "test:cli": "node --test \"cli/tests/*.test.mjs\"",
+    "runtime:build": "node scripts/build-runtime.mjs",
+    "e2e:cli": "node scripts/e2e-cli.mjs"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "latest",
@@ -50,6 +53,7 @@
     "remark-parse": "^11.0.0",
     "remark-rehype": "^11.1.2",
     "tailwindcss": "latest",
+    "tar": "^8.1.4",
     "tsx": "latest",
     "typescript": "^5.8.3",
     "unified": "^11.0.5"

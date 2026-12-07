@@ -281,7 +281,7 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (reveal) {
-        flashNotice('已在 Finder 中定位文件');
+        flashNotice('已在文件管理器中定位文件');
       } else {
         flashNotice(`已通过 ${OPEN_MODE_META[effectiveMode].shortLabel} 打开原文件`);
       }

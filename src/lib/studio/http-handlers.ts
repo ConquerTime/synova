@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ProviderConfigSchema } from '@/lib/interview/ai-stream';
 import { getKbRoot } from '@/lib/kb/index-manager';
+import { buildWorkspaceOpenCommand } from '@/lib/kb/platform-open';
 import {
   createStudioL3AuditSseResponse,
   type StudioAiTextStreamer,
@@ -22,7 +23,6 @@ import {
 import { isValidHttpUrl } from './types';
 import type { StudioStore } from './store';
 import {
-  buildWorkspaceOpenArgs,
   defaultWorkspaceLauncher,
   loadWorkspaceConfig,
   parseByteRangeHeader,
@@ -465,6 +465,7 @@ export function createStudioHandoffPostHandler(deps?: StudioCorpusHandlerDeps) {
 
 export interface StudioOpenWorkspaceHandlerDeps extends StudioCorpusHandlerDeps {
   launchApp?: WorkspaceLauncher;
+  platform?: NodeJS.Platform;
 }
 
 const StudioOpenWorkspaceBodySchema = z
@@ -534,8 +535,12 @@ export function createStudioOpenWorkspacePostHandler(deps?: StudioOpenWorkspaceH
       }
 
       const launcher = deps?.launchApp ?? defaultWorkspaceLauncher;
-      const args = buildWorkspaceOpenArgs(parsed.data.app, resolution.resolvedPath);
-      await launcher(args);
+      const launch = buildWorkspaceOpenCommand(
+        deps?.platform ?? process.platform,
+        parsed.data.app,
+        resolution.resolvedPath
+      );
+      await launcher(launch);
 
       return NextResponse.json(
         {

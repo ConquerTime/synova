@@ -11,34 +11,40 @@
 | `self/` | 个人经历与资产：项目复盘、STAR 故事、面试复盘、学习日志 |
 | `spaces/` | 场景工作台：学习计划、面试冲刺包、分享提纲（只引不抄） |
 
-## 快速开始
+## 启动
 
-公开仓采用扁平布局：仓库根就是 App；clone 到 `app/` 后，`app/package.json` 即 App 根。
+推荐使用 Synova CLI，知识库内不会出现 App 源码或依赖：
 
-1. **安装公开 App**（任选其一）：
+```bash
+# 在任意目录安装并启动（首次会下载运行时）
+npx synova-cli
 
-   ```bash
-   # 如果手上已有公开仓 checkout，可直接运行它的 bootstrap 脚本：
-   bash <公开仓根目录>/scripts/bootstrap.sh --kb .
-   # 公开仓尚未创建时，可用 APP_REPO=<本地路径或现有仓> 覆盖默认地址
+# 或全局安装后
+synova
+```
 
-   # 或手动 clone：
-   git clone https://github.com/ConquerTime/synova.git app
-   ```
+如果当前目录不是知识库根目录，可显式指定：
 
-2. **安装依赖并启动**：
+```bash
+synova --kb <本目录>
+```
 
-   ```bash
-   cd <KB 根目录>/app
-   npm ci
-   npm run dev
-   ```
+CLI 会从 `~/.config/synova/config.json`（Windows 为 `%APPDATA%\synova\config.json`）读取默认 KB，也可以用 `synova init --set-default` 写入。
 
-   如果 App 与 KB 不在同一父目录，启动时用 `KB_ROOT` 指向本目录：
+## 从源码运行（贡献者）
 
-   ```bash
-   KB_ROOT=<KB 根目录> npm run dev
-   ```
+```bash
+git clone https://github.com/ConquerTime/synova.git
+cd synova
+npm ci
+KB_ROOT=<本目录> npm run dev
+```
+
+旧模型 A（`scripts/bootstrap.sh` 把公开仓 clone 到 `app/`）仍然兼容，但已标记 legacy；CLI 检测到 `app/` 时只提示，不会删除。
+
+## Skills
+
+`.agents/skills/` 由 `synova init` 从公开仓的 `kb-skills/` 写入。`synova sync` 会展示 `AGENTS.md` 与 skills 的差异，默认不覆盖本地修改；确认后加 `--write`。
 
 ## Interview profile
 
@@ -47,7 +53,5 @@
 ## 版本管理
 
 - `.kb/` 是 Companion App 的本地状态（复习记录、AI 会话等），模板默认忽略；如需版本化，自行从 `.gitignore` 移除。
-- `app/` 与 `node_modules/` 也被忽略，App 由公开仓独立升级。
 - 不要把 API Key、`.env.local`、绝对路径或他人的私有资料提交到公开仓。
-
-更完整的仓库模型见公开仓的 `docs/adr/0003-open-source-split-and-brand.md`。
+- 更完整的仓库模型见公开仓的 `docs/adr/0004-cli-distribution.md` 与 `docs/adr/0003-open-source-split-and-brand.md`。

@@ -481,7 +481,7 @@ useEffect(() => {
                   onClick={() => void openLocalFile(doc.relPath, { reveal: true })}
                   className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-[var(--line-hairline)] bg-white px-2 py-0.5 text-[11px] text-[var(--ink-secondary)] hover:bg-[var(--bg-tint)]"
                 >
-                  Finder
+                  定位
                 </button>
               </div>
             </div>

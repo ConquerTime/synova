@@ -69,9 +69,11 @@ test('user config writes atomically with 0600 and reads back', () => {
     writeUserConfig('/tmp/example-kb');
     const config = readUserConfig();
     assert.equal(config?.version, 1);
-    assert.equal(config?.kbRoot, '/tmp/example-kb');
+    assert.equal(config?.kbRoot, path.resolve('/tmp/example-kb'));
     const file = getUserConfigPath();
-    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    }
     assert.equal(
       fs.readdirSync(path.dirname(file)).some((name) => name.endsWith('.tmp')),
       false
@@ -89,11 +91,11 @@ test('resolveKbRoot prefers env over config and falls back to default', () => {
     writeUserConfig('/tmp/example-config');
     const configOnly = withEnv('KB_ROOT', undefined, () => resolveKbRoot());
     assert.equal(configOnly.source, 'config');
-    assert.equal(configOnly.kbRoot, '/tmp/example-config');
+    assert.equal(configOnly.kbRoot, path.resolve('/tmp/example-config'));
 
     const envWins = withEnv('KB_ROOT', '/tmp/example-env', () => resolveKbRoot());
     assert.equal(envWins.source, 'env');
-    assert.equal(envWins.kbRoot, '/tmp/example-env');
+    assert.equal(envWins.kbRoot, path.resolve('/tmp/example-env'));
 
     fs.rmSync(path.join(dir, 'config.json'));
     const fallback = withEnv('KB_ROOT', undefined, () => resolveKbRoot());

@@ -1,27 +1,19 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { launchExternalCommand } from '@/lib/kb/external-launch';
 import { getIndexManager } from '@/lib/kb/index-manager';
 import { resolveSafeKbFile } from '@/lib/kb/path-guard';
+import { buildLocalOpenCommand, describeOpenFailure } from '@/lib/kb/platform-open';
 import { buildLocalOpenUri } from '@/lib/kb/ui-meta';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
-
-const execFileAsync = promisify(execFile);
 
 const OpenFileSchema = z.object({
   relPath: z.string().min(1),
   reveal: z.boolean().optional(),
   mode: z.enum(['file', 'cursor', 'orca', 'vscode']).optional().default('file'),
 });
-
-const APP_BUNDLE_NAME: Record<'cursor' | 'orca' | 'vscode', string> = {
-  cursor: 'Cursor',
-  orca: 'Orca',
-  vscode: 'Visual Studio Code',
-};
 
 export async function POST(req: NextRequest) {
   let rawBody: unknown;
@@ -47,22 +39,19 @@ export async function POST(req: NextRequest) {
 
   const { mode, reveal } = parsed.data;
   const uri = buildLocalOpenUri(mode, safePath);
+  const command = buildLocalOpenCommand(process.platform, mode, safePath, { reveal });
 
   try {
-    let args: string[];
-    if (reveal) {
-      args = ['-R', safePath];
-    } else if (mode === 'file') {
-      args = [safePath];
-    } else {
-      args = ['-a', APP_BUNDLE_NAME[mode], safePath];
-    }
-    await execFileAsync('open', args);
+    await launchExternalCommand(command);
     return NextResponse.json({ ok: true, mode, uri });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
     return NextResponse.json(
-      { error: `本地打开失败: ${msg}`, mode, uri },
+      {
+        error: `本地打开失败: ${describeOpenFailure(command, err)}`,
+        mode,
+        uri,
+        platform: process.platform,
+      },
       { status: 500 }
     );
   }
