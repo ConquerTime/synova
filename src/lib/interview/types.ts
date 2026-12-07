@@ -193,6 +193,64 @@ export interface MockSession {
   turns: MockSessionTurn[];
 }
 
+export interface StarStory {
+  id: string;
+  title: string;
+  situational: string;
+  task: string;
+  action: string;
+  result: string;
+  reflection: string;
+  followUpPrompts: string[];
+  scenes: string[];
+  provenanceTier: ProvenanceTier;
+  /** 原始 `**Provenance:**` 文本；缺省时为空串。 */
+  provenanceRaw: string;
+  sourceFile: string;
+  docId?: string;
+}
+
+export interface StorySceneRow {
+  storyTitle: string;
+  scenes: string[];
+}
+
+export interface StoryBankCorpus {
+  stories: StarStory[];
+  sceneIndex: StorySceneRow[];
+}
+
+export interface StatedPriority {
+  speaker: string;
+  quote: string;
+}
+
+export type DebriefOutcome = 'pending' | 'pass' | 'reject' | 'unknown';
+
+export interface InterviewDebriefSections {
+  priorities: string;
+  questions: string;
+  gaps: string;
+  nextSteps: string;
+}
+
+export interface InterviewDebrief {
+  id: string;
+  company: string;
+  role: string;
+  round: string;
+  date: string;
+  outcome: DebriefOutcome;
+  inputSource: string;
+  interviewerRole: string;
+  statedPriorities: StatedPriority[];
+  related: string[];
+  sections: InterviewDebriefSections;
+  bodyMarkdown: string;
+  sourceFile: string;
+  docId?: string;
+}
+
 export interface InterviewCorpusPayload {
   generatedAt: string;
   lanUrls: string[];
@@ -208,5 +266,8 @@ export interface InterviewCorpusPayload {
   scripts: OralScript[];
   cards: ReviewCard[];
   chapters: ChapterDoc[];
+  stories: StarStory[];
+  storySceneIndex: StorySceneRow[];
+  debriefs: InterviewDebrief[];
   state: InterviewReviewState;
 }

@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
+  BookMarked,
   BookOpen,
+  ClipboardList,
   Flame,
   Mic,
   RefreshCw,
@@ -25,13 +27,22 @@ import {
   InterviewCommandPalette,
   type InterviewPaletteTarget,
 } from './InterviewCommandPalette';
+import { InterviewDebriefsView } from './InterviewDebriefsView';
 import { KnowledgeDeck } from './KnowledgeDeck';
 import { MockArena } from './MockArena';
 import { RehearsalStudio } from './RehearsalStudio';
+import { StoryBankView } from './StoryBankView';
 
-type ActiveTab = 'rehearsal' | 'emergency' | 'knowledge' | 'arena';
+type ActiveTab = 'rehearsal' | 'emergency' | 'knowledge' | 'arena' | 'stories' | 'debriefs';
 
-const VALID_TABS = new Set<ActiveTab>(['rehearsal', 'emergency', 'knowledge', 'arena']);
+const VALID_TABS = new Set<ActiveTab>([
+  'rehearsal',
+  'emergency',
+  'knowledge',
+  'arena',
+  'stories',
+  'debriefs',
+]);
 
 export function InterviewStudioShell() {
   const { corpus: kbCorpus, paletteOpen: kbPaletteOpen, settingsOpen } = useKb();
@@ -268,6 +279,18 @@ export function InterviewStudioShell() {
       icon: Flame,
       badge: stats.dueCount > 0 ? `${stats.dueCount} 待补` : undefined,
     },
+    {
+      id: 'stories',
+      label: '故事库',
+      desc: `${corpus.stories.length} 个 STAR 故事 · A/B/C/D 溯源`,
+      icon: BookMarked,
+    },
+    {
+      id: 'debriefs',
+      label: '面试复盘',
+      desc: `${corpus.debriefs.length} 场真实复盘 · 优先级与薄弱点`,
+      icon: ClipboardList,
+    },
   ];
 
   const lanHint = corpus.lanUrls.find((u) => !u.includes('localhost'));
@@ -352,8 +375,8 @@ export function InterviewStudioShell() {
           </div>
         </div>
 
-        {/* 4 Sub-view Tabs */}
-        <nav className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {/* Sub-view Tabs */}
+        <nav className="grid grid-cols-2 gap-2 lg:grid-cols-3">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -447,6 +470,10 @@ export function InterviewStudioShell() {
           onRateCard={handleRateCard}
         />
       )}
+
+      {activeTab === 'stories' && <StoryBankView stories={corpus.stories} />}
+
+      {activeTab === 'debriefs' && <InterviewDebriefsView debriefs={corpus.debriefs} />}
 
       <InterviewCommandPalette
         open={interviewPaletteOpen}

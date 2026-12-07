@@ -5,11 +5,15 @@ import { getIndexManager, getKbRoot } from '@/lib/kb/index-manager';
 import { getInterviewProfile, getInterviewProfilePath, INTERVIEW_PROFILE_REL_PATH } from './profile';
 import { parseKnowledgeCorpus } from './parsers/knowledge-parser';
 import { parseProjectsDirectory } from './parsers/projects-parser';
+import { parseStoryBank } from './parsers/stories-parser';
+import { parseDebriefsDirectory } from './parsers/debriefs-parser';
 import { InterviewStore } from './store';
 import type { InterviewCorpusPayload, InterviewReviewState } from './types';
 
 const WATCH_SUBDIRS: Array<[string, string]> = [
   ['self', 'projects'],
+  ['self', 'stories'],
+  ['self', 'interviews'],
   ['wiki', 'ai-agent'],
   ['wiki', 'frontend-fullstack'],
   ['spaces', 'interview-sprints'],
@@ -122,6 +126,8 @@ export class InterviewCorpusManager {
     this.cardIdMigrations = profile.knowledge?.cardIdMigrations ?? [];
     const projects = parseProjectsDirectory(this.kbRoot, profile);
     const knowledge = parseKnowledgeCorpus(this.kbRoot, profile);
+    const storyBank = parseStoryBank(this.kbRoot);
+    const debriefs = parseDebriefsDirectory(this.kbRoot);
 
     const cards = [...projects.cards, ...knowledge.cards];
     this.cached = {
@@ -139,6 +145,9 @@ export class InterviewCorpusManager {
       scripts: projects.scripts,
       cards,
       chapters: knowledge.chapters,
+      stories: storyBank.stories,
+      storySceneIndex: storyBank.sceneIndex,
+      debriefs,
     };
     return this.cached;
   }
