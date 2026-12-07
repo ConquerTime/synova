@@ -23,6 +23,7 @@ import { DocReaderBody } from './doc/DocReaderBody';
 import { DocReviewBar } from './doc/DocReviewBar';
 import { DocStudyModeBar } from './doc/DocStudyModeBar';
 import { DocOutlineCard } from './doc/DocOutlineCard';
+import { DocFloatingOutline } from './doc/DocFloatingOutline';
 import { DocRouteBar } from './doc/DocRouteBar';
 import { DocRouteStartCard } from './doc/DocRouteStartCard';
 import { HtmlDocPreview } from './doc/HtmlDocPreview';
@@ -41,7 +42,16 @@ import { useRouteProgress } from './doc/useRouteProgress';
 import { ContextDrawer } from './ContextDrawer';
 import { AiRecallPanel } from './AiRecallPanel';
 import { FormatCheckModal } from './FormatCheckModal';
-import { loadOutlineOpen, persistOutlineOpen } from '@/lib/kb/doc-outline';
+import {
+  computeFloatingOutlineBottomOffset,
+  DOC_OUTLINE_NARROW_MEDIA_QUERY,
+  isOutlinePanelVisible,
+  loadOutlineOpen,
+  persistOutlineOpen,
+  resolveDocEscapeAction,
+  resolveOutlinePresentation,
+  shouldAutoCloseFloatingOutline,
+} from '@/lib/kb/doc-outline';
 import {
   isDocFullscreenActive,
   loadDocFullscreen,
@@ -62,6 +72,12 @@ import type {
 } from '@/lib/kb/types';
 
 type RightPanel = 'context' | 'ai';
+
+/**
+ * 悬浮大纲的会话内跨文档展开记忆：
+ * 留在模块级内存而非 sessionStorage/localStorage，SPA 切文档时保留，整页刷新自然重置为 false。
+ */
+let rememberedFloatingOutlineOpen = false;
 
 export function DocReaderView({ docId }: { docId: string }) {
   const {
@@ -220,9 +236,36 @@ export function DocReaderView({ docId }: { docId: string }) {
   const [formatCheckOpen, setFormatCheckOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [isNarrow, setIsNarrow] = useState(false);
+  const [floatingOutlineOpen, setFloatingOutlineOpen] = useState(false);
+  const [viewportHydrated, setViewportHydrated] = useState(false);
+  const [footerHeight, setFooterHeight] = useState<number | null>(null);
+  const [fullscreenRouteBarHeight, setFullscreenRouteBarHeight] = useState(0);
   const articleRef = useRef<HTMLElement>(null);
   const headerRef = useRef<HTMLElement>(null);
+  const footerRef = useRef<HTMLElement>(null);
+  const fullscreenRouteBarRef = useRef<HTMLDivElement>(null);
+  const outlineButtonRef = useRef<HTMLButtonElement>(null);
   const readerScrollRef = useRef<HTMLDivElement>(null);
+
+  const updateFloatingOutlineOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setFloatingOutlineOpen((prev) => {
+        const resolved = typeof next === 'function' ? next(prev) : next;
+        rememberedFloatingOutlineOpen = resolved;
+        return resolved;
+      });
+    },
+    []
+  );
+
+  const closeFloatingOutline = useCallback(() => {
+    updateFloatingOutlineOpen(false);
+  }, [updateFloatingOutlineOpen]);
+
+  const toggleFloatingOutline = useCallback(() => {
+    updateFloatingOutlineOpen((prev) => !prev);
+  }, [updateFloatingOutlineOpen]);
 
   const isHtml = data?.doc.kind === 'html';
 
@@ -248,31 +291,63 @@ export function DocReaderView({ docId }: { docId: string }) {
   });
 
   const hasOutline = !isHtml && (data?.doc.sections.length ?? 0) > 0;
-  const outlineEnabled =
-    !isHtml &&
-    effectiveMode === 'read' &&
-    outlineOpen &&
-    hasOutline &&
-    !fullscreenActive;
+  const floatingMode = fullscreenActive || isNarrow;
+  const outlinePresentation = resolveOutlinePresentation({
+    isHtml,
+    effectiveMode,
+    hasOutline,
+    fullscreenActive,
+    isNarrow,
+  });
+  const outlineVisible = isOutlinePanelVisible({
+    presentation: outlinePresentation,
+    sidebarOpen: outlineOpen,
+    floatingOpen: floatingOutlineOpen,
+  });
   const outline = useDocOutline({
-    enabled: outlineEnabled,
+    enabled: outlineVisible,
     docId,
     content: data?.doc.bodyMarkdown ?? '',
     contentRootRef: articleRef,
-    headerRef,
+    headerRef: fullscreenActive ? fullscreenRouteBarRef : headerRef,
+    scrollContainerRef: fullscreenActive ? readerScrollRef : undefined,
   });
 
   useEffect(() => {
     setFormatCheckOpen(false);
   }, [docId]);
 
-useEffect(() => {
+  useEffect(() => {
+    const initialFullscreen = loadDocFullscreen();
+    const mediaQuery = window.matchMedia(DOC_OUTLINE_NARROW_MEDIA_QUERY);
+    const initialNarrow = mediaQuery.matches;
+
     setOutlineOpen(loadOutlineOpen());
+    setFullscreen(initialFullscreen);
+    setIsNarrow(initialNarrow);
+    if (initialFullscreen || initialNarrow) {
+      setFloatingOutlineOpen(rememberedFloatingOutlineOpen);
+    } else {
+      rememberedFloatingOutlineOpen = false;
+      setFloatingOutlineOpen(false);
+    }
+    setViewportHydrated(true);
+
+    const handleChange = (event: MediaQueryListEvent) => {
+      setIsNarrow(event.matches);
+    };
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
   }, []);
 
+  // 仅在 hydration 完成后处于非悬浮态时清零跨文档记忆，避免切文档 remount 竞态误收起。
   useEffect(() => {
-    setFullscreen(loadDocFullscreen());
-  }, []);
+    if (!viewportHydrated) return;
+    if (!floatingMode) {
+      rememberedFloatingOutlineOpen = false;
+      setFloatingOutlineOpen(false);
+    }
+  }, [viewportHydrated, floatingMode]);
 
   // 学习模式与全屏互斥：切到盲讲/挖空时强制退出并清掉会话偏好。
   useEffect(() => {
@@ -282,16 +357,84 @@ useEffect(() => {
     }
   }, [fullscreen, effectiveMode]);
 
+  // 窄屏非全屏下动态测量吸底复习栏高度，确保悬浮大纲在其换行时也不重叠。
   useEffect(() => {
-    if (!fullscreenActive) return;
+    if (outlinePresentation !== 'floating' || fullscreenActive) return;
+    const footer = footerRef.current;
+    if (!footer) return;
+    const measure = () => {
+      const height = footer.getBoundingClientRect().height;
+      setFooterHeight(height > 0 ? height : null);
+    };
+    measure();
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(measure)
+        : null;
+    observer?.observe(footer);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [outlinePresentation, fullscreenActive]);
+
+  // 全屏下测量顶部紧凑路线栏高度，避免悬浮大纲展开后遮挡路线栏。
+  useEffect(() => {
+    if (
+      outlinePresentation !== 'floating' ||
+      !fullscreenActive ||
+      !activeRoute
+    ) {
+      setFullscreenRouteBarHeight(0);
+      return;
+    }
+    const bar = fullscreenRouteBarRef.current;
+    if (!bar) {
+      setFullscreenRouteBarHeight(0);
+      return;
+    }
+    const measure = () => {
+      setFullscreenRouteBarHeight(Math.ceil(bar.getBoundingClientRect().height));
+    };
+    measure();
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(measure)
+        : null;
+    observer?.observe(bar);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [outlinePresentation, fullscreenActive, activeRoute]);
+
+  useEffect(() => {
+    const action = resolveDocEscapeAction({
+      presentation: outlinePresentation,
+      floatingOpen: floatingOutlineOpen,
+      fullscreenActive,
+    });
+    if (action === 'none') return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      if (action === 'close-floating-outline') {
+        event.preventDefault();
+        updateFloatingOutlineOpen(false);
+        return;
+      }
       setFullscreen(false);
       persistDocFullscreen(false);
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [fullscreenActive]);
+  }, [
+    outlinePresentation,
+    floatingOutlineOpen,
+    fullscreenActive,
+    updateFloatingOutlineOpen,
+  ]);
 
   // The URL's ?mode= is authoritative when navigation changes it (deep link,
   // back/forward); user clicks only change local state until the URL changes.
@@ -533,24 +676,29 @@ useEffect(() => {
 
               {!isHtml && effectiveMode === 'read' && (
                 <button
+                  ref={outlineButtonRef}
                   type="button"
                   onClick={() => {
-                    const next = !outlineOpen;
-                    setOutlineOpen(next);
-                    persistOutlineOpen(next);
+                    if (floatingMode) {
+                      toggleFloatingOutline();
+                    } else {
+                      const next = !outlineOpen;
+                      setOutlineOpen(next);
+                      persistOutlineOpen(next);
+                    }
                   }}
                   disabled={!hasOutline}
-                  aria-pressed={outlineEnabled}
-                  aria-controls="doc-outline-panel"
+                  aria-pressed={outlineVisible}
+                  aria-controls={outlineVisible ? 'doc-outline-panel' : undefined}
                   title={
                     hasOutline
-                      ? outlineOpen
+                      ? outlineVisible
                         ? '隐藏大纲'
                         : '显示大纲'
                       : '本文档没有可导航的标题'
                   }
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                    outlineEnabled
+                    outlineVisible
                       ? 'border-blue-200 bg-blue-50 text-blue-700'
                       : 'border-[var(--line-hairline)] bg-white text-[var(--ink-primary)] hover:bg-[var(--bg-tint)]'
                   }`}
@@ -612,17 +760,19 @@ useEffect(() => {
         }
       >
         {fullscreenActive && activeRoute && (
-          <DocRouteBar
-            route={activeRoute}
-            currentDocId={doc.id}
-            progress={getRouteProgress(routeState, activeRoute.id)}
-            open={routeOpen}
-            onToggleOpen={() => setRouteOpen((open) => !open)}
-            onNavigate={goToRouteDoc}
-            onSetCompleted={handleSetRouteCompleted}
-            onBackToMap={() => router.push(docHref(activeRoute.mapDocId))}
-            compact
-          />
+          <div ref={fullscreenRouteBarRef} className="sticky top-0 z-20">
+            <DocRouteBar
+              route={activeRoute}
+              currentDocId={doc.id}
+              progress={getRouteProgress(routeState, activeRoute.id)}
+              open={routeOpen}
+              onToggleOpen={() => setRouteOpen((open) => !open)}
+              onNavigate={goToRouteDoc}
+              onSetCompleted={handleSetRouteCompleted}
+              onBackToMap={() => router.push(docHref(activeRoute.mapDocId))}
+              compact
+            />
+          </div>
         )}
 
         <article
@@ -680,7 +830,7 @@ useEffect(() => {
 
         <aside className={fullscreenActive ? 'hidden' : 'min-w-0 lg:col-span-4'}>
           <div className="sticky top-28 min-w-0 overflow-hidden rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-4 lg:max-h-[calc(100vh-12.5rem)] lg:overflow-y-auto">
-            {!isHtml && outlineEnabled && (
+            {outlinePresentation === 'sidebar' && outlineVisible && (
               <DocOutlineCard
                 items={outline.items}
                 activeId={outline.activeId}
@@ -716,9 +866,35 @@ useEffect(() => {
         </button>
       )}
 
+      {/* 全屏或窄屏右下角悬浮大纲 */}
+      {outlinePresentation === 'floating' && (
+        <DocFloatingOutline
+          open={floatingOutlineOpen}
+          items={outline.items}
+          activeId={outline.activeId}
+          bottomOffset={computeFloatingOutlineBottomOffset({
+            fullscreenActive,
+            measuredFooterHeight: footerHeight,
+          })}
+          topReserve={
+            fullscreenActive
+              ? Math.max(64, fullscreenRouteBarHeight + 16)
+              : 72
+          }
+          autoClose={shouldAutoCloseFloatingOutline(isNarrow)}
+          toggleButtonRef={outlineButtonRef}
+          onToggle={toggleFloatingOutline}
+          onClose={closeFloatingOutline}
+          onJump={outline.jumpTo}
+        />
+      )}
+
       {/* Bottom Sticky Review Check-in Bar */}
       {!isHtml && (
-        <footer className="sticky bottom-0 z-20 border-t border-[var(--line-hairline)] bg-[var(--bg-surface)]/95 px-6 py-3 backdrop-blur">
+        <footer
+          ref={footerRef}
+          className="sticky bottom-0 z-20 border-t border-[var(--line-hairline)] bg-[var(--bg-surface)]/95 px-6 py-3 backdrop-blur"
+        >
           <div className="mx-auto max-w-7xl">
             <DocReviewBar
               doc={doc}
