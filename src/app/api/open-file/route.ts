@@ -1,7 +1,6 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { launchExternalCommand } from '@/lib/kb/external-launch';
 import { getIndexManager } from '@/lib/kb/index-manager';
 import { resolveSafeKbFile } from '@/lib/kb/path-guard';
 import { buildLocalOpenCommand, describeOpenFailure } from '@/lib/kb/platform-open';
@@ -9,8 +8,6 @@ import { buildLocalOpenUri } from '@/lib/kb/ui-meta';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
-
-const execFileAsync = promisify(execFile);
 
 const OpenFileSchema = z.object({
   relPath: z.string().min(1),
@@ -45,7 +42,7 @@ export async function POST(req: NextRequest) {
   const command = buildLocalOpenCommand(process.platform, mode, safePath, { reveal });
 
   try {
-    await execFileAsync(command.command, command.args);
+    await launchExternalCommand(command);
     return NextResponse.json({ ok: true, mode, uri });
   } catch (err) {
     return NextResponse.json(

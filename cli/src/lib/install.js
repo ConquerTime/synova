@@ -140,6 +140,9 @@ export async function installFromTarball(
   if (!pathExists(resolvedTarball)) {
     throw new CliError(`找不到运行时 tarball：${resolvedTarball}`);
   }
+  if (source === 'npm' && !integrity) {
+    throw new CliError('npm 来源的运行时缺少 integrity，拒绝安装');
+  }
   verifyIntegrity(resolvedTarball, integrity);
   const computedIntegrity = computeIntegrity(resolvedTarball);
 

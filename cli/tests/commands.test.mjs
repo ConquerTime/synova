@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { runDoctor } from '../src/commands/doctor.js';
+import { runStart } from '../src/commands/start.js';
 import { runUpdate } from '../src/commands/update.js';
 import { main } from '../src/main.js';
 import { CLI_VERSION } from '../src/lib/package-info.js';
@@ -41,6 +42,24 @@ test('doctor fails clearly when no KB can be resolved', async () => {
   assert.equal(code, 1);
   assert.match(captured.text(), /\[fail\] 知识库/);
   assert.match(captured.text(), /结果：失败/);
+});
+
+test('start rejects KBs missing any of the four layers', async () => {
+  const base = makeTempDir();
+  const kb = path.join(base, 'partial');
+  fs.mkdirSync(path.join(kb, 'wiki'), { recursive: true });
+  const captured = captureUi();
+  await assert.rejects(
+    runStart({ kb, open: false }, {
+      ui: captured.ui,
+      cwd: base,
+      env: {
+        SYNOVA_HOME: path.join(base, 'home'),
+        SYNOVA_CONFIG_DIR: path.join(base, 'config'),
+      },
+    }),
+    (err) => /不是完整的知识库/.test(err.message) && /sources/.test(err.message)
+  );
 });
 
 test('update only replaces the runtime and leaves the KB untouched', async () => {

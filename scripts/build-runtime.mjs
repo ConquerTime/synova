@@ -116,7 +116,14 @@ function materializeSymlinks(root) {
       if (entry.isSymbolicLink()) {
         const target = fs.realpathSync(abs);
         const stat = fs.statSync(target);
-        fs.rmSync(abs);
+        try {
+          // unlink works for file and directory symlinks (Node 25 rejects
+          // rmSync on a directory symlink with ERR_FS_EISDIR).
+          fs.unlinkSync(abs);
+        } catch (err) {
+          if (process.platform !== 'win32') throw err;
+          fs.rmdirSync(abs);
+        }
         if (stat.isDirectory()) {
           fs.cpSync(target, abs, { recursive: true, dereference: true });
         } else {
@@ -249,6 +256,19 @@ try {
     fs.cpSync(publicDir, path.join(packageDir, 'public'), {
       recursive: true,
       dereference: true,
+    });
+  }
+
+  // Next file tracing only copies part of kb-template; the App can create a new
+  // KB from it, so ship the complete template explicitly.
+  const templateSource = path.join(repoRoot, 'kb-template');
+  const templateTarget = path.join(packageDir, 'kb-template');
+  if (fs.existsSync(templateSource)) {
+    fs.rmSync(templateTarget, { recursive: true, force: true });
+    fs.cpSync(templateSource, templateTarget, {
+      recursive: true,
+      dereference: true,
+      filter: (src) => !/[\\/](?:\.DS_Store|\.git)(?:[\\/]|$)/.test(src),
     });
   }
 

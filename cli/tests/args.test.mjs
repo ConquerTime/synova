@@ -29,6 +29,7 @@ test('start parses kb, host, port, no-open, runtime options', () => {
   assert.equal(parsed.command, 'start');
   assert.deepEqual(parsed.options, {
     help: false,
+    version: false,
     kb: './my-brain',
     host: '0.0.0.0',
     port: 4000,
@@ -51,6 +52,7 @@ test('init parses target and flags', () => {
   assert.deepEqual(parsed.positionals, ['my-brain']);
   assert.deepEqual(parsed.options, {
     help: false,
+    version: false,
     noGit: true,
     force: true,
     setDefault: true,
@@ -92,4 +94,5 @@ test('help and version are recognized at top level and per command', () => {
   assert.equal(parseCliArgs(['--help']).command, 'help');
   assert.equal(parseCliArgs(['-v']).command, 'version');
   assert.equal(parseCliArgs(['doctor', '--help']).options.help, true);
+  assert.equal(parseCliArgs(['doctor', '--version']).options.version, true);
 });

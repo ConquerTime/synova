@@ -218,12 +218,21 @@ export async function downloadRuntimeTarball({
     if (!pathExists(downloaded)) {
       throw new CliError(`npm pack 未生成预期的 tarball：${downloaded}`);
     }
+    const integrity =
+      typeof meta.integrity === 'string' ? meta.integrity.trim() : '';
+    if (!integrity) {
+      throw new CliError(
+        `npm pack 未返回 ${RUNTIME_PACKAGE_NAME}@${resolvedVersion} 的 integrity，拒绝安装。`,
+        { hint: '请升级 npm 或检查 registry 镜像是否返回了完整的包元数据。' }
+      );
+    }
+
     const cached = path.join(cacheRoot, filename);
     fs.copyFileSync(downloaded, cached);
     return {
       version: resolvedVersion,
       tarballPath: cached,
-      integrity: typeof meta.integrity === 'string' ? meta.integrity : null,
+      integrity,
       shasum: typeof meta.shasum === 'string' ? meta.shasum : null,
     };
   } finally {

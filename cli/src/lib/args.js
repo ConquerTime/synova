@@ -5,10 +5,12 @@ import { MIN_NODE_MAJOR } from './node-version.js';
 export const COMMANDS = ['init', 'start', 'update', 'sync', 'doctor'];
 
 const HELP_FLAG = { help: { type: 'boolean', short: 'h' } };
+const VERSION_FLAG = { version: { type: 'boolean', short: 'v' } };
 
 const OPTION_SPECS = {
   start: {
     ...HELP_FLAG,
+    ...VERSION_FLAG,
     kb: { type: 'string' },
     host: { type: 'string' },
     port: { type: 'string' },
@@ -18,24 +20,28 @@ const OPTION_SPECS = {
   },
   init: {
     ...HELP_FLAG,
+    ...VERSION_FLAG,
     'no-git': { type: 'boolean' },
     force: { type: 'boolean' },
     'set-default': { type: 'boolean' },
   },
   update: {
     ...HELP_FLAG,
+    ...VERSION_FLAG,
     'runtime-version': { type: 'string' },
     'runtime-tarball': { type: 'string' },
     force: { type: 'boolean' },
   },
   sync: {
     ...HELP_FLAG,
+    ...VERSION_FLAG,
     kb: { type: 'string' },
     write: { type: 'boolean' },
     check: { type: 'boolean' },
   },
   doctor: {
     ...HELP_FLAG,
+    ...VERSION_FLAG,
     kb: { type: 'string' },
     port: { type: 'string' },
   },
@@ -106,6 +112,7 @@ function normalizeOptions(command, values) {
     case 'start':
       return {
         help: Boolean(values.help),
+        version: Boolean(values.version),
         kb: values.kb,
         host: values.host,
         port: values.port === undefined ? undefined : parsePort(values.port, '--port'),
@@ -116,6 +123,7 @@ function normalizeOptions(command, values) {
     case 'init':
       return {
         help: Boolean(values.help),
+        version: Boolean(values.version),
         noGit: Boolean(values['no-git']),
         force: Boolean(values.force),
         setDefault: Boolean(values['set-default']),
@@ -123,6 +131,7 @@ function normalizeOptions(command, values) {
     case 'update':
       return {
         help: Boolean(values.help),
+        version: Boolean(values.version),
         runtimeVersion: values['runtime-version'],
         runtimeTarball: values['runtime-tarball'],
         force: Boolean(values.force),
@@ -130,6 +139,7 @@ function normalizeOptions(command, values) {
     case 'sync':
       return {
         help: Boolean(values.help),
+        version: Boolean(values.version),
         kb: values.kb,
         write: Boolean(values.write),
         check: Boolean(values.check),
@@ -137,6 +147,7 @@ function normalizeOptions(command, values) {
     case 'doctor':
       return {
         help: Boolean(values.help),
+        version: Boolean(values.version),
         kb: values.kb,
         port: values.port === undefined ? undefined : parsePort(values.port, '--port'),
       };

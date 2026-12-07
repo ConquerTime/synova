@@ -84,6 +84,32 @@ test('downloadRuntimeTarball copies the packed tarball into the cache', async ()
   );
 });
 
+test('downloadRuntimeTarball fails closed when npm omits integrity', async () => {
+  const home = path.join(makeTempDir(), 'home');
+  const fakeTarball = path.join(makeTempDir(), 'synova-runtime-0.1.0.tgz');
+  fs.writeFileSync(fakeTarball, 'tarball-bytes');
+
+  await assert.rejects(
+    downloadRuntimeTarball({
+      version: '0.1.0',
+      homeDir: home,
+      runNpmImpl: async (args) => {
+        const destIndex = args.indexOf('--pack-destination');
+        const dest = args[destIndex + 1];
+        fs.copyFileSync(fakeTarball, path.join(dest, 'synova-runtime-0.1.0.tgz'));
+        return {
+          code: 0,
+          stdout: JSON.stringify([
+            { name: 'synova-runtime', version: '0.1.0', filename: 'synova-runtime-0.1.0.tgz' },
+          ]),
+          stderr: '',
+        };
+      },
+    }),
+    (err) => err instanceof CliError && /integrity/.test(err.message)
+  );
+});
+
 test('runtime dirs and installed versions are discovered', () => {
   const home = path.join(makeTempDir(), 'home');
   const runtimeDir = getRuntimeDir(home, '1.2.3');

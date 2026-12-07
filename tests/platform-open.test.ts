@@ -28,10 +28,12 @@ test('buildLocalOpenCommand uses platform-native commands', () => {
     buildLocalOpenCommand('win32', 'file', 'C:\\kb\\note.md', { reveal: true }),
     { command: 'explorer.exe', args: ['/select,', 'C:\\kb\\note.md'] }
   );
-  assert.deepEqual(buildLocalOpenCommand('win32', 'vscode', 'C:\\kb\\note.md'), {
-    command: 'cmd.exe',
-    args: ['/d', '/s', '/c', 'code', 'C:\\kb\\note.md'],
+  const winEditor = buildLocalOpenCommand('win32', 'vscode', 'C:\\kb\\note.md');
+  assert.deepEqual(winEditor, {
+    command: 'rundll32.exe',
+    args: ['url.dll,FileProtocolHandler', 'vscode://file/C:/kb/note.md'],
   });
+  assert.notEqual(winEditor.command, 'cmd.exe');
 
   assert.deepEqual(buildLocalOpenCommand('linux', 'file', '/kb/note.md'), {
     command: 'xdg-open',
@@ -56,6 +58,30 @@ test('buildWorkspaceOpenCommand maps finder and editors per platform', () => {
     command: 'code',
     args: ['/ws'],
   });
+});
+
+test('Windows editor commands encode cmd metacharacters and never use a shell', () => {
+  const evilPath = 'C:\\kb\\a&calc&.md';
+  for (const mode of ['cursor', 'vscode', 'orca'] as const) {
+    const command = buildLocalOpenCommand('win32', mode, evilPath);
+    assert.equal(command.command, 'rundll32.exe');
+    assert.equal(command.args[0], 'url.dll,FileProtocolHandler');
+    assert.match(command.args[1], /^[a-z]+:\/\/file\//);
+    assert.equal(command.args[1].includes('&'), false);
+    assert.equal(command.args.some((arg) => arg === 'cmd.exe' || arg === '/c'), false);
+  }
+
+  const winFile = buildLocalOpenCommand('win32', 'file', evilPath);
+  assert.equal(winFile.command, 'explorer.exe');
+  assert.deepEqual(winFile.args, [evilPath]);
+  const winReveal = buildLocalOpenCommand('win32', 'file', evilPath, { reveal: true });
+  assert.equal(winReveal.command, 'explorer.exe');
+  assert.deepEqual(winReveal.args, ['/select,', evilPath]);
+
+  const studio = buildWorkspaceOpenCommand('win32', 'cursor', 'C:\\ws\\a&calc');
+  assert.equal(studio.command, 'rundll32.exe');
+  assert.equal(studio.args[1], 'cursor://file/C:/ws/a%26calc');
+  assert.equal(studio.args.some((arg) => arg.includes('&')), false);
 });
 
 test('buildLocalOpenUri handles Windows drive letters, spaces, and file URIs', () => {

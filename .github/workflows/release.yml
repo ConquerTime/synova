@@ -13,6 +13,7 @@ jobs:
     name: Build, verify, and publish npm packages
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    environment: npm-release
     env:
       NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       NEXT_TELEMETRY_DISABLED: '1'
@@ -32,14 +33,27 @@ jobs:
         run: node scripts/build-runtime.mjs
       - name: End-to-end init -> start -> update -> start
         run: node scripts/e2e-cli.mjs --tarball "$(ls dist/synova-runtime-*.tgz | head -n 1)"
-      - name: Remember tarball path
-        run: echo "RUNTIME_TARBALL=$(ls dist/synova-runtime-*.tgz | head -n 1)" >> "$GITHUB_ENV"
-      - name: Publish runtime
+      - name: Remember tarball path and versions
+        run: |
+          echo "RUNTIME_TARBALL=$(ls dist/synova-runtime-*.tgz | head -n 1)" >> "$GITHUB_ENV"
+          echo "RUNTIME_VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+          echo "CLI_VERSION=$(node -p "require('./cli/package.json').version")" >> "$GITHUB_ENV"
+      - name: Publish runtime (idempotent)
         if: env.NODE_AUTH_TOKEN != '' && !inputs.dry_run
-        run: npm publish "$RUNTIME_TARBALL" --access public
-      - name: Publish CLI
+        run: |
+          if npm view "synova-runtime@${RUNTIME_VERSION}" version >/dev/null 2>&1; then
+            echo "synova-runtime@${RUNTIME_VERSION} 已存在，跳过。"
+          else
+            npm publish "$RUNTIME_TARBALL" --access public
+          fi
+      - name: Publish CLI (idempotent)
         if: env.NODE_AUTH_TOKEN != '' && !inputs.dry_run
-        run: npm publish ./cli --access public
+        run: |
+          if npm view "synova-cli@${CLI_VERSION}" version >/dev/null 2>&1; then
+            echo "synova-cli@${CLI_VERSION} 已存在，跳过。"
+          else
+            npm publish ./cli --access public
+          fi
       - name: Missing token notice
         if: env.NODE_AUTH_TOKEN == ''
         run: echo "NPM_TOKEN 未配置，仅完成构建与验证，跳过 npm publish。"

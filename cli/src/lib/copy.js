@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { walkFiles } from './paths.js';
 
-function ensureSafeParent(root, relDir) {
+export function ensureSafeParent(root, relDir) {
   const segments = relDir ? relDir.split('/').filter(Boolean) : [];
   let current = root;
   for (const segment of segments) {
@@ -31,7 +31,8 @@ export function copyFilesSafely({ sources, targetRoot, prefix = '' }) {
 
   for (const source of sources) {
     const filePrefix = source.prefix ?? prefix;
-    const rel = filePrefix ? `${filePrefix}/${source.rel}` : source.rel;
+    const sourceRel = filePrefix ? `${filePrefix}/${source.rel}` : source.rel;
+    const rel = source.targetRel ?? sourceRel;
     const segments = rel.split('/');
     const relDir = segments.slice(0, -1).join('/');
     const dest = path.join(targetRoot, ...segments);
@@ -71,7 +72,12 @@ export function copyFilesSafely({ sources, targetRoot, prefix = '' }) {
 }
 
 export function templateSources(templateDir) {
-  return walkFiles(templateDir);
+  return walkFiles(templateDir).map((file) => {
+    if (file.rel === 'gitignore.template') {
+      return { ...file, targetRel: '.gitignore' };
+    }
+    return file;
+  });
 }
 
 export function skillSources(manifest) {

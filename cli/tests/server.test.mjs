@@ -5,6 +5,7 @@ import { findAvailablePort, isPortAvailable } from '../src/lib/ports.js';
 import {
   connectHostFor,
   formatServerUrl,
+  normalizeHost,
   waitForServer,
 } from '../src/lib/server.js';
 import { buildBrowserOpenCommand, openBrowser } from '../src/lib/browser.js';
@@ -67,6 +68,8 @@ test('waitForServer polls until ready, and stops when the child exits', async ()
 });
 
 test('server URL and probe host handle wildcard/IPv6 hosts', () => {
+  assert.equal(normalizeHost(' [::1] '), '::1');
+  assert.equal(normalizeHost('127.0.0.1'), '127.0.0.1');
   assert.equal(connectHostFor('0.0.0.0'), '127.0.0.1');
   assert.equal(connectHostFor('::'), '::1');
   assert.equal(formatServerUrl('127.0.0.1', 3210), 'http://127.0.0.1:3210');

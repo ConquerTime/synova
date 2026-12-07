@@ -25,7 +25,7 @@ npx synova-cli
 首次 `synova` 会从 npm registry 下载预构建运行时到 `~/.synova/runtime/<version>/`，随后启动 Companion App 并默认打开浏览器。默认只监听 `127.0.0.1:3210`；端口被占用时自动顺延。`my-brain/` 内只有：
 
 - `sources/`、`wiki/`、`self/`、`spaces/` 四层 Markdown；
-- `AGENTS.md` 与 `.agents/skills/`；
+- `AGENTS.md`、`README.md`、`.gitignore` 与 `.agents/skills/`；
 - `.kb/` 本地状态。
 
 不会出现 `package.json`、`node_modules/` 或 `.next/`。运行时与缓存都在 `~/.synova/`，删除 CLI 或 `~/.synova` 不影响 KB。
@@ -69,7 +69,7 @@ npm run dev
 - `synova-cli` 与 `synova-runtime` 同版本发布；运行时是 Next.js standalone 预构建产物。
 - CLI 通过 `npm pack` 下载运行时，遵循用户 npm registry / 镜像配置并校验 integrity；安装采用临时目录 + rename 的原子流程，带并发锁与失败清理。
 - 未发布 npm 时可用 `SYNOVA_RUNTIME_TARBALL` / `--runtime-tarball` 指向本地 tarball 完成端到端验证。
-- 发布 workflow 手动触发；未配置 `NPM_TOKEN` 时只构建、不发布，仓库内不保存任何真实 token。
+- 发布 workflow 手动触发并由 `npm-release` environment 审批；未配置 `NPM_TOKEN` 时只构建、不发布；版本已存在时跳过发布以便干净重试；仓库内不保存任何真实 token。
 
 ### Legacy：模型 A 与 bootstrap
 

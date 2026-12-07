@@ -3,24 +3,36 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CliError } from './errors.js';
 
-function resolveNpmCli(env) {
-  const candidates = [
-    env.npm_execpath?.trim(),
-    path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
-    path.join(
-      path.dirname(process.execPath),
-      '..',
-      'lib',
-      'node_modules',
-      'npm',
-      'bin',
-      'npm-cli.js'
-    ),
-  ].filter(Boolean);
+function npmCandidates(env) {
+  const candidates = [env.npm_execpath?.trim()].filter(Boolean);
+  const dirs = new Set([path.dirname(process.execPath)]);
+  const pathValue = env.PATH || env.Path || '';
+  for (const dir of pathValue.split(path.delimiter)) {
+    if (dir) dirs.add(dir);
+  }
 
-  for (const candidate of candidates) {
+  for (const dir of dirs) {
+    candidates.push(path.join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js'));
+    candidates.push(
+      path.join(dir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')
+    );
+    // `npm` is often a symlink or wrapper (Homebrew/nvm); resolve it and use
+    // the real npm-cli.js when possible.
+    for (const executable of ['npm', 'npm.cmd']) {
+      try {
+        candidates.push(fs.realpathSync(path.join(dir, executable)));
+      } catch {
+        // not present in this PATH directory
+      }
+    }
+  }
+  return candidates;
+}
+
+function resolveNpmCli(env) {
+  for (const candidate of npmCandidates(env)) {
     try {
-      if (!fs.statSync(candidate).isFile()) continue;
+      if (!candidate || !fs.statSync(candidate).isFile()) continue;
       const base = path.basename(candidate).toLowerCase();
       if (base.startsWith('npm') && /\.(?:c?js|mjs)$/i.test(base)) {
         return { command: process.execPath, args: [candidate], useShell: false };
@@ -35,10 +47,11 @@ function resolveNpmCli(env) {
 export function resolveNpmInvocation(env = process.env) {
   const resolved = resolveNpmCli(env);
   if (resolved) return resolved;
-  if (process.platform === 'win32') {
-    return { command: 'npm.cmd', args: [], useShell: true };
-  }
-  return { command: 'npm', args: [], useShell: false };
+  // Never fall back to cmd.exe/shell: args include temp paths derived from the
+  // user's home directory, and shell parsing would allow injection on Windows.
+  throw new CliError('找不到可执行的 npm CLI。', {
+    hint: '请确认已安装 npm（Node.js 安装包自带），或设置 npm_execpath 后重试。',
+  });
 }
 
 export function runNpm(
@@ -50,16 +63,22 @@ export function runNpm(
     timeoutMs = 180000,
   } = {}
 ) {
-  const invocation = resolveNpmInvocation(env);
-  const commandArgs = [...invocation.args, ...args];
   return new Promise((resolve, reject) => {
+    let invocation;
+    try {
+      invocation = resolveNpmInvocation(env);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const commandArgs = [...invocation.args, ...args];
     let child;
     try {
       child = spawnImpl(invocation.command, commandArgs, {
         cwd,
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
-        shell: invocation.useShell,
+        shell: false,
         windowsHide: true,
       });
     } catch (err) {

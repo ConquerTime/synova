@@ -3,7 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getKbTemplateDir, loadSkillManifest } from '../lib/assets.js';
 import { readUserConfig, writeUserConfig } from '../lib/config.js';
-import { copyFilesSafely, skillSources, templateSources } from '../lib/copy.js';
+import {
+  copyFilesSafely,
+  ensureSafeParent,
+  skillSources,
+  templateSources,
+} from '../lib/copy.js';
 import { CliError } from '../lib/errors.js';
 import { KB_LAYERS, legacyAppNotice } from '../lib/kb.js';
 import {
@@ -52,17 +57,21 @@ export async function runInit(positionals, options, ctx = {}) {
 
   fs.mkdirSync(target, { recursive: true });
 
+  for (const layer of KB_LAYERS) {
+    if (!ensureSafeParent(target, layer)) {
+      throw new CliError(`目标路径包含符号链接或非目录层级：${layer}`);
+    }
+  }
+  if (!ensureSafeParent(target, '.agents/skills')) {
+    throw new CliError('目标路径包含符号链接或非目录层级：.agents/skills');
+  }
+
   const templateDir = getKbTemplateDir();
   const manifest = loadSkillManifest();
   const summary = copyFilesSafely({
     sources: [...templateSources(templateDir), ...skillSources(manifest)],
     targetRoot: target,
   });
-
-  for (const layer of KB_LAYERS) {
-    fs.mkdirSync(path.join(target, layer), { recursive: true });
-  }
-  fs.mkdirSync(path.join(target, '.agents', 'skills'), { recursive: true });
 
   if (!options.noGit) {
     runGitInit(target, ui);

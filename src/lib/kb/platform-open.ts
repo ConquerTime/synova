@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { buildLocalOpenUri } from './ui-meta';
 
 export type ExternalOpenMode = 'file' | 'cursor' | 'orca' | 'vscode';
 export type WorkspaceOpenApp = 'finder' | 'cursor' | 'vscode' | 'orca';
@@ -55,10 +56,14 @@ function buildEditorCommand(
     return { command: 'open', args: ['-a', MAC_APP_BUNDLE[app], target] };
   }
   if (platform === 'win32') {
-    // editors ship `cursor.cmd` / `code.cmd`; cmd.exe resolves them through PATHEXT
+    // Never route editor launches through cmd.exe: Windows file names may
+    // contain cmd metacharacters (e.g. `a&calc&.md`). A registered editor
+    // scheme URI is percent-encoded and ShellExecute'd by rundll32, so it is
+    // safe without a shell and does not depend on PATH lookup of .cmd shims.
+    const uri = buildLocalOpenUri(app, target);
     return {
-      command: 'cmd.exe',
-      args: ['/d', '/s', '/c', CLI_APP_COMMAND[app], target],
+      command: 'rundll32.exe',
+      args: ['url.dll,FileProtocolHandler', uri],
     };
   }
   return { command: CLI_APP_COMMAND[app], args: [target] };
@@ -94,6 +99,11 @@ export function describeOpenFailure(command: ExternalOpenCommand, err: unknown):
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
   if (code === 'ENOENT') {
     return `未找到命令 ${command.command}。可改用默认应用打开，或安装对应编辑器的命令行工具并加入 PATH。`;
+  }
+  if (code === 'EEXIT') {
+    return `命令 ${command.command} 执行失败（${
+      err instanceof Error ? err.message : String(err)
+    }）。请确认目标应用已安装并已注册对应的打开方式。`;
   }
   return err instanceof Error ? err.message : String(err);
 }

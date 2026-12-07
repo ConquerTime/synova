@@ -1,6 +1,14 @@
 import net from 'node:net';
 import { sleep } from './paths.js';
 
+export function normalizeHost(raw) {
+  const value = String(raw ?? '').trim();
+  if (value.startsWith('[') && value.endsWith(']')) {
+    return value.slice(1, -1);
+  }
+  return value;
+}
+
 export function connectHostFor(host) {
   if (host === '0.0.0.0') return '127.0.0.1';
   if (host === '::' || host === '[::]') return '::1';

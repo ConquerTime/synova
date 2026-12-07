@@ -17,7 +17,7 @@ export async function main(argv, ctx = {}) {
       ui.print(HELP_TEXT);
       return 0;
     }
-    if (parsed.command === 'version') {
+    if (parsed.command === 'version' || parsed.options.version) {
       ui.print(CLI_VERSION);
       return 0;
     }

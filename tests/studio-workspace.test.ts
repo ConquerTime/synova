@@ -583,6 +583,46 @@ test('POST /api/studio/open-workspace enforces strict logical schema (400), bloc
       assert.deepEqual(launchedCalls[launchedCalls.length - 1], c.expectedCommand);
     }
 
+    // 5b. Windows Studio launches must not route through cmd.exe
+    const winLaunches: Array<{ command: string; args: string[] }> = [];
+    const openWin = createStudioOpenWorkspacePostHandler({
+      getCorpusManager: () => manager,
+      platform: 'win32',
+      launchApp: async (launch) => {
+        winLaunches.push(launch);
+      },
+    });
+
+    const winEditorRes = await openWin(
+      makeJsonRequest('http://localhost/api/studio/open-workspace', {
+        slug: 'open-topic',
+        target: 'video',
+        app: 'cursor',
+      })
+    );
+    assert.equal(winEditorRes.status, 200);
+    assert.equal(winLaunches.at(-1)?.command, 'rundll32.exe');
+    assert.equal(winLaunches.at(-1)?.args[0], 'url.dll,FileProtocolHandler');
+    assert.match(winLaunches.at(-1)?.args[1] ?? '', /^cursor:\/\/file\//);
+    assert.equal(
+      winLaunches.at(-1)?.args.some((arg) => arg === 'cmd.exe' || arg === '/c'),
+      false
+    );
+
+    const winFinderRes = await openWin(
+      makeJsonRequest('http://localhost/api/studio/open-workspace', {
+        slug: 'open-topic',
+        target: 'root',
+        app: 'finder',
+      })
+    );
+    assert.equal(winFinderRes.status, 200);
+    assert.equal(winLaunches.at(-1)?.command, 'explorer.exe');
+    assert.equal(
+      winLaunches.at(-1)?.args.some((arg) => arg === 'cmd.exe' || arg === '/c'),
+      false
+    );
+
     // 6. Nested symlink inside overrides[slug].demo escaping outside override root is blocked
     fs.symlinkSync(tmpOutside, path.join(tmpDemoOverride, 'escaped-subdir'), 'dir');
     const overridePacket = manager.getPayload().packets.find((p) => p.slug === 'open-topic')!;

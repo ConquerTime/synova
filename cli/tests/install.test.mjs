@@ -104,6 +104,16 @@ test('rejects package name/version mismatches and integrity failures', async () 
   assert.equal(fs.existsSync(path.join(home, 'runtime', '2.0.0')), false);
 });
 
+test('npm-sourced installs require an integrity value', async () => {
+  const { home } = await runtimeHome();
+  const { tarball } = await makeRuntimeTarball();
+  await assert.rejects(
+    installFromTarball(tarball, { homeDir: home, source: 'npm' }),
+    (err) => err instanceof CliError && /integrity/.test(err.message)
+  );
+  assert.equal(fs.existsSync(path.join(home, 'runtime')), false);
+});
+
 test('verifyIntegrity accepts the computed SRI value', async () => {
   const { tarball } = await makeRuntimeTarball();
   const integrity = computeIntegrity(tarball);

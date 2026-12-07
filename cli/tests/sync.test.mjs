@@ -86,6 +86,33 @@ test('sync adds missing skill files and keeps unrelated local skills', async () 
   );
 });
 
+test('sync refuses to write through symlinked parent directories', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('creating symlinks requires extra privileges on Windows');
+    return;
+  }
+  const base = makeTempDir();
+  const kb = await makeInitializedKb(base);
+  const env = { SYNOVA_CONFIG_DIR: path.join(base, 'config') };
+  const outside = path.join(base, 'outside-skills');
+  fs.mkdirSync(outside, { recursive: true });
+
+  const agentsSkills = path.join(kb, '.agents', 'skills');
+  fs.rmSync(agentsSkills, { recursive: true, force: true });
+  fs.symlinkSync(outside, agentsSkills, 'dir');
+
+  const captured = captureUi();
+  const code = await runSync({ kb, write: true, check: false }, {
+    ui: captured.ui,
+    cwd: base,
+    env,
+  });
+  assert.equal(code, 1);
+  assert.match(captured.text(), /符号链接/);
+  assert.equal(fs.existsSync(path.join(outside, 'synova-kb')), false);
+  assert.equal(fs.existsSync(path.join(outside, 'synova-kb', 'SKILL.md')), false);
+});
+
 test('sync refuses to write through symlinks', async (t) => {
   if (process.platform === 'win32') {
     t.skip('creating symlinks requires extra privileges on Windows');
@@ -121,6 +148,7 @@ test('empty skill manifests are supported', () => {
   const templateDir = path.join(base, 'kb-template');
   writeFile(path.join(templateDir, 'AGENTS.md'), '# rules\n');
   const kb = path.join(base, 'kb');
+  fs.mkdirSync(kb, { recursive: true });
   const plan = planSync({ kbRoot: kb, templateDir, manifest });
   assert.equal(plan.additions, 1);
   assert.equal(plan.entries[0].rel, 'AGENTS.md');

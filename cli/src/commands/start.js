@@ -19,11 +19,11 @@ import {
   RUNTIME_PACKAGE_NAME,
   validateRuntimeVersion,
 } from '../lib/runtime.js';
-import { formatServerUrl, waitForServer } from '../lib/server.js';
+import { formatServerUrl, normalizeHost, waitForServer } from '../lib/server.js';
 import { ui as defaultUi } from '../lib/ui.js';
 
 const DEFAULT_PORT = 3210;
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 
 function isLoopback(host) {
   return LOOPBACK_HOSTS.has(host);
@@ -45,15 +45,11 @@ export async function runStart(options, ctx = {}) {
   if (!kb.exists) {
     throw new CliError(`知识库目录不存在：${resolved.kbRoot}`);
   }
-  if (!kb.ok) {
+  if (!kb.ok || kb.missing.length > 0) {
     throw new CliError(
-      `不是有效的知识库：${resolved.kbRoot}（缺少 ${kb.missing.join('、')}）`,
-      { hint: '可用 synova init <dir> 生成四层目录骨架。' }
+      `不是完整的知识库：${resolved.kbRoot}（缺少 ${kb.missing.join('、')}）`,
+      { hint: '可运行 synova init . --force 补齐四层目录，或 synova init <dir> 新建知识库。' }
     );
-  }
-
-  if (kb.missing.length > 0) {
-    ui.warn(`知识库缺少 ${kb.missing.join('、')}；App 仍可运行，可用 synova init . --force 补齐。`);
   }
 
   const legacy = legacyAppNotice(resolved.kbRoot);
@@ -95,7 +91,7 @@ export async function runStart(options, ctx = {}) {
     }
   }
 
-  const host = (options.host?.trim() || '127.0.0.1').trim();
+  const host = normalizeHost(options.host) || '127.0.0.1';
   let port;
   if (options.port) {
     const free = await findAvailablePort(options.port, { host, maxAttempts: 1 });

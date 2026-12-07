@@ -185,12 +185,14 @@ function hashTree(root) {
   return crypto.createHash('sha256').update(parts.join('\n')).digest('hex');
 }
 
-async function startAndVerify(label) {
+async function startAndVerify(label, { useTarball = true, expectActive = false } = {}) {
   const port = await freePort();
+  const startEnv = { ...env };
+  if (!useTarball) delete startEnv.SYNOVA_RUNTIME_TARBALL;
   const child = spawn(
     process.execPath,
     [cliBin, 'start', '--no-open', '--port', String(port)],
-    { cwd: kbDir, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
+    { cwd: kbDir, env: startEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
   );
   let output = '';
   child.stdout.on('data', (chunk) => {
@@ -205,18 +207,33 @@ async function startAndVerify(label) {
     await stopChild(child);
     throw new Error(`${label}: 服务未就绪或提前退出\n${output}`);
   }
-  if (!response.body.includes('wiki/e2e-smoke')) {
+  for (const id of ['wiki/e2e-smoke', 'wiki/_maps/e2e-map', 'spaces/e2e-scene']) {
+    if (!response.body.includes(id)) {
+      await stopChild(child);
+      throw new Error(`${label}: /api/kb 未返回 ${id}\n${response.body.slice(0, 500)}`);
+    }
+  }
+  if (expectActive && !output.includes('激活版本')) {
     await stopChild(child);
-    throw new Error(`${label}: /api/kb 未返回测试文档\n${response.body.slice(0, 500)}`);
+    throw new Error(`${label}: 未使用 current.json 激活版本\n${output}`);
   }
   if (!output.includes(`http://127.0.0.1:${port}`)) {
     await stopChild(child);
     throw new Error(`${label}: 未按默认 127.0.0.1 输出启动地址\n${output}`);
   }
-  const root = await httpGet(port, '/');
-  if (root.status !== 200) {
-    await stopChild(child);
-    throw new Error(`${label}: 首页返回 ${root.status}`);
+  for (const requestPath of [
+    '/',
+    '/explore',
+    '/review',
+    '/doc/wiki/e2e-smoke',
+    '/doc/wiki/_maps/e2e-map',
+    '/doc/spaces/e2e-scene',
+  ]) {
+    const page = await httpGet(port, requestPath);
+    if (page.status !== 200) {
+      await stopChild(child);
+      throw new Error(`${label}: ${requestPath} 返回 ${page.status}`);
+    }
   }
   await stopChild(child);
   if (child.exitCode === null) {
@@ -231,7 +248,7 @@ async function main() {
 
   const init = await runCli(['init', kbDir, '--no-git']);
   if (init.code !== 0) throw new Error(`init 失败：\n${init.stdout}\n${init.stderr}`);
-  for (const rel of ['AGENTS.md', 'sources', 'wiki', 'self', 'spaces', '.agents/skills/synova-kb/SKILL.md']) {
+  for (const rel of ['AGENTS.md', '.gitignore', 'sources', 'wiki', 'self', 'spaces', '.agents/skills/synova-kb/SKILL.md']) {
     if (!fs.existsSync(path.join(kbDir, ...rel.split('/')))) {
       throw new Error(`init 后缺少 ${rel}`);
     }
@@ -247,6 +264,17 @@ async function main() {
     '---\ntitle: E2E Smoke Note\n---\n\n# E2E Smoke Note\n\nlocal runtime smoke test\n',
     'utf8'
   );
+  fs.mkdirSync(path.join(kbDir, 'wiki', '_maps'), { recursive: true });
+  fs.writeFileSync(
+    path.join(kbDir, 'wiki', '_maps', 'e2e-map.md'),
+    '# E2E Map\n\n- [Smoke](../e2e-smoke.md)\n',
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(kbDir, 'spaces', 'e2e-scene.md'),
+    '# E2E Scene\n\n- [Smoke](../wiki/e2e-smoke.md)\n',
+    'utf8'
+  );
 
   await startAndVerify('首次 start');
 
@@ -255,7 +283,14 @@ async function main() {
     .readdirSync(runtimeRoot)
     .filter((name) => /^\d+\.\d+\.\d+/.test(name));
   if (versions.length === 0) throw new Error('start 后未找到已安装运行时');
-  step(`运行时安装目录: ${runtimeRoot}/${versions[0]}`);
+  const runtimeDir = path.join(runtimeRoot, versions[0]);
+  const templateDir = path.join(runtimeDir, 'kb-template');
+  for (const rel of ['AGENTS.md', '.gitignore', 'sources/.gitkeep', 'wiki/.gitkeep', 'spaces/.gitkeep']) {
+    if (!fs.existsSync(path.join(templateDir, ...rel.split('/')))) {
+      throw new Error(`运行时 kb-template 残缺：缺少 ${rel}`);
+    }
+  }
+  step(`运行时安装目录: ${runtimeDir}（kb-template 完整）`);
 
   const before = hashTree(kbDir);
   const update = await runCli(['update']);
@@ -276,9 +311,9 @@ async function main() {
   }
   step('update: 运行时已重装，KB 树哈希不变，KB 保持纯数据');
 
-  await startAndVerify('更新后 start');
+  await startAndVerify('更新后 start', { useTarball: false, expectActive: true });
 
-  step('PASS: init -> start -> update -> start 全部通过');
+  step('PASS: init -> start -> update -> start（激活指针）全部通过，主题地图/阅读路线/场景投影页面可达');
   if (keep) {
     step(`保留临时目录: ${base}`);
   } else {

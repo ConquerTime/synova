@@ -24,7 +24,7 @@ synova doctor
 
 | 命令 | 作用 |
 |---|---|
-| `synova init [dir]` | 生成 KB 四层骨架、`AGENTS.md` 与 `.agents/skills/`；默认不覆盖已有文件；默认执行 `git init`（`--no-git` 关闭） |
+| `synova init [dir]` | 生成 KB 四层骨架、`AGENTS.md`、`.gitignore` 与 `.agents/skills/`；默认不覆盖已有文件；默认执行 `git init`（`--no-git` 关闭） |
 | `synova` / `synova start` | 解析 KB、确保运行时、启动服务、默认打开浏览器 |
 | `synova update` | 更新运行时并切换激活版本，KB 零改动 |
 | `synova sync` | 对比 `AGENTS.md` 与 skills，展示 diff；默认不写入 |
@@ -57,6 +57,13 @@ synova doctor
 - `SYNOVA_HOME` 可覆盖 `~/.synova`（测试或自定义安装位置）。
 - `SYNOVA_RUNTIME_TARBALL` 可指向本地运行时 tarball，用于尚未发布 npm 时的端到端验证。
 - 运行时下载使用 `npm pack`，因此也可通过 `npm_config_registry=http://127.0.0.1:<port>` 指向本地 mock registry 做黑盒测试。
+- 下载来源必须带 integrity；npm 来源缺少 integrity 时拒绝安装。
+
+## 平台行为
+
+- macOS：`open` / `open -R` / `open -a`。
+- Windows：文件与定位使用 `explorer.exe`（detached，不等待退出码）；编辑器使用已编码的 `cursor://` / `vscode://` / `orca://` URI 交给 `rundll32.exe`，不经过 `cmd.exe`，文件名中的 `&` 等元字符不会触发命令注入。
+- Linux：`xdg-open` 与直接执行 `cursor|code|orca`；缺失时返回明确提示。
 
 ## 开发
 
@@ -74,7 +81,7 @@ node scripts/build-runtime.mjs --skip-build
 node scripts/e2e-cli.mjs --tarball dist/synova-runtime-<version>.tgz
 ```
 
-发布走 `.github/workflows/release.yml` 手动触发；未配置 `NPM_TOKEN` 时只构建、不发布。
+发布走 `.github/workflows/release.yml` 手动触发，使用 `npm-release` environment 审批；未配置 `NPM_TOKEN` 时只构建、不发布；版本已存在时自动跳过。
 
 ## 许可证
 

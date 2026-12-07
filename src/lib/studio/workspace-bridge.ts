@@ -1,7 +1,9 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import {
+  launchExternalCommand,
+  type LaunchCommand,
+} from '@/lib/kb/external-launch';
 import { resolveSafeKbFile } from '@/lib/kb/path-guard';
 import type {
   DriftState,
@@ -18,22 +20,17 @@ import type {
 } from './types';
 import { isPlainObject } from './utils';
 
-const execFileAsync = promisify(execFile);
-
 export const STUDIO_LOCAL_CONFIG_REL_PATH = '.kb/studio-config.local.json';
 
 const CONFIG_GUIDANCE =
   '未检测到可用的本机外部工作区配置 .kb/studio-config.local.json。可执行 `cp .kb/studio-config.example.json .kb/studio-config.local.json` 并填入本机 workspaceRoot（受 .gitignore 隔离，绝不入库）。未挂载时所有仓内创作、安检、分镜与复制 storyboard.json 功能均 100% 正常可用。';
 
-export type WorkspaceLaunchCommand = {
-  command: string;
-  args: string[];
-};
+export type WorkspaceLaunchCommand = LaunchCommand;
 
 export type WorkspaceLauncher = (launch: WorkspaceLaunchCommand) => Promise<void>;
 
-export const defaultWorkspaceLauncher: WorkspaceLauncher = async ({ command, args }) => {
-  await execFileAsync(command, args);
+export const defaultWorkspaceLauncher: WorkspaceLauncher = async (launch) => {
+  await launchExternalCommand(launch);
 };
 
 /**

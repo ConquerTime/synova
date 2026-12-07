@@ -30,6 +30,13 @@ for (const name of ['kb-template', 'kb-skills']) {
   });
 }
 
+// npm-packlist always excludes `.gitignore`, even when `files` whitelists it.
+// Ship it under a packable name; `synova init` maps it back to `.gitignore`.
+const gitignore = path.join(assetsDir, 'kb-template', '.gitignore');
+if (fs.existsSync(gitignore)) {
+  fs.renameSync(gitignore, path.join(assetsDir, 'kb-template', 'gitignore.template'));
+}
+
 const manifest = JSON.parse(
   fs.readFileSync(path.join(assetsDir, 'kb-skills', 'manifest.json'), 'utf8')
 );

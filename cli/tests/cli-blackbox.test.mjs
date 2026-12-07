@@ -72,6 +72,37 @@ test('Node version check accepts an injectable version string', () => {
   assert.equal(checkNodeVersion('25.2.1').ok, true);
 });
 
+test('bin blocks Node < 24 before loading any command', async () => {
+  const script =
+    "Object.defineProperty(process.versions,'node',{value:'22.19.0'});" +
+    'await import(process.env.SYNOVA_CLI_BIN);';
+  const result = await new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      ['--input-type=module', '-e', script],
+      {
+        env: { ...process.env, SYNOVA_CLI_BIN: cliBin },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      }
+    );
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString();
+    });
+    child.once('error', reject);
+    child.once('exit', (code) => resolve({ code, stdout, stderr }));
+  });
+
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /Node\.js >= 24/);
+  assert.equal(result.stdout.includes('Usage'), false);
+});
+
 test('CLI black box: help/version/init/doctor/sync exit codes and KB purity', { skip: node24Only }, async () => {
   const base = makeTempDir();
   const env = envFor(base);
@@ -85,9 +116,13 @@ test('CLI black box: help/version/init/doctor/sync exit codes and KB purity', { 
   assert.equal(version.code, 0);
   assert.equal(version.stdout.trim(), CLI_VERSION);
 
+  const doctorVersion = await runCli(['doctor', '--version'], { cwd: base, env });
+  assert.equal(doctorVersion.code, 0);
+  assert.equal(doctorVersion.stdout.trim(), CLI_VERSION);
+
   const init = await runCli(['init', kbDir, '--no-git'], { cwd: base, env });
   assert.equal(init.code, 0, init.stderr);
-  for (const rel of ['AGENTS.md', 'sources', 'wiki', 'self', 'spaces', '.agents/skills/synova-kb/SKILL.md']) {
+  for (const rel of ['AGENTS.md', '.gitignore', 'sources', 'wiki', 'self', 'spaces', '.agents/skills/synova-kb/SKILL.md']) {
     assert.equal(fs.existsSync(path.join(kbDir, ...rel.split('/'))), true, rel);
   }
   assert.deepEqual(blockedArtifacts(kbDir), []);
