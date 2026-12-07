@@ -42,7 +42,7 @@ function buildRevealCommand(
     return { command: 'open', args: ['-R', target] };
   }
   if (platform === 'win32') {
-    return { command: 'explorer.exe', args: ['/select,', target] };
+    return { command: 'explorer.exe', args: [`/select,${target}`] };
   }
   return { command: 'xdg-open', args: [path.dirname(target)] };
 }

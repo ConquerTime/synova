@@ -5,9 +5,10 @@ import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import { ensureRuntime } from '../src/lib/install.js';
+import { runUpdate } from '../src/commands/update.js';
 import { CliError } from '../src/lib/errors.js';
 import { RUNTIME_PACKAGE_NAME } from '../src/lib/runtime.js';
-import { makeRuntimeTarball, makeTempDir } from './helpers.mjs';
+import { captureUi, makeRuntimeTarball, makeTempDir } from './helpers.mjs';
 
 function sha1(buffer) {
   return crypto.createHash('sha1').update(buffer).digest('hex');
@@ -54,6 +55,7 @@ async function startMockRegistry({ tarballPath, version, integrity, omitIntegrit
 function registryEnv(base, registry) {
   const env = {
     ...process.env,
+    SYNOVA_HOME: path.join(base, 'home'),
     npm_config_registry: registry,
     npm_config_cache: path.join(base, 'npm-cache'),
     npm_config_fetch_retries: '0',
@@ -85,6 +87,61 @@ test('ensureRuntime downloads from a mock npm registry and verifies integrity', 
       fs.readFileSync(path.join(result.dir, '.synova-install.json'), 'utf8').includes('"source": "npm"'),
       true
     );
+  } finally {
+    server.close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('registry install rejects a packument whose integrity is missing', async () => {
+  const base = makeTempDir('synova-registry-');
+  const { tarball } = await makeRuntimeTarball({ version: '0.1.0' });
+  const { server, registry } = await startMockRegistry({
+    tarballPath: tarball,
+    version: '0.1.0',
+    omitIntegrity: true,
+  });
+  const home = path.join(base, 'home');
+  try {
+    await assert.rejects(
+      ensureRuntime({
+        homeDir: home,
+        version: '0.1.0',
+        env: registryEnv(base, registry),
+      }),
+      (err) => err instanceof CliError && /integrity/.test(err.message)
+    );
+    assert.equal(fs.existsSync(path.join(home, 'runtime', '0.1.0')), false);
+  } finally {
+    server.close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('update installs the latest runtime from a mock registry and updates the active pointer', async () => {
+  const base = makeTempDir('synova-registry-');
+  const { tarball } = await makeRuntimeTarball({ version: '0.2.0' });
+  const { server, registry } = await startMockRegistry({
+    tarballPath: tarball,
+    version: '0.2.0',
+  });
+  try {
+    const captured = captureUi();
+    const code = await runUpdate({}, {
+      ui: captured.ui,
+      cwd: base,
+      env: registryEnv(base, registry),
+    });
+    assert.equal(code, 0, captured.text());
+    assert.equal(
+      fs.existsSync(path.join(base, 'home', 'runtime', '0.2.0', 'server.js')),
+      true
+    );
+    const current = JSON.parse(
+      fs.readFileSync(path.join(base, 'home', 'runtime', 'current.json'), 'utf8')
+    );
+    assert.equal(current.version, '0.2.0');
+    assert.match(captured.text(), /运行时已更新/);
   } finally {
     server.close();
     fs.rmSync(base, { recursive: true, force: true });

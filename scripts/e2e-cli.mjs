@@ -213,6 +213,33 @@ async function startAndVerify(label, { useTarball = true, expectActive = false }
       throw new Error(`${label}: /api/kb 未返回 ${id}\n${response.body.slice(0, 500)}`);
     }
   }
+  let corpus;
+  try {
+    corpus = JSON.parse(response.body);
+  } catch {
+    await stopChild(child);
+    throw new Error(`${label}: /api/kb 返回的不是 JSON\n${response.body.slice(0, 500)}`);
+  }
+  const route = Array.isArray(corpus.routes)
+    ? corpus.routes.find((candidate) => candidate.id === 'wiki/_maps/e2e-map')
+    : null;
+  if (!route) {
+    await stopChild(child);
+    throw new Error(`${label}: /api/kb 未从 e2e-map 派生阅读路线\n${response.body.slice(0, 500)}`);
+  }
+  const expectedMembers = ['wiki/e2e-smoke', 'spaces/e2e-scene'];
+  const memberIds = route.members.map((member) => member.docId);
+  if (JSON.stringify(memberIds) !== JSON.stringify(expectedMembers)) {
+    await stopChild(child);
+    throw new Error(
+      `${label}: 阅读路线成员不符：${JSON.stringify(memberIds)} !== ${JSON.stringify(expectedMembers)}`
+    );
+  }
+  if (route.members.some((member) => member.broken)) {
+    await stopChild(child);
+    throw new Error(`${label}: 阅读路线含断链成员\n${JSON.stringify(route.members)}`);
+  }
+  step(`${label}: /api/kb 返回有序阅读路线成员 ${memberIds.join(' -> ')}`);
   if (expectActive && !output.includes('激活版本')) {
     await stopChild(child);
     throw new Error(`${label}: 未使用 current.json 激活版本\n${output}`);
@@ -267,7 +294,7 @@ async function main() {
   fs.mkdirSync(path.join(kbDir, 'wiki', '_maps'), { recursive: true });
   fs.writeFileSync(
     path.join(kbDir, 'wiki', '_maps', 'e2e-map.md'),
-    '# E2E Map\n\n- [Smoke](../e2e-smoke.md)\n',
+    '# E2E Map\n\n## 阅读路线\n\n1. [Smoke](../e2e-smoke.md)\n2. [Scene](../../spaces/e2e-scene.md)\n',
     'utf8'
   );
   fs.writeFileSync(

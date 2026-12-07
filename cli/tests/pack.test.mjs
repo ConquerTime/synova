@@ -4,7 +4,6 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { x as extractTar } from 'tar';
 import { runNpm } from '../src/lib/npm.js';
 import { makeTempDir } from './helpers.mjs';
 
@@ -29,7 +28,7 @@ function listFiles(root) {
   return results.sort();
 }
 
-function runExtractedCli(cliBin, args, env) {
+function runInstalledCli(cliBin, args, env) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [cliBin, ...args], {
       cwd: env.SYNOVA_TEST_CWD,
@@ -68,19 +67,29 @@ test('npm pack tarball contains every asset and init writes .gitignore', { skip:
     assert.equal(fs.existsSync(tarball), true);
 
     const installRoot = path.join(base, 'install');
+    const install = await runNpm(
+      [
+        'install',
+        tarball,
+        '--prefix',
+        installRoot,
+        '--no-audit',
+        '--no-fund',
+        '--prefer-offline',
+        '--loglevel=error',
+      ],
+      { cwd: repoRoot, env: process.env }
+    );
+    assert.equal(install.code, 0, install.stderr);
     const packageRoot = path.join(installRoot, 'node_modules', 'synova-cli');
-    fs.mkdirSync(packageRoot, { recursive: true });
-    await extractTar({ file: tarball, cwd: packageRoot, strip: 1 });
-
-    // Extract is dependency-free; make the CLI's own deps resolvable from the
-    // sibling node_modules directory.
-    for (const dep of ['tar', 'diff']) {
-      fs.cpSync(
-        path.join(cliRoot, 'node_modules', dep),
-        path.join(installRoot, 'node_modules', dep),
-        { recursive: true }
-      );
-    }
+    assert.equal(fs.existsSync(path.join(packageRoot, 'package.json')), true);
+    const binShim = path.join(
+      installRoot,
+      'node_modules',
+      '.bin',
+      process.platform === 'win32' ? 'synova.cmd' : 'synova'
+    );
+    assert.equal(fs.existsSync(binShim), true, 'npm install 必须创建 bin 入口');
 
     const packagedAssets = path.join(packageRoot, 'assets');
     const expectedAssets = listFiles(path.join(cliRoot, 'assets'));
@@ -100,7 +109,7 @@ test('npm pack tarball contains every asset and init writes .gitignore', { skip:
       SYNOVA_CONFIG_DIR: path.join(base, 'config'),
       SYNOVA_TEST_CWD: base,
     };
-    const init = await runExtractedCli(
+    const init = await runInstalledCli(
       path.join(packageRoot, 'bin', 'synova.js'),
       ['init', kbDir, '--no-git'],
       env

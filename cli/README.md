@@ -51,13 +51,13 @@ synova doctor
 ## 运行时
 
 - 运行时包名 `synova-runtime`，与 CLI 同版本发布，包含 Next.js standalone 产物（`.next/standalone` + `.next/static` + `public`）。
-- 下载通过 `npm pack` 完成，遵循用户 npm registry / 镜像配置，并校验 npm 返回的 integrity。
+- 下载通过 `npm pack` 完成，遵循用户 npm registry / 镜像配置；下载前先用 `npm view synova-runtime@<version> dist.integrity --json` 读取 registry 元数据 integrity，下载后用该值校验 tarball。
 - 安装目录为 `~/.synova/runtime/<version>/`，采用临时目录 + rename 的原子安装，带并发锁与失败清理。
 - `update` 成功后会原子写入 `~/.synova/runtime/current.json`；`start` 在未显式指定版本时优先使用该激活版本。
 - `SYNOVA_HOME` 可覆盖 `~/.synova`（测试或自定义安装位置）。
 - `SYNOVA_RUNTIME_TARBALL` 可指向本地运行时 tarball，用于尚未发布 npm 时的端到端验证。
 - 运行时下载使用 `npm pack`，因此也可通过 `npm_config_registry=http://127.0.0.1:<port>` 指向本地 mock registry 做黑盒测试。
-- 下载来源必须带 integrity；npm 来源缺少 integrity 时拒绝安装。
+- 下载来源必须带 registry 元数据 integrity；缺失时 fail-closed 拒绝安装。
 
 ## 平台行为
 

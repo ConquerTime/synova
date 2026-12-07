@@ -86,6 +86,32 @@ test('sync adds missing skill files and keeps unrelated local skills', async () 
   );
 });
 
+test('sync preserves the target file mode and defaults new files to 0644', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX file modes are not meaningful on Windows');
+    return;
+  }
+  const base = makeTempDir();
+  const kb = await makeInitializedKb(base);
+  const env = { SYNOVA_CONFIG_DIR: path.join(base, 'config') };
+  const agents = path.join(kb, 'AGENTS.md');
+  const skillFile = path.join(kb, '.agents', 'skills', 'synova-kb', 'SKILL.md');
+
+  fs.chmodSync(agents, 0o640);
+  writeFile(agents, '# locally edited rules\n');
+  fs.unlinkSync(skillFile);
+
+  const captured = captureUi();
+  const code = await runSync({ kb, write: true, check: false }, {
+    ui: captured.ui,
+    cwd: base,
+    env,
+  });
+  assert.equal(code, 0);
+  assert.equal(fs.statSync(agents).mode & 0o777, 0o640);
+  assert.equal(fs.statSync(skillFile).mode & 0o777, 0o644);
+});
+
 test('sync refuses to write through symlinked parent directories', async (t) => {
   if (process.platform === 'win32') {
     t.skip('creating symlinks requires extra privileges on Windows');

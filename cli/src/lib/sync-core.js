@@ -191,13 +191,29 @@ export function planSync({ kbRoot, templateDir, manifest }) {
   };
 }
 
+const DEFAULT_FILE_MODE = 0o644;
+
+function resolveTargetMode(targetPath) {
+  try {
+    const stat = fs.lstatSync(targetPath);
+    if (stat.isFile()) return stat.mode & 0o777;
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err;
+  }
+  return DEFAULT_FILE_MODE;
+}
+
 function writeFileAtomic(targetPath, content, realRoot) {
   const parent = path.dirname(targetPath);
   const tmp = path.join(parent, `.synova-tmp-${process.pid}-${Date.now()}`);
+  const mode = resolveTargetMode(targetPath);
   try {
-    const fd = fs.openSync(tmp, 'wx', 0o600);
+    const fd = fs.openSync(tmp, 'wx', mode);
     try {
       fs.writeFileSync(fd, content, 'utf8');
+      // The open mode is masked by umask; set the resolved mode explicitly so
+      // an overwritten file keeps its permissions (or a new file gets 0644).
+      if (process.platform !== 'win32') fs.fchmodSync(fd, mode);
     } finally {
       fs.closeSync(fd);
     }

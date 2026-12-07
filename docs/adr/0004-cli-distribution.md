@@ -53,7 +53,9 @@ ADR-0003 的模型 A（`bootstrap.sh` 把公开仓 clone 到 `<kb>/app`）与模
 ### D4 下载与完整性
 
 - 使用 `npm pack synova-runtime@<version>`，因此自动遵循用户的 npm registry / 镜像配置。
-- 校验 `npm pack --json` 返回的 `integrity`（SRI）；不匹配即删除并报错。npm 来源缺少 integrity 时 fail-closed 拒绝安装；仅本地 tarball 测试 seam 允许跳过。
+- 下载前先用 `npm view <pkg>@<version> dist.integrity --json` 读取 registry 元数据中的 SRI，作为信任根；元数据缺失 integrity 时 fail-closed 拒绝安装。
+- 下载后用上述 registry integrity 校验 tarball；不匹配即删除并报错。`npm pack --json` 自行计算的 integrity 只作辅助，不能替代 registry 元数据（它由刚下载的字节算出，无法识别“registry 从未声明摘要”的情况）。
+- 仅本地 tarball 测试 seam 允许不提供 integrity。
 - 不依赖 GitHub Releases，不在仓库中保存 token。
 
 ### D5 Node 版本
@@ -72,6 +74,12 @@ ADR-0003 的模型 A（`bootstrap.sh` 把公开仓 clone 到 `<kb>/app`）与模
 
 启动时 CLI 把解析出的绝对路径显式写入子进程的 `KB_ROOT`，避免运行时再次推断。`start` 与 `doctor` 都要求四层目录完整，缺层时给出 `synova init . --force` 补齐建议。
 
+**严格度取舍**：`start` / `doctor` 严格、`sync` 宽松是有意设计，不统一为同一严格度。
+
+- `start` 与 `doctor` 假定四层都存在：运行时页面、图谱与复习队列都按四层组织，缺层继续启动只会把问题推迟到运行期；因此缺层直接拒绝并给出补齐命令。
+- `sync` 只比对并写入 `AGENTS.md` 与 `.agents/skills/`，不读取四层内容；它需要在“存量 KB 尚未补齐”时也能工作，因此只要求目录存在且是有效 KB（`inspectKb` 的 `ok`），不对四层完整性设门槛。
+- 这样既满足 issue #1 对 `start` 的严格契约，也避免为了形式统一而破坏存量 KB 的渐进迁移场景。
+
 KB 内只允许 Markdown、`AGENTS.md`、`.agents/skills/` 与 `.kb/` 状态；运行时、缓存和配置全部放在 `~/.synova` 或系统配置目录。
 
 ### D7 skills 分发
@@ -82,7 +90,9 @@ KB 内只允许 Markdown、`AGENTS.md`、`.agents/skills/` 与 `.kb/` 状态；�
   - 默认只展示 diff，不写入，存在差异时退出码为 1；
   - `--write` 才应用；
   - 不删除 manifest 之外的本地 skill；
-  - 逐级校验目标父目录：拒绝符号链接/非目录，并用 realpath 确认父目录仍在 KB 根内；写入前再次校验父目录并原子 rename，缩小 TOCTOU 窗口。
+  - 逐级校验目标父目录：拒绝符号链接/非目录，并用 realpath 确认父目录仍在 KB 根内；写入前再次校验父目录并原子 rename，缩小 TOCTOU 窗口；
+  - 覆盖既有文件时保留目标文件的 mode（缺省 0644），新文件使用 0644；不再一律写成 0600。
+- **TOCTOU 残余**：静态父目录符号链接与越界路径已阻断；但“检查 parent → rename”之间若攻击者以同账号权限把父目录替换为符号链接，仍可能在检测到之前先写出文件。Node 原生没有 `openat` / `renameat` 这类基于目录 fd 的原子接口，v1 不为此引入原生依赖；该残余风险需要与 CLI 同账号的并发写权限，记录为已知限制，未完全消除。
 - manifest 允许空数组，机制不依赖具体收录内容。
 
 ### D8 命令语义
@@ -104,7 +114,7 @@ KB 内只允许 Markdown、`AGENTS.md`、`.agents/skills/` 与 `.kb/` 状态；�
 ### D10 跨平台外部打开
 
 - macOS：`open` / `open -R` / `open -a`。
-- Windows：`explorer.exe`（文件与定位，detached 启动、不等待退出码）；编辑器通过已编码的 `cursor://` / `vscode://` / `orca://` scheme URI 交给 `rundll32.exe url.dll,FileProtocolHandler`，全程不经过 `cmd.exe`，文件名中的 `&` 等元字符不会触发命令注入。
+- Windows：`explorer.exe`（文件与定位，detached 启动、不等待退出码）；定位使用单参数 `'/select,' + target`（即 `/select,C:\path\to\note.md`），符合 Explorer 的 `/select,<filename>` 语法，避免把路径当成第二个待打开参数。编辑器通过已编码的 `cursor://` / `vscode://` / `orca://` scheme URI 交给 `rundll32.exe url.dll,FileProtocolHandler`，全程不经过 `cmd.exe`，文件名中的 `&` 等元字符不会触发命令注入。
 - Linux：`xdg-open`（文件/定位）、直接执行 `cursor|code|orca`（编辑器）。
 - Windows 外部打开使用 detached spawn，不等退出码（`explorer.exe` 成功时也可能返回 1）；macOS/Linux 等待退出码以保留“编辑器不存在”的错误；命令缺失/无法启动时返回清晰错误并提示改用默认应用，不阻断核心浏览/阅读。
 - `file://` URI 使用 `pathToFileURL`（服务端）与浏览器安全的编码逻辑（客户端），支持 Windows 盘符、空格、`#`/`?` 与 UNC 前缀。
@@ -118,6 +128,7 @@ KB 内只允许 Markdown、`AGENTS.md`、`.agents/skills/` 与 `.kb/` 状态；�
 
 - `.github/workflows/release.yml` 手动触发。
 - 始终构建并跑测试；仅当 `NPM_TOKEN` 存在时才 `npm publish` 运行时与 CLI，并使用 `npm-release` GitHub environment 做发布审批门控。
+- `npm-release` environment 不会由 workflow 自动创建：维护者需在仓库 Settings → Environments 手动创建，并配置 required reviewers（发布审批）。首次发布前必须确认该 environment 已存在，否则 job 会因 environment 不存在而失败。
 - 发布步骤先查询版本是否已存在，已存在则跳过，允许 runtime 已发布、CLI 失败后的干净重试。
 - 仓库中不写任何真实 token。
 
@@ -146,7 +157,34 @@ PR #3 独立审计在 head `30ad7f8` 判定 FAIL，本 ADR 记录修复决策：
 - **Minor**：Node 25 目录符号链接改用 `unlinkSync`；integrity 对 npm 来源 fail-closed；runtime 完整复制 `kb-template`；`start` 严格校验四层；`--host [::1]` 规范化；init 层目录/.agents 防符号链接；`--version` 支持所有子命令；发布幂等与环境门控；源码模式优先仓库资产。
 - **实测体积**：最终 runner tarball 约 **10.50–10.51 MB**（压缩后），解压约 45 MB；无 source map、无平台二进制。
 
-## 五、后果
+## 五、第二轮审计残余修复（2026-12-07）
+
+PR #3 合并后（main `bb12ead`）对第 2 轮审计残余项的处理：
+
+- **Windows Explorer 定位**：`/select,` 与路径改为同一参数 `/select,<path>`，并补参数形态断言；Windows GUI 实机验收见下节清单。
+- **sync 写回权限**：原子写入覆盖时保留目标文件原 mode，新文件缺省 0644；补 POSIX mode 测试。
+- **sync TOCTOU**：静态父目录符号链接已阻断；同账号并发目录替换的残余风险在 D7 明确记录为“未完全消除”，未引入原生依赖。
+- **registry integrity**：改为以 `npm view <pkg>@<version> dist.integrity` 的 registry 元数据为信任根；mock registry 新增 missing-integrity 与 update-latest 用例。
+- **e2e 阅读路线**：e2e 地图加入 `## 阅读路线` 有序列表，`/api/kb` 断言路线成员与顺序，不再只检查页面 200。
+- **pack 测试**：改为真实 `npm install <tarball> --prefix <dir>`，验证依赖解析与 bin 链接后运行 CLI；保留 packed asset 集合断言。
+- **strict start / sync 宽松**：在 D6 说明两者严格度不同的取舍，保持 sync 对存量 KB 的兼容。
+- **CI 基线**：main 合并提交 `bb12ead` 的 CI run `47777345182` 全部 success（macOS/Ubuntu/Windows Node 24 与 Linux runtime smoke）。
+
+## 六、发布前置清单
+
+以下事项无法由本地/CI 完全验证，发布前需人工完成：
+
+- **运行时体积**：压缩 tarball 实测 **10.49–10.51 MB**，解压约 45 MB；npm 单包体积上限与首次发布后的下载体验需在真实 registry 上复核，逼近限制时按平台/资源拆分。
+- **`npm-release` environment**：在仓库 Settings → Environments 手动创建，并配置 required reviewers / 审批规则；截至本轮检查，仓库尚未创建该 environment，未配置时 release job 会失败。
+- **npm 账号与包归属**：确认 `synova-cli` 与 `synova-runtime` 的 npm 组织/账号归属，并配置 `NPM_TOKEN` secret；仓库内不写真实 token。
+- **Windows 实机验收**（CI 只验证命令启动，不验证 GUI 效果）：
+  1. 在文件名含空格与 `&` 的文档上触发“在文件管理器中定位”，确认 Explorer 打开父目录并选中该文件（`/select,<path>` 单参数）。
+  2. 分别触发 Cursor / VS Code / Orca 打开，确认 `cursor://`、`vscode://`、`orca://` 协议已注册且目标文件正确打开。
+  3. 触发“用默认应用打开”，确认 `explorer.exe` 打开文件而非仅打开目录。
+  4. 未注册协议的降级：确认系统提示出现时 CLI 不崩溃，核心阅读/搜索/图谱仍可用。
+- **首次真实 registry 安装**：在干净机器用发布后的 `synova-cli` 完成 `init → start → update`，确认 runtime 下载、integrity 校验与激活指针切换。
+
+## 七、后果
 
 正面：
 
@@ -162,7 +200,7 @@ PR #3 独立审计在 head `30ad7f8` 判定 FAIL，本 ADR 记录修复决策：
 - Windows 编辑器唤起依赖已注册的 scheme URI handler；未注册时可能弹出系统提示，CLI 无法感知。
 - 运行时目录只增不减会占用磁盘，v1 不自动清理旧版本。
 
-## 六、开放问题
+## 八、开放问题
 
 - `synova-runtime` 最终包名与 npm 组织归属。
 - 是否提供 `synova update --prune` 清理旧运行时。
