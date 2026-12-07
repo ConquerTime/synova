@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -317,6 +317,12 @@ test('原子写、文件缺失与损坏兜底恢复', () => {
     assert.equal(fs.readFileSync(filePath, 'utf8'), '{not-json', '读取不得改写损坏文件');
     queueCore.saveQueueFile(kb, corrupt.queue);
     assert.deepEqual(JSON.parse(fs.readFileSync(filePath, 'utf8')).items, []);
+
+    // A read failure is surfaced, never converted into an empty queue that a
+    // later mutation could write over a still-valid file.
+    fs.rmSync(filePath, { force: true });
+    fs.mkdirSync(filePath);
+    expectQueueError(() => queueCore.loadQueueFile(kb), 'queue-read-failed');
   } finally {
     removeTempKb(kb);
   }
@@ -398,6 +404,30 @@ test('并发 read-modify-write 通过文件锁合并，不丢失更新', async (
       false,
       '写入完成后应释放锁文件'
     );
+  } finally {
+    removeTempKb(kb);
+  }
+});
+
+test('锁只回收已死亡进程的锁，活跃持有者不会被抢占', async () => {
+  const kb = makeKb();
+  const lockPath = path.join(kb, '.kb', 'revision-queue.lock');
+  try {
+    fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+    fs.writeFileSync(lockPath, `${process.pid}:1:alive\n`);
+    assert.equal(queueCore.queueLockIsStale(lockPath), false);
+
+    const deadPid = await new Promise<number>((resolve, reject) => {
+      const child = spawn(process.execPath, ['-e', 'process.exit(0)']);
+      child.once('error', reject);
+      child.once('exit', () => resolve(child.pid ?? 0));
+    });
+    fs.writeFileSync(lockPath, `${deadPid}:1:dead\n`);
+    assert.equal(queueCore.queueLockIsStale(lockPath), true);
+
+    const value = queueCore.withQueueFileLock(kb, () => 'ok');
+    assert.equal(value, 'ok');
+    assert.equal(fs.existsSync(lockPath), false, '写入完成后只删除自己的锁');
   } finally {
     removeTempKb(kb);
   }
