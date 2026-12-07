@@ -69,7 +69,7 @@ ADR-0003 的模型 A（`bootstrap.sh` 把公开仓 clone 到 `<kb>/app`）与模
 3. 当前目录（含 `sources/`、`wiki/`、`self/`、`spaces/` 之一）
 4. 用户配置 `~/.config/synova/config.json`（Windows 为 `%APPDATA%\synova\config.json`）
 
-启动时 CLI 把解析出的绝对路径显式写入子进程的 `KB_ROOT`，避免运行时再次推断。
+启动时 CLI 把解析出的绝对路径显式写入子进程的 `KB_ROOT`，避免运行时再次推断。`start` 在缺少部分层级时告警并继续（核心浏览可用）；`doctor` 将四层不完整判为失败并给出 `synova init . --force` 补齐建议。
 
 KB 内只允许 Markdown、`AGENTS.md`、`.agents/skills/` 与 `.kb/` 状态；运行时、缓存和配置全部放在 `~/.synova` 或系统配置目录。
 

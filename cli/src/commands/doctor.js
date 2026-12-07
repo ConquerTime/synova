@@ -62,12 +62,16 @@ export async function runDoctor(options, ctx = {}) {
     if (!kb.exists) {
       fail('知识库', `目录不存在：${resolved.kbRoot}`);
     } else if (!kb.ok) {
-      fail('知识库', `缺少层级：${kb.missing.join('、')}；可在 KB 根目录运行 synova init . --force 补齐`);
+      fail('知识库', `缺少四层结构；可在 KB 根目录运行 synova init . --force 补齐`);
+    } else if (kb.missing.length > 0) {
+      fail(
+        '知识库',
+        `${kb.kbRoot} 缺少层级：${kb.missing.join('、')}；可运行 synova init . --force 补齐`
+      );
+      const legacy = legacyAppNotice(kb.kbRoot);
+      if (legacy) warn('旧模型 A', legacy);
     } else {
       ok('知识库', `${kb.kbRoot}（来源：${describeKbSource(resolved.source)}）`);
-      if (kb.missing.length > 0) {
-        warn('知识库层级', `缺少 ${kb.missing.join('、')}（App 仍可运行）；可运行 synova init . --force 补齐`);
-      }
       const legacy = legacyAppNotice(kb.kbRoot);
       if (legacy) warn('旧模型 A', legacy);
     }

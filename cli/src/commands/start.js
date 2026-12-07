@@ -52,6 +52,10 @@ export async function runStart(options, ctx = {}) {
     );
   }
 
+  if (kb.missing.length > 0) {
+    ui.warn(`知识库缺少 ${kb.missing.join('、')}；App 仍可运行，可用 synova init . --force 补齐。`);
+  }
+
   const legacy = legacyAppNotice(resolved.kbRoot);
   if (legacy) ui.warn(legacy);
 
