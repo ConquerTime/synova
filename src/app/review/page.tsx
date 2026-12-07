@@ -9,12 +9,14 @@ import {
   Circle,
   EyeOff,
   Flame,
+  Flag,
   Rocket,
   Route,
 } from 'lucide-react';
 import { useKb } from '@/components/KbProvider';
 import { OutlineRecallMode } from '@/components/OutlineRecallMode';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
+import { WeakSpotReviewSection } from '@/components/review/WeakSpotReviewSection';
 import { docHref, LAYER_META, MASTERY_META } from '@/lib/kb/ui-meta';
 import { reconcileWeakSpots } from '@/lib/kb/weak-spots';
 import {
@@ -28,7 +30,7 @@ import {
 import { useRouteProgress } from '@/components/doc/useRouteProgress';
 import type { FsrsRatingKey, KbDocDetail } from '@/lib/kb/types';
 
-type ReviewTab = 'due' | 'sprint' | 'map';
+type ReviewTab = 'due' | 'sprint' | 'map' | 'weak-spots';
 
 export default function ReviewPage() {
   const {
@@ -62,6 +64,15 @@ export default function ReviewPage() {
   const selectDocId = useCallback((docId: string | null) => {
     queueTokenRef.current += 1;
     setSelectedDocId(docId);
+  }, []);
+
+  // 深链 `?tab=weak-spots` 在客户端挂载后生效，避免静态页强制 CSR bailout。
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('tab') === 'weak-spots') {
+      setTab('weak-spots');
+      setSelectedDocId(null);
+    }
   }, []);
   const [previewMode, setPreviewMode] = useState<'outline' | 'read'>('outline');
   const [currentDetail, setCurrentDetail] = useState<KbDocDetail | null>(null);
@@ -123,6 +134,7 @@ export default function ReviewPage() {
     if (!corpus) return [];
     if (tab === 'due') return corpus.dueIds;
     if (tab === 'map') return mapQueueIds;
+    if (tab === 'weak-spots') return [];
     return activeSprintIds ?? [];
   }, [corpus, tab, activeSprintIds, mapQueueIds]);
 
@@ -192,6 +204,22 @@ export default function ReviewPage() {
   const currentMastery = currentDetail
     ? (corpus.reviewState.docs[currentDetail.id]?.mastery ?? 'untested')
     : 'untested';
+  const currentWeakSpots = currentDetail
+    ? corpus.reviewState.docs[currentDetail.id]?.weakSpots
+    : undefined;
+  const currentWeakMatches = currentDetail
+    ? reconcileWeakSpots(
+        currentDetail.headingGroups,
+        currentDetail.mermaidBlocks,
+        currentWeakSpots
+      ).matched
+    : [];
+  const currentActiveWeakCount = currentWeakMatches.length;
+  const currentWeakAnchorIds = new Set(
+    currentWeakMatches
+      .filter((item) => item.kind === 'h2')
+      .map((item) => item.anchorId)
+  );
 
   const buildSprint = () => {
     if (selectedSpaceId !== 'none') {
@@ -303,7 +331,7 @@ export default function ReviewPage() {
             复习中心与专题冲刺
           </h1>
           <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-            日常按 FSRS 到期队列刷记忆；考前可按主题冲刺包或主题地图路线一键组队过一遍。
+            日常按 FSRS 到期队列刷记忆；考前可按主题冲刺包或主题地图路线一键组队过一遍；卡壳弱点则用「弱点补漏」定时清障。
           </p>
         </div>
 
@@ -362,6 +390,23 @@ export default function ReviewPage() {
           >
             <Route className="h-3.5 w-3.5" />
             <span>按地图复习（{routes?.length ?? 0}）</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'weak-spots'}
+            onClick={() => {
+              setTab('weak-spots');
+              selectDocId(null);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 ${
+              tab === 'weak-spots'
+                ? 'bg-red-600 text-white'
+                : 'text-[var(--ink-secondary)]'
+            }`}
+          >
+            <Flag className="h-3.5 w-3.5" />
+            <span>弱点补漏（{corpus.weakSpots.activeCount}）</span>
           </button>
         </div>
       </header>
@@ -504,7 +549,9 @@ export default function ReviewPage() {
         </div>
       )}
 
-      {queueIds.length === 0 ? (
+      {tab === 'weak-spots' ? (
+        <WeakSpotReviewSection />
+      ) : queueIds.length === 0 ? (
         <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-8 text-center">
           <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" />
           <h2 className="mt-3 text-base font-semibold text-[var(--ink-primary)]">
@@ -694,19 +741,12 @@ export default function ReviewPage() {
 
                 {previewMode === 'outline' ? (
                   <OutlineRecallMode
+                    key={currentDetail.id}
                     groups={currentDetail.headingGroups}
-                    weakSpots={
-                      corpus.reviewState.docs[currentDetail.id]?.weakSpots
-                    }
+                    weakSpots={currentWeakSpots}
                     currentRelPath={currentDetail.relPath}
                     existingDocIds={existingDocIds}
-                    defaultOnlyWeak={
-                      reconcileWeakSpots(
-                        currentDetail.headingGroups,
-                        currentDetail.mermaidBlocks,
-                        corpus.reviewState.docs[currentDetail.id]?.weakSpots
-                      ).matched.length > 0
-                    }
+                    defaultOnlyWeak={currentActiveWeakCount > 0}
                     onToggleWeakSpot={(group, activeMatch) => {
                       if (activeMatch) {
                         void resolveWeakSpot(
@@ -733,15 +773,26 @@ export default function ReviewPage() {
                       markdown={currentDetail.bodyMarkdown}
                       currentRelPath={currentDetail.relPath}
                       existingDocIds={existingDocIds}
+                      weakAnchorIds={currentWeakAnchorIds}
                     />
                   </div>
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-5 py-3 text-xs">
                   <span className="text-[var(--ink-secondary)]">
-                    {tab === 'map'
-                      ? '评分仍会影响 FSRS 排期，并将本篇标记为路线完成：'
-                      : '完成本篇回忆，打卡进入下一篇：'}
+                    {currentActiveWeakCount > 0 ? (
+                      <>
+                        本篇有{' '}
+                        <strong className="text-amber-800">
+                          {currentActiveWeakCount} 个未消红卡壳点
+                        </strong>
+                        ，建议先选「模糊」；选「讲得清 / 很稳」不会自动清除卡壳标记：
+                      </>
+                    ) : tab === 'map' ? (
+                      '评分仍会影响 FSRS 排期，并将本篇标记为路线完成：'
+                    ) : (
+                      '完成本篇回忆，打卡进入下一篇：'
+                    )}
                   </span>
                   <div className="flex flex-wrap gap-1.5">
                     {(
@@ -751,17 +802,28 @@ export default function ReviewPage() {
                         { key: 'good', label: '讲得清 · 正常排期', cls: 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100' },
                         { key: 'easy', label: '很稳 · 拉长间隔', cls: 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100' },
                       ] as const
-                    ).map((btn) => (
-                      <button
-                        key={btn.key}
-                        type="button"
-                        onClick={() => void handleRateAndNext(btn.key)}
-                        disabled={ratingPending}
-                        className={`rounded-lg border px-3 py-1.5 font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${btn.cls}`}
-                      >
-                        {btn.label}
-                      </button>
-                    ))}
+                    ).map((btn) => {
+                      const suggested =
+                        currentActiveWeakCount > 0 && btn.key === 'hard';
+                      return (
+                        <button
+                          key={btn.key}
+                          type="button"
+                          onClick={() => void handleRateAndNext(btn.key)}
+                          disabled={ratingPending}
+                          className={`rounded-lg border px-3 py-1.5 font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${btn.cls} ${
+                            suggested ? 'ring-2 ring-amber-300 ring-offset-1' : ''
+                          }`}
+                        >
+                          {btn.label}
+                          {suggested && (
+                            <span className="ml-1 rounded bg-amber-200/80 px-1 py-px text-[9px] font-semibold text-amber-900">
+                              建议
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </>
