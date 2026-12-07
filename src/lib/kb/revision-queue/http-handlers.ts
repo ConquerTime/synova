@@ -98,7 +98,10 @@ export function createQueueCollectionHandlers(deps?: QueueHandlerDeps) {
     try {
       const manager = managerFrom(deps);
       const body = await readJson(req);
-      const result = createQueueItem(manager.kbRoot, body as unknown as RevisionCreateInput);
+      const result = await createQueueItem(
+        manager.kbRoot,
+        body as unknown as RevisionCreateInput
+      );
       return json(
         {
           ok: true,
@@ -144,7 +147,7 @@ export function createQueueItemHandlers(deps?: QueueHandlerDeps) {
       if (typeof body.action !== 'string' || !body.action.trim()) {
         throw new queueCore.RevisionQueueError('invalid-action', '缺少状态操作 action');
       }
-      const result = transitionQueueItem(
+      const result = await transitionQueueItem(
         manager.kbRoot,
         id,
         body as unknown as RevisionTransitionInput
@@ -191,7 +194,7 @@ export function createQueueClearHandler(deps?: QueueHandlerDeps) {
   async function POST(_req?: Request): Promise<Response> {
     try {
       const manager = managerFrom(deps);
-      const result = clearClosedQueueItems(manager.kbRoot);
+      const result = await clearClosedQueueItems(manager.kbRoot);
       return json({ ok: true, ...result });
     } catch (err) {
       return errorResponse(err);

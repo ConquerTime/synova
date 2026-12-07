@@ -50,6 +50,7 @@ export interface RevisionQueueCore {
   anchorSummary(anchor: RevisionAnchor): string;
   docIdFromRelPath(relPath: string): string;
   withQueueFileLock<T>(kbRoot: string, fn: () => T): T;
+  withQueueFileLockAsync<T>(kbRoot: string, fn: () => T | Promise<T>): Promise<T>;
   renderBatchHandoffPrompt(items: RevisionItem[]): string;
   STATUS_LABELS: Record<string, string>;
   CHANNEL_LABELS: Record<string, string>;
@@ -95,8 +96,8 @@ export function getQueueItem(kbRoot: string, id: string): RevisionItemView | nul
   return item ? toItemView(item) : null;
 }
 
-export function createQueueItem(kbRoot: string, input: RevisionCreateInput) {
-  return queueCore.withQueueFileLock(kbRoot, () => {
+export async function createQueueItem(kbRoot: string, input: RevisionCreateInput) {
+  return queueCore.withQueueFileLockAsync(kbRoot, () => {
     const loaded = queueCore.loadQueueFile(kbRoot);
     const result = queueCore.addRevisionItem(loaded.queue, input);
     if (!result.deduped) {
@@ -111,12 +112,12 @@ export function createQueueItem(kbRoot: string, input: RevisionCreateInput) {
   });
 }
 
-export function transitionQueueItem(
+export async function transitionQueueItem(
   kbRoot: string,
   id: string,
   transition: RevisionTransitionInput
 ) {
-  return queueCore.withQueueFileLock(kbRoot, () => {
+  return queueCore.withQueueFileLockAsync(kbRoot, () => {
     const loaded = queueCore.loadQueueFile(kbRoot);
     const { queue, item } = queueCore.transitionRevisionItem(
       loaded.queue,
@@ -141,8 +142,8 @@ export function transitionQueueItem(
   });
 }
 
-export function clearClosedQueueItems(kbRoot: string) {
-  return queueCore.withQueueFileLock(kbRoot, () => {
+export async function clearClosedQueueItems(kbRoot: string) {
+  return queueCore.withQueueFileLockAsync(kbRoot, () => {
     const loaded = queueCore.loadQueueFile(kbRoot);
     const { queue, removed } = queueCore.clearClosedItems(loaded.queue);
     queueCore.saveQueueFile(kbRoot, queue);

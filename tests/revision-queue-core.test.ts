@@ -312,8 +312,10 @@ test('原子写、文件缺失与损坏兜底恢复', () => {
     assert.deepEqual(corrupt.queue.items, []);
     assert.ok(
       fs.readdirSync(path.join(kb, '.kb')).some((name) => name.includes('.corrupt-')),
-      '损坏文件应保留带时间戳的备份'
+      '损坏文件应保留带内容哈希的备份'
     );
+    assert.equal(fs.readFileSync(filePath, 'utf8'), '{not-json', '读取不得改写损坏文件');
+    queueCore.saveQueueFile(kb, corrupt.queue);
     assert.deepEqual(JSON.parse(fs.readFileSync(filePath, 'utf8')).items, []);
   } finally {
     removeTempKb(kb);
@@ -340,8 +342,17 @@ test('部分损坏条目会保留备份并从队列中安全剔除', () => {
     assert.equal(loaded.recovered, 'partial');
     assert.equal(loaded.queue.items.length, 1);
     assert.equal(Boolean(loaded.backup && fs.existsSync(loaded.backup)), true);
-    const onDisk = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    assert.equal(onDisk.items.length, 1, '剔除后立即原子重写队列文件');
+    assert.equal(
+      JSON.parse(fs.readFileSync(filePath, 'utf8')).items.length,
+      2,
+      '读取本身不得写盘，避免与并发写入竞争'
+    );
+    queueCore.saveQueueFile(kb, loaded.queue);
+    assert.equal(
+      JSON.parse(fs.readFileSync(filePath, 'utf8')).items.length,
+      1,
+      '后续锁定写入会剔除无法识别的条目'
+    );
   } finally {
     removeTempKb(kb);
   }
@@ -386,6 +397,29 @@ test('并发 read-modify-write 通过文件锁合并，不丢失更新', async (
       fs.existsSync(path.join(kb, '.kb', 'revision-queue.lock')),
       false,
       '写入完成后应释放锁文件'
+    );
+  } finally {
+    removeTempKb(kb);
+  }
+});
+
+test('async 文件锁串行化 App 侧并发写队列', async () => {
+  const kb = makeKb();
+  try {
+    const run = (note: string) =>
+      queueCore.withQueueFileLockAsync(kb, async () => {
+        const { queue } = queueCore.loadQueueFile(kb);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        queueCore.addRevisionItem(queue, baseInput({ note }));
+        queueCore.saveQueueFile(kb, queue);
+      });
+    await Promise.all([run('async-A'), run('async-B'), run('async-C')]);
+    const loaded = queueCore.loadQueueFile(kb);
+    assert.equal(loaded.queue.items.length, 3);
+    assert.equal(
+      fs.existsSync(path.join(kb, '.kb', 'revision-queue.lock')),
+      false,
+      '异步写入完成后应释放锁文件'
     );
   } finally {
     removeTempKb(kb);

@@ -486,59 +486,55 @@ function normalizeQueue(raw, { salvage = false } = {}) {
   };
 }
 
+function backupQueueFile(filePath, raw) {
+  const hash = crypto.createHash('sha1').update(raw).digest('hex').slice(0, 12);
+  const backup = `${filePath}.corrupt-${hash}`;
+  try {
+    if (!fs.existsSync(backup)) fs.copyFileSync(filePath, backup);
+  } catch {
+    // Best effort: recovery continues even when the backup cannot be kept.
+  }
+  return backup;
+}
+
 /**
- * Reads the queue. Missing file → empty queue without creating it. Corrupt file
- * → a timestamped copy is kept next to the original and an empty queue is
- * written back. Partially invalid files keep a backup too: unknown entries are
- * never silently dropped on the next save.
+ * Reads the queue without ever writing it. Missing file → empty queue without
+ * creating it. Corrupt/partially invalid files → a content-hashed backup is
+ * kept and the salvageable items are returned; the next locked mutation writes
+ * the cleaned queue, so reads can never race a concurrent writer.
  */
 export function loadQueueFile(kbRoot, now = new Date()) {
   const filePath = queueFilePath(kbRoot);
   if (!fs.existsSync(filePath)) {
     return { queue: emptyQueue(now), recovered: 'missing', filePath };
   }
+  let raw;
+  try {
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return { queue: emptyQueue(now), recovered: 'corrupt', filePath };
+  }
   let parsed;
   try {
-    parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    parsed = JSON.parse(raw);
   } catch {
-    return recoverCorruptQueue(filePath, kbRoot, now);
+    return recoverCorruptQueue(filePath, now, raw);
   }
   try {
     const { queue, dropped } = normalizeQueue(parsed, { salvage: true });
     if (dropped.length > 0) {
-      const backup = `${filePath}.corrupt-${Date.now()}`;
-      try {
-        fs.copyFileSync(filePath, backup);
-      } catch {
-        // Best effort: keep the salvageable entries even without a backup.
-      }
-      try {
-        writeQueueAtomic(kbRoot, queue);
-      } catch {
-        // The next successful save will rewrite the salvaged queue.
-      }
+      const backup = backupQueueFile(filePath, raw);
       return { queue, recovered: 'partial', filePath, backup, dropped: dropped.length };
     }
     return { queue, recovered: null, filePath };
   } catch {
-    return recoverCorruptQueue(filePath, kbRoot, now);
+    return recoverCorruptQueue(filePath, now, raw);
   }
 }
 
-function recoverCorruptQueue(filePath, kbRoot, now) {
-  const backup = `${filePath}.corrupt-${Date.now()}`;
-  try {
-    fs.copyFileSync(filePath, backup);
-  } catch {
-    // Best effort: recovery must still continue if the backup cannot be kept.
-  }
-  const queue = emptyQueue(now);
-  try {
-    writeQueueAtomic(kbRoot, queue);
-  } catch {
-    // The next successful save recreates the file.
-  }
-  return { queue, recovered: 'corrupt', filePath, backup };
+function recoverCorruptQueue(filePath, now, raw) {
+  const backup = raw ? backupQueueFile(filePath, raw) : undefined;
+  return { queue: emptyQueue(now), recovered: 'corrupt', filePath, backup };
 }
 
 function writeQueueAtomic(kbRoot, queue) {
@@ -559,6 +555,10 @@ function writeQueueAtomic(kbRoot, queue) {
   }
 }
 
+const LOCK_TIMEOUT_MS = 10000;
+const LOCK_STALE_MS = 5000;
+const LOCK_RETRY_MS = 25;
+
 function sleepSync(ms) {
   const buffer = new SharedArrayBuffer(4);
   Atomics.wait(new Int32Array(buffer), 0, 0, ms);
@@ -573,7 +573,7 @@ export function withQueueFileLock(kbRoot, fn) {
   const dir = path.join(kbRoot, QUEUE_DIR_REL);
   fs.mkdirSync(dir, { recursive: true });
   const lockPath = path.join(dir, path.basename(QUEUE_LOCK_REL));
-  const deadline = Date.now() + 10000;
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
   for (;;) {
     let fd;
     try {
@@ -582,7 +582,7 @@ export function withQueueFileLock(kbRoot, fn) {
       if (!err || err.code !== 'EEXIST') throw err;
       try {
         const stat = fs.statSync(lockPath);
-        if (Date.now() - stat.mtimeMs > 15000) {
+        if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
           fs.unlinkSync(lockPath);
           continue;
         }
@@ -592,7 +592,7 @@ export function withQueueFileLock(kbRoot, fn) {
       if (Date.now() >= deadline) {
         fail('queue-locked', '修订队列正被其他进程写入，请稍后重试');
       }
-      sleepSync(25);
+      sleepSync(LOCK_RETRY_MS);
       continue;
     }
     try {
@@ -614,6 +614,48 @@ export function withQueueFileLock(kbRoot, fn) {
     } catch {
       // A stale lock is cleaned up by the next writer.
     }
+  }
+}
+
+/** Async variant for the Next.js server: waiting must never block the event loop. */
+export async function withQueueFileLockAsync(kbRoot, fn) {
+  const fsp = fs.promises;
+  const dir = path.join(kbRoot, QUEUE_DIR_REL);
+  await fsp.mkdir(dir, { recursive: true });
+  const lockPath = path.join(dir, path.basename(QUEUE_LOCK_REL));
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  for (;;) {
+    let handle;
+    try {
+      handle = await fsp.open(lockPath, 'wx');
+    } catch (err) {
+      if (!err || err.code !== 'EEXIST') throw err;
+      try {
+        const stat = await fsp.stat(lockPath);
+        if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
+          await fsp.unlink(lockPath).catch(() => {});
+          continue;
+        }
+      } catch {
+        // The lock disappeared between checks; retry immediately.
+      }
+      if (Date.now() >= deadline) {
+        fail('queue-locked', '修订队列正被其他进程写入，请稍后重试');
+      }
+      await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+      continue;
+    }
+    try {
+      await handle.writeFile(`${process.pid}\n`);
+    } finally {
+      await handle.close().catch(() => {});
+    }
+    break;
+  }
+  try {
+    return await fn();
+  } finally {
+    await fsp.unlink(lockPath).catch(() => {});
   }
 }
 

@@ -351,7 +351,7 @@ test('队列单文件监听只发射 queue-updated，不触发全库 Markdown �
     await new Promise((resolve) => setTimeout(resolve, 350));
     const before = manager.getCorpus().updatedAt;
 
-    createQueueItem(kbRoot, {
+    await createQueueItem(kbRoot, {
       relPath: 'wiki/topic/note.md',
       note: '监听测试',
     });
