@@ -183,7 +183,7 @@ function parseIntegrityValue(stdout) {
   return integrity || null;
 }
 
-export async function fetchRuntimeIntegrity({
+async function fetchRuntimeIntegrity({
   version,
   env = process.env,
   runNpmImpl = runNpm,
