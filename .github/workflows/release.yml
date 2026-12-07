@@ -35,9 +35,13 @@ jobs:
         run: node scripts/e2e-cli.mjs --tarball "$(ls dist/synova-runtime-*.tgz | head -n 1)"
       - name: Remember tarball path and versions
         run: |
-          echo "RUNTIME_TARBALL=$(ls dist/synova-runtime-*.tgz | head -n 1)" >> "$GITHUB_ENV"
+          echo "RUNTIME_TARBALL=$PWD/$(ls dist/synova-runtime-*.tgz | head -n 1)" >> "$GITHUB_ENV"
           echo "RUNTIME_VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
           echo "CLI_VERSION=$(node -p "require('./cli/package.json').version")" >> "$GITHUB_ENV"
+      - name: Verify npm publish dry-run
+        run: |
+          npm publish --dry-run "$RUNTIME_TARBALL" --access public
+          npm publish --dry-run ./cli --access public
       - name: Publish runtime (idempotent)
         if: env.NODE_AUTH_TOKEN != '' && !inputs.dry_run
         run: |
