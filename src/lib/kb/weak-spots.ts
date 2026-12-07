@@ -62,11 +62,16 @@ function matchMermaidBlock(
   blocks: MermaidBlock[]
 ): MermaidBlock | null {
   const exact = blocks.find((block) => block.weakSpotKey === record.key);
-  if (!exact) return null;
-  // 同 H2 下插入/删除更早的图会让 localIndex 平移；精确 key 必须同时校验内容指纹，
-  // 否则会把旧卡壳项误绑到另一张图上。
-  if (record.fingerprint && exact.fingerprint !== record.fingerprint) return null;
-  return exact;
+  if (!record.fingerprint) return exact ?? null;
+  if (exact && exact.fingerprint === record.fingerprint) return exact;
+
+  // 同 H2 下插入/删除更早的图会让 localIndex 平移，旧内容会出现在另一个 key。
+  // 若旧指纹在文档中唯一存在，则优先跟随内容；否则视为当前图原位编辑，保留精确 key。
+  const fingerprintMatches = blocks.filter(
+    (block) => block.fingerprint === record.fingerprint
+  );
+  if (fingerprintMatches.length === 1) return fingerprintMatches[0];
+  return exact ?? null;
 }
 
 function fallbackMermaidBlock(

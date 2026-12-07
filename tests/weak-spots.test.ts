@@ -405,6 +405,41 @@ test('mermaid exact key requires a matching fingerprint and falls back to the mo
   assert.equal(result.drifted.length, 0);
 });
 
+test('in-place mermaid edits keep the exact-key spot instead of dropping it as drift', () => {
+  const original = parseMarkdownDoc(
+    '/tmp/kb/wiki/demo/groups.md',
+    '/tmp/kb',
+    GROUP_DOC,
+    1733000000000
+  );
+  const storedFingerprint = original.mermaidBlocks[0].fingerprint;
+  const edited = parseMarkdownDoc(
+    '/tmp/kb/wiki/demo/groups.md',
+    '/tmp/kb',
+    GROUP_DOC.replace('A --> B', 'A --> C'),
+    1733000000001
+  );
+  assert.notEqual(edited.mermaidBlocks[0].fingerprint, storedFingerprint);
+
+  const spot = weakSpot({
+    key: 'mermaid:有正文:0',
+    kind: 'mermaid',
+    anchorId: '有正文',
+    titleSnapshot: '旧图',
+    fingerprint: storedFingerprint,
+  });
+
+  const result = reconcileWeakSpots(
+    edited.headingGroups,
+    edited.mermaidBlocks,
+    { [spot.key]: spot }
+  );
+
+  assert.equal(result.matched.length, 1);
+  assert.equal(result.matched[0].currentKey, 'mermaid:有正文:0');
+  assert.equal(result.drifted.length, 0);
+});
+
 test('reconciliation reserves each target so two records never bind the same section', () => {
   const doc = parseMarkdownDoc(
     '/tmp/kb/wiki/demo/groups.md',
