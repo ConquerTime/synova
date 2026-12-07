@@ -51,7 +51,7 @@ export function DocReaderBody({
     <div
       className={
         fullscreen
-          ? 'min-h-full bg-[var(--bg-surface)] px-6 py-6 sm:px-8'
+          ? 'min-w-0 flex-1 bg-[var(--bg-surface)] px-6 py-6 sm:px-8'
           : 'rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-6 py-6 sm:px-8'
       }
     >

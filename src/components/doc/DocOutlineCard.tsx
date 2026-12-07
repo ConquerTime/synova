@@ -1,21 +1,31 @@
 'use client';
 
+import type { CSSProperties } from 'react';
 import { useEffect, useRef } from 'react';
-import { ListTree } from 'lucide-react';
+import { ListTree, X } from 'lucide-react';
 import type { DocOutlineItem } from '@/lib/kb/doc-outline';
 
 /**
- * 原文阅读右栏的大纲卡片：H2/H3 导航 + 当前章节高亮。
- * 列表自身限高滚动，避免长文档把下方「脉络 / AI 抽测」挤出首屏。
+ * 原文阅读的大纲卡片：H2/H3 导航 + 当前章节高亮。
+ * 列表自身限高滚动，复用于宽屏右栏内嵌与全屏/窄屏右下角悬浮浮层。
  */
 export function DocOutlineCard({
   items,
   activeId,
   onJump,
+  onClose,
+  className,
+  listClassName,
+  listStyle,
 }: {
   items: DocOutlineItem[];
   activeId: string | null;
   onJump: (id: string) => void;
+  /** 悬浮态提供标题栏收起按钮；内嵌右栏时不传 */
+  onClose?: () => void;
+  className?: string;
+  listClassName?: string;
+  listStyle?: CSSProperties;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
 
@@ -40,18 +50,37 @@ export function DocOutlineCard({
     <section
       id="doc-outline-panel"
       aria-label="文档大纲"
-      className="mb-3 overflow-hidden rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)]"
+      className={
+        className ??
+        'mb-3 overflow-hidden rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)]'
+      }
     >
-      <div className="flex items-center gap-1.5 border-b border-[var(--line-hairline)] px-4 py-2.5 text-xs font-semibold text-[var(--ink-primary)]">
-        <ListTree className="h-3.5 w-3.5 text-blue-600" />
-        <span>大纲</span>
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--line-hairline)] px-4 py-2.5 text-xs font-semibold text-[var(--ink-primary)]">
+        <div className="flex items-center gap-1.5">
+          <ListTree className="h-3.5 w-3.5 text-blue-600" />
+          <span>大纲</span>
+        </div>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭大纲面板"
+            title="收起大纲（Esc）"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--ink-secondary)] transition hover:bg-[var(--bg-tint)] hover:text-[var(--ink-primary)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
       {items.length === 0 ? (
         <div className="px-4 py-3 text-xs text-slate-400">暂无标题</div>
       ) : (
         <ul
           ref={listRef}
-          className="max-h-[40vh] overflow-y-auto px-2 py-1.5"
+          style={listStyle}
+          className={
+            listClassName ?? 'max-h-[40vh] overflow-y-auto px-2 py-1.5'
+          }
         >
           {items.map((item) => {
             const active = item.id === activeId;

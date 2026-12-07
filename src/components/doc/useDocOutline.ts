@@ -1,7 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { findActiveOutlineId, toOutlineItems } from '@/lib/kb/doc-outline';
+import {
+  computeOutlineRelativeTop,
+  computeOutlineScrollTarget,
+  computeOutlineThreshold,
+  findActiveOutlineId,
+  toOutlineItems,
+} from '@/lib/kb/doc-outline';
 import type {
   DocOutlineItem,
   OutlinePosition,
@@ -9,8 +15,6 @@ import type {
 
 /** 与 rehypeHeadingIds 的注入范围对齐；大纲只关心 H2/H3。 */
 const OUTLINE_HEADING_SELECTOR = 'h2, h3';
-/** 跳转后让标题顶部留在 sticky header 下方的呼吸间距 */
-const SCROLL_PADDING = 16;
 
 interface RefLike<T> {
   readonly current: T | null;
@@ -18,7 +22,9 @@ interface RefLike<T> {
 
 /**
  * 原文阅读的大纲：扫描正文标题、跟踪当前章节，并提供点击跳转。
- * 只在 /doc 全屏页使用（window 滚动）；面板隐藏时不挂载任何监听。
+ * - `scrollContainerRef` 为空时使用 window 滚动（非全屏）；
+ *   传入时使用内层滚动容器（全屏覆盖层）。
+ * - 面板隐藏时不挂载任何滚动或 resize 监听。
  */
 export function useDocOutline({
   enabled,
@@ -26,6 +32,7 @@ export function useDocOutline({
   content,
   contentRootRef,
   headerRef,
+  scrollContainerRef,
 }: {
   enabled: boolean;
   docId: string;
@@ -33,13 +40,13 @@ export function useDocOutline({
   content: string;
   contentRootRef: RefLike<HTMLElement>;
   headerRef: RefLike<HTMLElement>;
+  scrollContainerRef?: RefLike<HTMLElement>;
 }) {
   const [items, setItems] = useState<DocOutlineItem[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
 
-  const headerOffset = useCallback(
-    () =>
-      (headerRef.current?.getBoundingClientRect().height ?? 0) + SCROLL_PADDING,
+  const getTopBarHeight = useCallback(
+    () => headerRef.current?.getBoundingClientRect().height ?? 0,
     [headerRef]
   );
 
@@ -47,11 +54,20 @@ export function useDocOutline({
     (id: string) => {
       const element = document.getElementById(id);
       if (!element) return;
-      const top =
-        element.getBoundingClientRect().top + window.scrollY - headerOffset();
-      window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+      const container = scrollContainerRef?.current ?? null;
+      const top = computeOutlineScrollTarget({
+        elementTop: element.getBoundingClientRect().top,
+        containerTop: container ? container.getBoundingClientRect().top : 0,
+        currentScrollTop: container ? container.scrollTop : window.scrollY,
+        topBarHeight: getTopBarHeight(),
+      });
+      if (container) {
+        container.scrollTo({ top, behavior: 'smooth' });
+      } else {
+        window.scrollTo({ top, behavior: 'smooth' });
+      }
     },
-    [headerOffset]
+    [scrollContainerRef, getTopBarHeight]
   );
 
   useEffect(() => {
@@ -62,6 +78,9 @@ export function useDocOutline({
     }
     const root = contentRootRef.current;
     if (!root) return;
+
+    const container = scrollContainerRef?.current ?? null;
+    const scrollHost: HTMLElement | Window = container ?? window;
 
     const outlineItems = toOutlineItems(
       Array.from(
@@ -78,17 +97,22 @@ export function useDocOutline({
     let frame: number | null = null;
     const updateActive = () => {
       frame = null;
+      const containerTop = container ? container.getBoundingClientRect().top : 0;
       const positions: OutlinePosition[] = [];
       for (const item of outlineItems) {
         const element = document.getElementById(item.id);
         if (!element) continue;
         positions.push({
           id: item.id,
-          top: element.getBoundingClientRect().top,
+          top: computeOutlineRelativeTop({
+            elementTop: element.getBoundingClientRect().top,
+            containerTop,
+          }),
         });
       }
-      // 与阅读进度的 2px 容差一致，吸收平滑滚动落点的亚像素误差。
-      setActiveId(findActiveOutlineId(positions, headerOffset() + 2));
+      setActiveId(
+        findActiveOutlineId(positions, computeOutlineThreshold(getTopBarHeight()))
+      );
     };
 
     const schedule = () => {
@@ -97,15 +121,22 @@ export function useDocOutline({
     };
 
     updateActive();
-    window.addEventListener('scroll', schedule, { passive: true });
+    scrollHost.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
 
     return () => {
       if (frame !== null) window.cancelAnimationFrame(frame);
-      window.removeEventListener('scroll', schedule);
+      scrollHost.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
     };
-  }, [enabled, docId, content, contentRootRef, headerRef, headerOffset]);
+  }, [
+    enabled,
+    docId,
+    content,
+    contentRootRef,
+    scrollContainerRef,
+    getTopBarHeight,
+  ]);
 
   return { items, activeId, jumpTo };
 }
