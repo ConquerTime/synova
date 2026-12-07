@@ -1,0 +1,12 @@
+# Keep text files LF on every platform so content hashes and Markdown parsing
+# stay deterministic (including Windows checkouts used by CI).
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.tgz binary
+*.gz binary
