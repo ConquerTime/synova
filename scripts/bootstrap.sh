@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+echo "警告：模型 A / bootstrap 已标记 legacy，下一个版本周期可能移除；新用户请使用 npx synova-cli init <dir>。" >&2
+
 DEFAULT_APP_REPO="https://github.com/ConquerTime/synova.git"
 APP_REPO="${APP_REPO:-$DEFAULT_APP_REPO}"
 

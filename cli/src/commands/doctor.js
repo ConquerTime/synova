@@ -62,11 +62,11 @@ export async function runDoctor(options, ctx = {}) {
     if (!kb.exists) {
       fail('知识库', `目录不存在：${resolved.kbRoot}`);
     } else if (!kb.ok) {
-      fail('知识库', `缺少层级：${kb.missing.join('、')}`);
+      fail('知识库', `缺少层级：${kb.missing.join('、')}；可在 KB 根目录运行 synova init . --force 补齐`);
     } else {
       ok('知识库', `${kb.kbRoot}（来源：${describeKbSource(resolved.source)}）`);
       if (kb.missing.length > 0) {
-        warn('知识库层级', `缺少 ${kb.missing.join('、')}（App 仍可运行）`);
+        warn('知识库层级', `缺少 ${kb.missing.join('、')}（App 仍可运行）；可运行 synova init . --force 补齐`);
       }
       const legacy = legacyAppNotice(kb.kbRoot);
       if (legacy) warn('旧模型 A', legacy);
@@ -78,7 +78,7 @@ export async function runDoctor(options, ctx = {}) {
   if (config) {
     info('用户配置', `${configPath} -> ${config.kbRoot}`);
   } else if (fs.existsSync(configPath)) {
-    warn('用户配置', `${configPath} 存在但无法解析`);
+    warn('用户配置', `${configPath} 存在但无法解析；可删除后重新运行 synova init --set-default`);
   } else {
     info('用户配置', '未设置（可选）');
   }
