@@ -3,7 +3,10 @@
  *
  * 路线定义来自主题地图（`## 阅读路线`），这里只保存设备本地的阅读状态：
  * 最后停留的文档、已完成文档集合与更新时间。纯函数与 DOM 无关，便于单测。
- * 跨标签页通过 storage/focus 刷新读取最新状态；localStorage 无事务，极端并发仍是最后写入者胜。
+ * 调用者协议（读最新→合并→写回→通知、跨标签 storage/focus 刷新、存储不可用
+ * 的内存 fallback）由 route-progress-store 统一拥有；save* 是它的存储 adapter，
+ * 内部委托 set* 纯函数，墓碑逻辑只有一份实现。
+ * localStorage 无事务，极端并发仍是最后写入者胜。
  */
 
 import { docHref } from './ui-meta';
@@ -14,8 +17,11 @@ export const READING_ROUTE_STORAGE_KEY = 'second-brain-reading-route-v1';
 
 let activeKbRoot: string | null = null;
 
-export function setReadingRouteKbRoot(kbRoot: string | null): void {
+/** Returns whether the root actually changed, so callers can reload the store. */
+export function setReadingRouteKbRoot(kbRoot: string | null): boolean {
+  if (activeKbRoot === kbRoot) return false;
   activeKbRoot = kbRoot;
+  return true;
 }
 
 export function getReadingRouteStorageKey(): string {
@@ -107,9 +113,11 @@ export function loadReadingRouteState(
   if (!storage) return {};
   try {
     const key = getReadingRouteStorageKey();
-    // Compatibility only: the pre-namespace key has no KB identity, so it is
-    // read as a fallback but never copied into a KB namespace. Writes always
-    // go to the namespaced key, so new progress is isolated.
+    // Read-only compatibility fallback: the pre-namespace key has no KB
+    // identity, so it is only consulted when the current key is empty. With a
+    // root set, the first save uses that fallback content as the base and
+    // writes the merged state to the namespaced key (the legacy key itself is
+    // never rewritten). With no root, the API still writes the legacy key.
     let raw = storage.getItem(key);
     if (!raw && key !== READING_ROUTE_STORAGE_KEY) {
       raw = storage.getItem(READING_ROUTE_STORAGE_KEY);
@@ -142,16 +150,11 @@ export function saveRouteLastDoc(
   if (!storage) return null;
   try {
     const stored = loadReadingRouteState(storage);
-    const current = stored[routeId] ?? emptyReadingRouteProgress();
-    if (current.lastDocId === docId) return current;
-    const next: ReadingRouteProgress = {
-      ...current,
-      lastDocId: docId,
-      updatedAt: now.toISOString(),
-    };
-    stored[routeId] = next;
-    storage.setItem(getReadingRouteStorageKey(), JSON.stringify(stored));
-    return next;
+    const next = setRouteLastDoc(stored, routeId, docId, now);
+    if (next !== stored) {
+      storage.setItem(getReadingRouteStorageKey(), JSON.stringify(next));
+    }
+    return next[routeId] ?? emptyReadingRouteProgress();
   } catch {
     return null;
   }
@@ -160,7 +163,8 @@ export function saveRouteLastDoc(
 /**
  * Applies one completion toggle to the latest stored route. Only the target
  * doc is touched, so a stale tab cannot resurrect a cleared tombstone or
- * clobber another tab's completions during an unrelated save.
+ * clobber another tab's completions during an unrelated save. Delegates to
+ * the pure setter so the tombstone rules have a single implementation.
  */
 export function saveRouteDocCompleted(
   routeId: string,
@@ -172,29 +176,11 @@ export function saveRouteDocCompleted(
   if (!storage) return null;
   try {
     const stored = loadReadingRouteState(storage);
-    const current = stored[routeId] ?? emptyReadingRouteProgress();
-    const completedSet = new Set(current.completedDocIds);
-    const removedSet = new Set(current.removedDocIds);
-    const isCompleted = completedSet.has(docId) && !removedSet.has(docId);
-    if (isCompleted === completed) return current;
-
-    if (completed) {
-      completedSet.add(docId);
-      removedSet.delete(docId);
-    } else {
-      completedSet.delete(docId);
-      removedSet.add(docId);
+    const next = setRouteDocCompleted(stored, routeId, docId, completed, now);
+    if (next !== stored) {
+      storage.setItem(getReadingRouteStorageKey(), JSON.stringify(next));
     }
-
-    const next: ReadingRouteProgress = {
-      ...current,
-      completedDocIds: Array.from(completedSet),
-      removedDocIds: Array.from(removedSet),
-      updatedAt: now.toISOString(),
-    };
-    stored[routeId] = next;
-    storage.setItem(getReadingRouteStorageKey(), JSON.stringify(stored));
-    return next;
+    return next[routeId] ?? emptyReadingRouteProgress();
   } catch {
     return null;
   }

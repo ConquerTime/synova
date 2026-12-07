@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { formatClientError, OPEN_MODE_META } from '@/lib/kb/ui-meta';
 import { setReadingRouteKbRoot } from '@/lib/kb/reading-route';
+import { getRouteProgressStore } from '@/lib/kb/route-progress-store';
 import type { KbSettingsPayload, KbSettingsRequest, KbSettingsResponse } from '@/lib/kb/kb-settings-types';
 import type {
   AiRuntimeOverride,
@@ -78,7 +79,11 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as KbCorpusResponse;
         setCorpus(data);
-        setReadingRouteKbRoot(data.kbRoot);
+        // 存储键按 kbRoot 命名空间隔离：切换后必须让 route store 从新键
+        // 重载，不能让上一个 KB 的路线进度残留在快照里。
+        if (setReadingRouteKbRoot(data.kbRoot)) {
+          getRouteProgressStore().refresh();
+        }
         setError('');
         if (notice) flashNotice(notice);
       } catch (err) {
@@ -96,7 +101,9 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as KbSettingsPayload;
       setKbSettings(data);
-      if (data.kbRoot) setReadingRouteKbRoot(data.kbRoot);
+      if (data.kbRoot && setReadingRouteKbRoot(data.kbRoot)) {
+        getRouteProgressStore().refresh();
+      }
       setKbSettingsError('');
     } catch (err) {
       setKbSettingsError(err instanceof Error ? err.message : '加载知识库设置失败');
