@@ -49,6 +49,7 @@ export interface RevisionQueueCore {
   guardrailsForItem(item: Pick<RevisionItem, 'layer' | 'docKind'>): RevisionGuardrails;
   anchorSummary(anchor: RevisionAnchor): string;
   docIdFromRelPath(relPath: string): string;
+  withQueueFileLock<T>(kbRoot: string, fn: () => T): T;
   renderBatchHandoffPrompt(items: RevisionItem[]): string;
   STATUS_LABELS: Record<string, string>;
   CHANNEL_LABELS: Record<string, string>;
@@ -95,17 +96,19 @@ export function getQueueItem(kbRoot: string, id: string): RevisionItemView | nul
 }
 
 export function createQueueItem(kbRoot: string, input: RevisionCreateInput) {
-  const loaded = queueCore.loadQueueFile(kbRoot);
-  const result = queueCore.addRevisionItem(loaded.queue, input);
-  if (!result.deduped) {
-    queueCore.saveQueueFile(kbRoot, result.queue);
-  }
-  return {
-    item: toItemView(result.item),
-    deduped: result.deduped,
-    counts: queueCore.queueCounts(result.queue.items),
-    updatedAt: result.queue.updatedAt,
-  };
+  return queueCore.withQueueFileLock(kbRoot, () => {
+    const loaded = queueCore.loadQueueFile(kbRoot);
+    const result = queueCore.addRevisionItem(loaded.queue, input);
+    if (!result.deduped) {
+      queueCore.saveQueueFile(kbRoot, result.queue);
+    }
+    return {
+      item: toItemView(result.item),
+      deduped: result.deduped,
+      counts: queueCore.queueCounts(result.queue.items),
+      updatedAt: result.queue.updatedAt,
+    };
+  });
 }
 
 export function transitionQueueItem(
@@ -113,38 +116,42 @@ export function transitionQueueItem(
   id: string,
   transition: RevisionTransitionInput
 ) {
-  const loaded = queueCore.loadQueueFile(kbRoot);
-  const { queue, item } = queueCore.transitionRevisionItem(
-    loaded.queue,
-    id,
-    transition.action,
-    {
-      question: transition.question,
-      reply: transition.reply,
-      summary: transition.summary,
-      files: transition.files,
-      comment: transition.comment,
-      reason: transition.reason,
-      text: transition.text,
-    }
-  );
-  queueCore.saveQueueFile(kbRoot, queue);
-  return {
-    item: toItemView(item),
-    counts: queueCore.queueCounts(queue.items),
-    updatedAt: queue.updatedAt,
-  };
+  return queueCore.withQueueFileLock(kbRoot, () => {
+    const loaded = queueCore.loadQueueFile(kbRoot);
+    const { queue, item } = queueCore.transitionRevisionItem(
+      loaded.queue,
+      id,
+      transition.action,
+      {
+        question: transition.question,
+        reply: transition.reply,
+        summary: transition.summary,
+        files: transition.files,
+        comment: transition.comment,
+        reason: transition.reason,
+        text: transition.text,
+      }
+    );
+    queueCore.saveQueueFile(kbRoot, queue);
+    return {
+      item: toItemView(item),
+      counts: queueCore.queueCounts(queue.items),
+      updatedAt: queue.updatedAt,
+    };
+  });
 }
 
 export function clearClosedQueueItems(kbRoot: string) {
-  const loaded = queueCore.loadQueueFile(kbRoot);
-  const { queue, removed } = queueCore.clearClosedItems(loaded.queue);
-  queueCore.saveQueueFile(kbRoot, queue);
-  return {
-    removed,
-    counts: queueCore.queueCounts(queue.items),
-    updatedAt: queue.updatedAt,
-  };
+  return queueCore.withQueueFileLock(kbRoot, () => {
+    const loaded = queueCore.loadQueueFile(kbRoot);
+    const { queue, removed } = queueCore.clearClosedItems(loaded.queue);
+    queueCore.saveQueueFile(kbRoot, queue);
+    return {
+      removed,
+      counts: queueCore.queueCounts(queue.items),
+      updatedAt: queue.updatedAt,
+    };
+  });
 }
 
 export function buildHandoffPrompt(

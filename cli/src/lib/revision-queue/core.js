@@ -13,6 +13,7 @@ import path from 'node:path';
 export const QUEUE_VERSION = 1;
 export const QUEUE_DIR_REL = '.kb';
 export const QUEUE_FILE_REL = '.kb/revision-queue.json';
+export const QUEUE_LOCK_REL = '.kb/revision-queue.lock';
 export const CLOSED_RETENTION_DAYS = 30;
 export const CLOSED_RETENTION_LIMIT = 100;
 
@@ -468,22 +469,28 @@ function normalizeQueue(raw, { salvage = false } = {}) {
     fail('corrupt-queue', '修订队列文件结构无效');
   }
   const items = [];
+  const dropped = [];
   for (const candidate of raw.items) {
     const item = normalizeStoredItem(candidate);
     if (item) items.push(item);
     else if (!salvage) fail('corrupt-queue', '修订队列包含无法识别的条目');
+    else dropped.push(candidate);
   }
   return {
-    version: QUEUE_VERSION,
-    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
-    items,
+    queue: {
+      version: QUEUE_VERSION,
+      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
+      items,
+    },
+    dropped,
   };
 }
 
 /**
  * Reads the queue. Missing file → empty queue without creating it. Corrupt file
  * → a timestamped copy is kept next to the original and an empty queue is
- * written back so the App and CLI can recover without manual cleanup.
+ * written back. Partially invalid files keep a backup too: unknown entries are
+ * never silently dropped on the next save.
  */
 export function loadQueueFile(kbRoot, now = new Date()) {
   const filePath = queueFilePath(kbRoot);
@@ -497,7 +504,21 @@ export function loadQueueFile(kbRoot, now = new Date()) {
     return recoverCorruptQueue(filePath, kbRoot, now);
   }
   try {
-    const queue = normalizeQueue(parsed, { salvage: true });
+    const { queue, dropped } = normalizeQueue(parsed, { salvage: true });
+    if (dropped.length > 0) {
+      const backup = `${filePath}.corrupt-${Date.now()}`;
+      try {
+        fs.copyFileSync(filePath, backup);
+      } catch {
+        // Best effort: keep the salvageable entries even without a backup.
+      }
+      try {
+        writeQueueAtomic(kbRoot, queue);
+      } catch {
+        // The next successful save will rewrite the salvaged queue.
+      }
+      return { queue, recovered: 'partial', filePath, backup, dropped: dropped.length };
+    }
     return { queue, recovered: null, filePath };
   } catch {
     return recoverCorruptQueue(filePath, kbRoot, now);
@@ -534,6 +555,64 @@ function writeQueueAtomic(kbRoot, queue) {
       if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
     } catch {
       // ignore cleanup failures
+    }
+  }
+}
+
+function sleepSync(ms) {
+  const buffer = new SharedArrayBuffer(4);
+  Atomics.wait(new Int32Array(buffer), 0, 0, ms);
+}
+
+/**
+ * Serializes read-modify-write cycles across the App and CLI processes with an
+ * exclusive lock file. Atomic rename prevents corruption; this lock prevents a
+ * later writer from silently overwriting a concurrent update.
+ */
+export function withQueueFileLock(kbRoot, fn) {
+  const dir = path.join(kbRoot, QUEUE_DIR_REL);
+  fs.mkdirSync(dir, { recursive: true });
+  const lockPath = path.join(dir, path.basename(QUEUE_LOCK_REL));
+  const deadline = Date.now() + 10000;
+  for (;;) {
+    let fd;
+    try {
+      fd = fs.openSync(lockPath, 'wx');
+    } catch (err) {
+      if (!err || err.code !== 'EEXIST') throw err;
+      try {
+        const stat = fs.statSync(lockPath);
+        if (Date.now() - stat.mtimeMs > 15000) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        // The lock disappeared between checks; retry immediately.
+      }
+      if (Date.now() >= deadline) {
+        fail('queue-locked', '修订队列正被其他进程写入，请稍后重试');
+      }
+      sleepSync(25);
+      continue;
+    }
+    try {
+      fs.writeFileSync(fd, `${process.pid}\n`);
+    } finally {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close failures
+      }
+    }
+    break;
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      fs.unlinkSync(lockPath);
+    } catch {
+      // A stale lock is cleaned up by the next writer.
     }
   }
 }
@@ -584,6 +663,12 @@ export function describeItemGuardrails(item) {
   return guardrailLines(item);
 }
 
+const HISTORY_LABELS = {
+  'agent-question': 'Agent 追问',
+  'user-reply': '用户补充事实',
+  rejected: '上轮打回追评',
+};
+
 export function renderItemHandoffPrompt(item) {
   const lines = [];
   lines.push(`### 修订项 ${item.id}（${STATUS_LABELS[item.status] ?? item.status}）`);
@@ -607,6 +692,15 @@ export function renderItemHandoffPrompt(item) {
   if (item.changeSummary) lines.push(`- 上一轮变更摘要：${item.changeSummary}`);
   if (item.changedFiles?.length) {
     lines.push(`- 上一轮改动文件：${item.changedFiles.map((file) => `\`${file}\``).join('、')}`);
+  }
+  const dialogue = item.history.filter(
+    (entry) => HISTORY_LABELS[entry.type] && typeof entry.text === 'string' && entry.text.trim()
+  );
+  if (dialogue.length > 0) {
+    lines.push('- 交接历史（按时间顺序）：');
+    for (const entry of dialogue.slice(-6)) {
+      lines.push(`  - ${HISTORY_LABELS[entry.type]}：${entry.text}`);
+    }
   }
   lines.push(
     `- 完成后上报：\`synova queue apply ${item.id} --summary "<变更摘要>" --files "<改动的 .md 相对路径，逗号分隔>"\``

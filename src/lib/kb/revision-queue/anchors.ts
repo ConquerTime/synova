@@ -117,6 +117,15 @@ export function describeAnchor(anchor: RevisionAnchor): string {
   return `正文选区摘录「${quote}」${anchor.heading ? `（最近小节「${anchor.heading}」）` : ''}`;
 }
 
+/** Collapses whitespace and optionally drops inline capture-control labels. */
+export function normalizeSelectionQuote(
+  quote: string,
+  stripCaptureControl = false
+): string {
+  const raw = stripCaptureControl ? quote.split('记录修订项').join(' ') : quote;
+  return raw.replace(/\s+/g, ' ').trim();
+}
+
 /** Builds a selection anchor with the context that prompt/CLI surfaces rely on. */
 export function buildSelectionAnchor(input: {
   quote: string;

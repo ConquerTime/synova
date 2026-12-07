@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import * as queueCore from '../cli/src/lib/revision-queue/core.js';
 import { makeTempKb, removeTempKb } from './helpers/kb-fixtures';
 
@@ -318,7 +320,79 @@ test('原子写、文件缺失与损坏兜底恢复', () => {
   }
 });
 
-test('交接 Prompt 包含锚点、四层红线、CLI 回写命令与不自动提交纪律', () => {
+test('部分损坏条目会保留备份并从队列中安全剔除', () => {
+  const kb = makeKb();
+  try {
+    const valid = queueCore.createRevisionItem(baseInput());
+    const filePath = queueCore.queueFilePath(kb);
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify({
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        items: [valid, { id: 123, relPath: 'wiki/topic/note.md', status: 'open' }],
+      }),
+      'utf8'
+    );
+
+    const loaded = queueCore.loadQueueFile(kb);
+    assert.equal(loaded.recovered, 'partial');
+    assert.equal(loaded.queue.items.length, 1);
+    assert.equal(Boolean(loaded.backup && fs.existsSync(loaded.backup)), true);
+    const onDisk = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    assert.equal(onDisk.items.length, 1, '剔除后立即原子重写队列文件');
+  } finally {
+    removeTempKb(kb);
+  }
+});
+
+test('并发 read-modify-write 通过文件锁合并，不丢失更新', async () => {
+  const kb = makeKb();
+  try {
+    const coreUrl = pathToFileURL(
+      path.resolve('cli/src/lib/revision-queue/core.js')
+    ).href;
+    const script = [
+      `import { withQueueFileLock, loadQueueFile, addRevisionItem, saveQueueFile } from ${JSON.stringify(coreUrl)};`,
+      'const kb = process.env.QUEUE_KB;',
+      'withQueueFileLock(kb, () => {',
+      '  const { queue } = loadQueueFile(kb);',
+      '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60);',
+      "  addRevisionItem(queue, { channel: 'cli', relPath: 'wiki/topic/note.md', note: process.env.QUEUE_NOTE });",
+      '  saveQueueFile(kb, queue);',
+      '});',
+    ].join('\n');
+
+    const run = (index: number) =>
+      new Promise<void>((resolve, reject) => {
+        execFile(
+          process.execPath,
+          ['--input-type=module', '-e', script],
+          { env: { ...process.env, QUEUE_KB: kb, QUEUE_NOTE: `并发 ${index}` } },
+          (err, _stdout, stderr) => {
+            if (err) reject(new Error(stderr || err.message));
+            else resolve();
+          }
+        );
+      });
+
+    await Promise.all(Array.from({ length: 8 }, (_, index) => run(index)));
+    const loaded = queueCore.loadQueueFile(kb);
+    assert.equal(loaded.recovered, null);
+    assert.equal(loaded.queue.items.length, 8);
+    assert.equal(new Set(loaded.queue.items.map((item: any) => item.note)).size, 8);
+    assert.equal(
+      fs.existsSync(path.join(kb, '.kb', 'revision-queue.lock')),
+      false,
+      '写入完成后应释放锁文件'
+    );
+  } finally {
+    removeTempKb(kb);
+  }
+});
+
+test('交接 Prompt 包含锚点、四层红线、追问/补充/打回历史与 CLI 回写命令', () => {
   const sourcesItem = queueCore.createRevisionItem({
     channel: 'doc-reader',
     relPath: 'sources/articles/raw.md',
@@ -340,7 +414,31 @@ test('交接 Prompt 包含锚点、四层红线、CLI 回写命令与不自动�
     note: '整篇消化',
   });
 
-  const prompt = queueCore.renderBatchHandoffPrompt([sourcesItem, selfItem, htmlItem]);
+  let dialogueQueue: any = queueCore.emptyQueue();
+  const created = queueCore.addRevisionItem(
+    dialogueQueue,
+    baseInput({ note: '需要往返追问的条目' })
+  );
+  dialogueQueue = created.queue;
+  let dialogueId = created.item.id;
+  dialogueQueue = queueCore.transitionRevisionItem(dialogueQueue, dialogueId, 'ask', {
+    question: '数字来自哪次实测？',
+  }).queue;
+  dialogueQueue = queueCore.transitionRevisionItem(dialogueQueue, dialogueId, 'reply', {
+    reply: '来自 2026-01 的本地基准。',
+  }).queue;
+  dialogueQueue = queueCore.transitionRevisionItem(dialogueQueue, dialogueId, 'apply', {
+    summary: '补充基准表',
+    files: ['wiki/topic/note.md'],
+  }).queue;
+  dialogueQueue = queueCore.transitionRevisionItem(dialogueQueue, dialogueId, 'reject', {
+    comment: '还缺失效边界。',
+  }).queue;
+  const dialogueItem = dialogueQueue.items.find(
+    (item: { id: string }) => item.id === dialogueId
+  );
+
+  const prompt = queueCore.renderBatchHandoffPrompt([sourcesItem, selfItem, htmlItem, dialogueItem]);
   assert.match(prompt, /# Synova 修订队列 · 交接 Prompt/);
   assert.match(prompt, /## 文档 `sources\/articles\/raw\.md`/);
   assert.match(prompt, /正文选区摘录「外部文章正文」/);
@@ -348,6 +446,9 @@ test('交接 Prompt 包含锚点、四层红线、CLI 回写命令与不自动�
   assert.match(prompt, /不得改动原文/);
   assert.match(prompt, /严禁编造数字、角色、上线结果/);
   assert.match(prompt, /仅允许整篇处理/);
+  assert.match(prompt, /Agent 追问：数字来自哪次实测？/);
+  assert.match(prompt, /用户补充事实：来自 2026-01 的本地基准。/);
+  assert.match(prompt, /上轮打回追评：还缺失效边界。/);
   assert.match(prompt, /synova queue apply rq_/);
   assert.match(prompt, /synova queue ask rq_/);
   assert.match(prompt, /不要自动执行 `git commit`/);

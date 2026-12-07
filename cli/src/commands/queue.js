@@ -21,6 +21,14 @@ function printJson(ui, payload) {
   ui.print(JSON.stringify(payload, null, 2));
 }
 
+function warnRecovery(ui, loaded) {
+  if (loaded.recovered !== 'corrupt' && loaded.recovered !== 'partial') return;
+  const label = loaded.recovered === 'corrupt' ? '损坏' : '包含无法识别的条目';
+  ui.warn(
+    `修订队列文件${label}，已保留备份：${loaded.backup ?? '(备份失败，请手动检查 .kb/revision-queue.json)'}`
+  );
+}
+
 function parseFiles(raw) {
   if (!raw) return [];
   return String(raw)
@@ -45,6 +53,7 @@ function resolveKbOrThrow(options, cwd, env) {
 
 function runList(kbRoot, options, ui) {
   const loaded = queueCore.loadQueueFile(kbRoot);
+  warnRecovery(ui, loaded);
   const items = queueCore.filterRevisionItems(loaded.queue.items, {
     status: options.status,
     relPath: options.path,
@@ -86,7 +95,8 @@ function findItemOrThrow(kbRoot, id) {
 
 function runShow(kbRoot, id, options, ui) {
   if (!id) throw new CliError('用法：synova queue show <id>');
-  const { item } = findItemOrThrow(kbRoot, id);
+  const { loaded, item } = findItemOrThrow(kbRoot, id);
+  warnRecovery(ui, loaded);
   const view = itemView(item);
   if (options.json) {
     printJson(ui, { ok: true, item: view });
@@ -151,71 +161,80 @@ function runAdd(kbRoot, docPath, options, ui) {
   if (!docPath) {
     throw new CliError('用法：synova queue add <文档相对路径> --note "<一句话备注>"');
   }
-  const loaded = queueCore.loadQueueFile(kbRoot);
-  const result = queueCore.addRevisionItem(loaded.queue, {
-    channel: options.channel ?? 'cli',
-    relPath: docPath,
-    note: options.note,
-    anchor: buildAnchor(options),
-    targetPath: options.target,
-    intent: options.intent,
-  });
-  if (!result.deduped) {
-    queueCore.saveQueueFile(kbRoot, result.queue);
-  }
-  const view = itemView(result.item);
-  if (options.json) {
-    printJson(ui, {
-      ok: true,
-      deduped: result.deduped,
-      item: view,
-      counts: queueCore.queueCounts(result.queue.items),
+  return queueCore.withQueueFileLock(kbRoot, () => {
+    const loaded = queueCore.loadQueueFile(kbRoot);
+    warnRecovery(ui, loaded);
+    const result = queueCore.addRevisionItem(loaded.queue, {
+      channel: options.channel ?? 'cli',
+      relPath: docPath,
+      note: options.note,
+      anchor: buildAnchor(options),
+      targetPath: options.target,
+      intent: options.intent,
     });
+    if (!result.deduped) {
+      queueCore.saveQueueFile(kbRoot, result.queue);
+    }
+    const view = itemView(result.item);
+    if (options.json) {
+      printJson(ui, {
+        ok: true,
+        deduped: result.deduped,
+        item: view,
+        counts: queueCore.queueCounts(result.queue.items),
+      });
+      return 0;
+    }
+    if (result.deduped) {
+      ui.warn(`该异常已有活跃修订项：${view.id}（未重复入队）`);
+      return 0;
+    }
+    ui.ok(`已加入修订队列：${view.id}`);
+    ui.print(`  源文档：${view.relPath}`);
+    ui.print(`  锚点：${view.anchorLabel}`);
+    ui.print(`  备注：${view.note}`);
     return 0;
-  }
-  if (result.deduped) {
-    ui.warn(`该异常已有活跃修订项：${view.id}（未重复入队）`);
-    return 0;
-  }
-  ui.ok(`已加入修订队列：${view.id}`);
-  ui.print(`  源文档：${view.relPath}`);
-  ui.print(`  锚点：${view.anchorLabel}`);
-  ui.print(`  备注：${view.note}`);
-  return 0;
+  });
 }
 
 function runApply(kbRoot, id, options, ui) {
   if (!id) throw new CliError('用法：synova queue apply <id> --summary "<变更摘要>" [--files "a.md,b.md"]');
-  const { loaded } = findItemOrThrow(kbRoot, id);
-  const { queue, item } = queueCore.transitionRevisionItem(loaded.queue, id, 'apply', {
-    summary: options.summary,
-    files: parseFiles(options.files),
-  });
-  queueCore.saveQueueFile(kbRoot, queue);
-  if (options.json) {
-    printJson(ui, { ok: true, item: itemView(item) });
+  return queueCore.withQueueFileLock(kbRoot, () => {
+    const { loaded } = findItemOrThrow(kbRoot, id);
+    warnRecovery(ui, loaded);
+    const { queue, item } = queueCore.transitionRevisionItem(loaded.queue, id, 'apply', {
+      summary: options.summary,
+      files: parseFiles(options.files),
+    });
+    queueCore.saveQueueFile(kbRoot, queue);
+    if (options.json) {
+      printJson(ui, { ok: true, item: itemView(item) });
+      return 0;
+    }
+    ui.ok(`已上报完成：${item.id}（待用户在 App 中验收）`);
+    ui.print(`  变更摘要：${item.changeSummary}`);
+    if (item.changedFiles.length > 0) ui.print(`  改动文件：${item.changedFiles.join('、')}`);
     return 0;
-  }
-  ui.ok(`已上报完成：${item.id}（待用户在 App 中验收）`);
-  ui.print(`  变更摘要：${item.changeSummary}`);
-  if (item.changedFiles.length > 0) ui.print(`  改动文件：${item.changedFiles.join('、')}`);
-  return 0;
+  });
 }
 
 function runAsk(kbRoot, id, options, ui) {
   if (!id) throw new CliError('用法：synova queue ask <id> --question "<追问>"');
-  const { loaded } = findItemOrThrow(kbRoot, id);
-  const { queue, item } = queueCore.transitionRevisionItem(loaded.queue, id, 'ask', {
-    question: options.question,
-  });
-  queueCore.saveQueueFile(kbRoot, queue);
-  if (options.json) {
-    printJson(ui, { ok: true, item: itemView(item) });
+  return queueCore.withQueueFileLock(kbRoot, () => {
+    const { loaded } = findItemOrThrow(kbRoot, id);
+    warnRecovery(ui, loaded);
+    const { queue, item } = queueCore.transitionRevisionItem(loaded.queue, id, 'ask', {
+      question: options.question,
+    });
+    queueCore.saveQueueFile(kbRoot, queue);
+    if (options.json) {
+      printJson(ui, { ok: true, item: itemView(item) });
+      return 0;
+    }
+    ui.ok(`已提交追问：${item.id}（待用户补充事实）`);
+    ui.print(`  追问：${options.question}`);
     return 0;
-  }
-  ui.ok(`已提交追问：${item.id}（待用户补充事实）`);
-  ui.print(`  追问：${options.question}`);
-  return 0;
+  });
 }
 
 export async function runQueue(positionals, options, ctx = {}) {

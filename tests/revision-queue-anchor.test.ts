@@ -5,6 +5,7 @@ import {
   docIdForRevision,
   extractSelectionContext,
   isRevisionDocMissing,
+  normalizeSelectionQuote,
   resolveAnchorLocation,
 } from '../src/lib/kb/revision-queue/anchors';
 import {
@@ -102,6 +103,18 @@ test('源文档缺失判定与选区上下文摘取', () => {
 
   const fallback = extractSelectionContext('没有这段文字', '找不到', 10);
   assert.deepEqual(fallback, { contextBefore: '', contextAfter: '' });
+});
+
+test('划词摘录折叠空白，仅在选区碰触捕获按钮时剥离控件文案', () => {
+  assert.equal(normalizeSelectionQuote('  方案 A\n\t的取舍  '), '方案 A 的取舍');
+  assert.equal(
+    normalizeSelectionQuote('方案对比记录修订项 正文', true),
+    '方案对比 正文'
+  );
+  assert.equal(
+    normalizeSelectionQuote('文档中的记录修订项是正常术语', false),
+    '文档中的记录修订项是正常术语'
+  );
 });
 
 test('选区锚点构造自动带入前后文，供弹窗、CLI show 与交接 Prompt 使用', () => {

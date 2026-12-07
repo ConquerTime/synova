@@ -86,7 +86,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
                       onCaptureSection(headingText, headingId);
                     }}
                     title="为这个小节记录修订项"
-                    className="ml-2 inline-flex translate-y-[-1px] items-center rounded border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 align-middle text-[10px] font-normal text-[var(--ink-secondary)] opacity-0 transition hover:bg-[var(--bg-tint)] focus:opacity-100 group-hover/md-h2:opacity-100"
+                    className="ml-2 inline-flex translate-y-[-1px] select-none items-center rounded border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 align-middle text-[10px] font-normal text-[var(--ink-secondary)] opacity-0 transition hover:bg-[var(--bg-tint)] focus:opacity-100 group-hover/md-h2:opacity-100"
                   >
                     记录修订项
                   </button>

@@ -49,6 +49,7 @@ import { countActiveItemsForDoc } from '@/lib/kb/revision-queue/drawer';
 import {
   buildSelectionAnchor,
   normalizeAnchorMatchText,
+  normalizeSelectionQuote,
   resolveAnchorLocation,
 } from '@/lib/kb/revision-queue/anchors';
 import type { RevisionAiSnapshot, RevisionAnchor } from '@/lib/kb/revision-queue/types';
@@ -116,26 +117,98 @@ function readableProseText(prose: Element): string {
     .trim();
 }
 
+function locateTextOffset(
+  nodes: Array<{ node: Node; start: number; length: number }>,
+  index: number,
+  preferPrevious: boolean
+): { node: Node; offset: number } | null {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const entry = nodes[i];
+    const end = entry.start + entry.length;
+    if (index > entry.start && index < end) {
+      return { node: entry.node, offset: index - entry.start };
+    }
+    if (index === entry.start) {
+      return { node: entry.node, offset: 0 };
+    }
+    if (index === end && (preferPrevious || i === nodes.length - 1)) {
+      return { node: entry.node, offset: entry.length };
+    }
+  }
+  return null;
+}
+
+const PROSE_BLOCK_TAGS = new Set([
+  'P',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'LI',
+  'BLOCKQUOTE',
+  'PRE',
+  'TD',
+  'TH',
+  'DIV',
+  'SECTION',
+]);
+
+function blockAncestor(node: Node | null): Element | null {
+  let element = node instanceof Element ? node : node?.parentElement ?? null;
+  while (element) {
+    if (PROSE_BLOCK_TAGS.has(element.tagName)) return element;
+    element = element.parentElement;
+  }
+  return null;
+}
+
 function findQuoteRange(root: Element, quote: string): Range | null {
   const normalizedQuote = normalizeAnchorMatchText(quote);
   if (!normalizedQuote) return null;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(textNode) {
+      return textNode.parentElement?.closest('button')
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  const nodes: Array<{ node: Node; start: number; length: number }> = [];
+  let combined = '';
+  let lastBlock: Element | null = null;
   let node = walker.nextNode();
   while (node) {
     const value = node.nodeValue ?? '';
-    const exact = value.indexOf(quote);
-    if (exact >= 0) {
+    const block = blockAncestor(node);
+    if (combined && block && lastBlock && block !== lastBlock) combined += ' ';
+    lastBlock = block;
+    nodes.push({ node, start: combined.length, length: value.length });
+    combined += value;
+    node = walker.nextNode();
+  }
+
+  // Formatted quotes (e.g. text split by **bold** or links) live across
+  // multiple text nodes; match the concatenated text and map offsets back.
+  const exact = combined.indexOf(quote);
+  if (exact >= 0) {
+    const start = locateTextOffset(nodes, exact, false);
+    const end = locateTextOffset(nodes, exact + quote.length, true);
+    if (start && end) {
       const range = document.createRange();
-      range.setStart(node, exact);
-      range.setEnd(node, exact + quote.length);
+      range.setStart(start.node, start.offset);
+      range.setEnd(end.node, end.offset);
       return range;
     }
+  }
+
+  for (const entry of nodes) {
+    const value = entry.node.nodeValue ?? '';
     if (normalizeAnchorMatchText(value) === normalizedQuote) {
       const range = document.createRange();
-      range.selectNodeContents(node);
+      range.selectNodeContents(entry.node);
       return range;
     }
-    node = walker.nextNode();
   }
   return null;
 }
@@ -557,14 +630,21 @@ export function DocReaderView({ docId }: { docId: string }) {
         setSelectionBar(null);
         return;
       }
-      const quote = selection.toString().trim();
-      if (quote.length < 2 || quote.length > 1000) {
-        setSelectionBar(null);
-        return;
-      }
       const range = selection.getRangeAt(0);
       const prose = articleRef.current?.querySelector('.md-prose');
       if (!prose || !prose.contains(range.commonAncestorContainer)) {
+        setSelectionBar(null);
+        return;
+      }
+      const crossesCaptureControl = Array.from(prose.querySelectorAll('button')).some((button) => {
+        try {
+          return range.intersectsNode(button);
+        } catch {
+          return false;
+        }
+      });
+      const quote = normalizeSelectionQuote(selection.toString(), crossesCaptureControl);
+      if (quote.length < 2 || quote.length > 1000) {
         setSelectionBar(null);
         return;
       }
@@ -602,6 +682,10 @@ export function DocReaderView({ docId }: { docId: string }) {
     setSelectionBar(null);
     clearRevisionHighlight();
   }, [docId]);
+
+  useEffect(() => {
+    clearRevisionHighlight();
+  }, [revisionParam]);
 
   // Follow a drawer anchor deep link (?revision=<id>) after the doc and queue load.
   useEffect(() => {

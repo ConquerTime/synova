@@ -18,6 +18,7 @@ app/tsconfig.tsbuildinfo
 .kb/studio-*.local.json
 .kb/revision-queue.json
 .kb/revision-queue.json.corrupt-*
+.kb/revision-queue.lock
 
 # Flat public repo (App at repo root); keep .kb/ tracked in this private repo
 node_modules/
