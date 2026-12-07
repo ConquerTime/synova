@@ -40,7 +40,7 @@ const TARGET_LABEL: Record<WorkspaceTarget, string> = {
 };
 
 const OPEN_APPS: ReadonlyArray<{ id: WorkspaceOpenApp; label: string }> = [
-  { id: 'finder', label: 'Finder' },
+  { id: 'finder', label: '文件管理器' },
   { id: 'cursor', label: 'Cursor' },
   { id: 'vscode', label: 'VS Code' },
   { id: 'orca', label: 'Orca' },
@@ -359,7 +359,7 @@ export function WorkspaceBridgePanel({
         </div>
       )}
 
-      {/* Open External IDE / Finder Controls */}
+      {/* Open External IDE / file manager controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--ink-secondary)]">

@@ -427,13 +427,14 @@ test('POST /api/studio/open-workspace enforces strict logical schema (400), bloc
   const tmpDemoOverride = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-ws-open-demo-'));
 
   try {
-    const launchedCalls: string[][] = [];
+    const launchedCalls: Array<{ command: string; args: string[] }> = [];
     const manager = new StudioCorpusManager(tmpKb);
     const handoffPost = createStudioHandoffPostHandler({ getCorpusManager: () => manager });
     const openPost = createStudioOpenWorkspacePostHandler({
       getCorpusManager: () => manager,
-      launchApp: async (args) => {
-        launchedCalls.push(args);
+      platform: 'darwin',
+      launchApp: async (launch) => {
+        launchedCalls.push(launch);
       },
     });
 
@@ -518,35 +519,38 @@ test('POST /api/studio/open-workspace enforces strict logical schema (400), bloc
     const cases: Array<{
       target: 'root' | 'video' | 'demo';
       app: 'finder' | 'cursor' | 'vscode' | 'orca';
-      expectedArgs: string[];
+      expectedCommand: { command: string; args: string[] };
       expectedLogical: string;
       expectedOverridden: boolean;
     }> = [
       {
         target: 'root',
         app: 'finder',
-        expectedArgs: [realRoot],
+        expectedCommand: { command: 'open', args: [realRoot] },
         expectedLogical: 'open-topic',
         expectedOverridden: false,
       },
       {
         target: 'video',
         app: 'cursor',
-        expectedArgs: ['-a', 'Cursor', realVideo],
+        expectedCommand: { command: 'open', args: ['-a', 'Cursor', realVideo] },
         expectedLogical: 'open-topic/video',
         expectedOverridden: false,
       },
       {
         target: 'video',
         app: 'vscode',
-        expectedArgs: ['-a', 'Visual Studio Code', realVideo],
+        expectedCommand: {
+          command: 'open',
+          args: ['-a', 'Visual Studio Code', realVideo],
+        },
         expectedLogical: 'open-topic/video',
         expectedOverridden: false,
       },
       {
         target: 'demo',
         app: 'orca',
-        expectedArgs: ['-a', 'Orca', realDemo],
+        expectedCommand: { command: 'open', args: ['-a', 'Orca', realDemo] },
         expectedLogical: 'open-topic/demo',
         expectedOverridden: true,
       },
@@ -576,7 +580,7 @@ test('POST /api/studio/open-workspace enforces strict logical schema (400), bloc
       assert.equal(json.overridden, c.expectedOverridden);
       assert.equal(json.resolvedLogicalPath.startsWith('/'), false);
       assert.equal(launchedCalls.length, beforeCount + 1);
-      assert.deepEqual(launchedCalls[launchedCalls.length - 1], c.expectedArgs);
+      assert.deepEqual(launchedCalls[launchedCalls.length - 1], c.expectedCommand);
     }
 
     // 6. Nested symlink inside overrides[slug].demo escaping outside override root is blocked

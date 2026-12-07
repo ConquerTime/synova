@@ -6,7 +6,7 @@
 > Interview profile：在 `self/projects/_interview-profile.json` 配置项目后，`/interview` 才会生成项目 tabs、60s/2min 稿与口径高亮；示例见同目录 `_interview-profile.example.json`。
 
 
-本仓库是个人长期知识库，由 **本人 + AI 协作共建**。Markdown（`.md`）仍是唯一可编辑的真相源（Single Source of Truth）；`sources/` 可额外归档只读 HTML 原始资料；`app/` 只是只读浏览、知识网络可视化、检索与间隔复习的 Companion App。
+本仓库是个人长期知识库，由 **本人 + AI 协作共建**。Markdown（`.md`）仍是唯一可编辑的真相源（Single Source of Truth）；`sources/` 可额外归档只读 HTML 原始资料；Companion App 由 `synova` CLI 下载并启动预构建运行时（旧模型 A 下位于 `app/`），只负责浏览、知识网络可视化、检索与间隔复习。
 
 ---
 

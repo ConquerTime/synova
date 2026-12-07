@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "skills": [
+    {
+      "name": "synova-kb",
+      "path": "synova-kb",
+      "description": "在 Synova 四层知识库中检索、记录与链接笔记的最小操作规范"
+    }
+  ]
+}

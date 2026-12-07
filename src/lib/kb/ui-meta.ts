@@ -41,12 +41,38 @@ export const OPEN_MODE_META: Record<
   },
 };
 
+function decodeFileUri(input: string): string {
+  if (!input.startsWith('file://')) return input;
+  try {
+    const url = new URL(input);
+    const pathname = decodeURIComponent(url.pathname);
+    return url.host ? `//${url.host}${pathname}` : pathname;
+  } catch {
+    return input.slice('file://'.length);
+  }
+}
+
+function encodePathSegments(uriPath: string): string {
+  return uriPath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment).replace(/%3A/gi, ':'))
+    .join('/');
+}
+
+/**
+ * Builds `file://` / editor URI strings without Node-only helpers so it can run
+ * in both the server and the browser. Handles Windows drive letters, UNC prefix,
+ * backslashes and percent-encoded paths.
+ */
 export function buildLocalOpenUri(mode: LocalOpenMode, absPathOrFileUri: string): string {
-  const absPath = absPathOrFileUri.startsWith('file://')
-    ? absPathOrFileUri.slice('file://'.length)
-    : absPathOrFileUri;
-  const normalized = absPath.startsWith('/') ? absPath : `/${absPath}`;
-  return `${OPEN_MODE_META[mode].schemePrefix}${normalized}`;
+  const raw = decodeFileUri(absPathOrFileUri);
+  const normalized = raw.replace(/\\/g, '/');
+  const uriPath = normalized.startsWith('/') ? normalized : `/${normalized}`;
+  const encoded = encodePathSegments(uriPath);
+  if (mode === 'file') {
+    return encoded.startsWith('//') ? `file:${encoded}` : `file://${encoded}`;
+  }
+  return `${OPEN_MODE_META[mode].schemePrefix}${encoded}`;
 }
 
 export function formatClientError(raw: unknown): string {

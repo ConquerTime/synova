@@ -7,6 +7,7 @@
 - **关联文件**：
   - ADR-0001（Content Studio 私有架构，v0.1 不导出）
   - [ADR-0002](./0002-map-driven-reading-route.md)
+  - [ADR-0004](./0004-cli-distribution.md)（CLI 分发，更新 D3 的推荐路径）
   - [README.md](../../README.md)
   - [AGENTS.md](../../kb-template/AGENTS.md)
   - [index-manager.ts](../../src/lib/kb/index-manager.ts)（`KB_ROOT`）

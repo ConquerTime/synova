@@ -1,0 +1,37 @@
+{
+  "name": "synova-cli",
+  "version": "0.1.0",
+  "description": "Synova · 星脑 CLI：初始化知识库、下载并启动本地 Companion App 运行时",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "bin": {
+    "synova": "bin/synova.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "assets",
+    "README.md"
+  ],
+  "scripts": {
+    "prepack": "node scripts/prepack.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "diff": "^9.0.0",
+    "tar": "^8.1.4"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ConquerTime/synova.git"
+  },
+  "keywords": [
+    "synova",
+    "knowledge-base",
+    "markdown",
+    "cli"
+  ]
+}

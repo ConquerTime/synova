@@ -410,7 +410,7 @@ export function DocWorkbenchPanel({
                     className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[var(--ink-primary)] hover:bg-[var(--bg-tint)]"
                   >
                     <FolderSearch className="h-3.5 w-3.5" />
-                    <span>在 Finder 中显示</span>
+                    <span>在文件管理器中显示</span>
                   </button>
                 </div>
               )}

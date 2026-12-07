@@ -71,7 +71,9 @@ test('user config writes atomically with 0600 and reads back', () => {
     assert.equal(config?.version, 1);
     assert.equal(config?.kbRoot, '/tmp/example-kb');
     const file = getUserConfigPath();
-    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    }
     assert.equal(
       fs.readdirSync(path.dirname(file)).some((name) => name.endsWith('.tmp')),
       false

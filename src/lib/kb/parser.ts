@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import matter from 'gray-matter';
 import type {
   ClozeToken,
@@ -589,7 +590,7 @@ export function parseMarkdownDoc(
   return {
     id,
     relPath,
-    fileUri: `file://${absPath}`,
+    fileUri: pathToFileURL(absPath).href,
     title,
     kind: 'md',
     layer,
@@ -691,7 +692,7 @@ export function parseHtmlDoc(
   return {
     id,
     relPath,
-    fileUri: `file://${absPath}`,
+    fileUri: pathToFileURL(absPath).href,
     title,
     kind: 'html',
     layer,

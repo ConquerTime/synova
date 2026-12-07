@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { KbIndexManager } from '../src/lib/kb/index-manager';
 import { createIndexFixture, removeTempKb } from './helpers/kb-fixtures';
 import {
@@ -63,7 +64,7 @@ flowchart LR
   assert.equal(doc.layer, 'self');
   assert.equal(doc.domain, 'ai-agent');
   assert.equal(doc.status, 'evergreen');
-  assert.equal(doc.fileUri, `file://${absPath}`);
+  assert.equal(doc.fileUri, pathToFileURL(absPath).href);
 
   const resolvedTargets = doc.rawLinks
     .map((l) => l.resolvedId)

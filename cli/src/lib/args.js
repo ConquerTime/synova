@@ -1,0 +1,203 @@
+import { parseArgs } from 'node:util';
+import { CliError } from './errors.js';
+import { MIN_NODE_MAJOR } from './node-version.js';
+
+export const COMMANDS = ['init', 'start', 'update', 'sync', 'doctor'];
+
+const HELP_FLAG = { help: { type: 'boolean', short: 'h' } };
+
+const OPTION_SPECS = {
+  start: {
+    ...HELP_FLAG,
+    kb: { type: 'string' },
+    host: { type: 'string' },
+    port: { type: 'string' },
+    'no-open': { type: 'boolean' },
+    'runtime-version': { type: 'string' },
+    'runtime-tarball': { type: 'string' },
+  },
+  init: {
+    ...HELP_FLAG,
+    'no-git': { type: 'boolean' },
+    force: { type: 'boolean' },
+    'set-default': { type: 'boolean' },
+  },
+  update: {
+    ...HELP_FLAG,
+    'runtime-version': { type: 'string' },
+    'runtime-tarball': { type: 'string' },
+    force: { type: 'boolean' },
+  },
+  sync: {
+    ...HELP_FLAG,
+    kb: { type: 'string' },
+    write: { type: 'boolean' },
+    check: { type: 'boolean' },
+  },
+  doctor: {
+    ...HELP_FLAG,
+    kb: { type: 'string' },
+    port: { type: 'string' },
+  },
+};
+
+export const HELP_TEXT = `Synova · 星脑 CLI
+
+用法:
+  synova [start] [options]      启动 Companion App（默认命令）
+  synova init [dir] [options]   生成 KB 骨架、AGENTS.md 与 skills
+  synova update [options]       更新 App 运行时，不改动 KB
+  synova sync [options]         对比并同步 AGENTS.md / skills
+  synova doctor [options]       检查 Node、KB、配置、运行时与端口
+
+通用:
+  -h, --help      显示帮助
+  -v, --version   显示版本
+
+start 选项:
+  --kb <path>                  知识库根目录
+  --host <host>                监听地址（默认 127.0.0.1，仅本机访问）
+  --port <port>                端口（默认从 3210 起，被占用时自动顺延）
+  --no-open                    不自动打开浏览器
+  --runtime-version <version>  指定运行时版本（默认与 CLI 同版本）
+  --runtime-tarball <path>     使用本地运行时 tarball（开发/离线验证）
+
+init 选项:
+  --no-git                     不执行 git init
+  --force                      目标非空时仍继续；只补齐缺失/空文件，不覆盖非空文件
+  --set-default                把这个 KB 写入用户默认配置
+
+update 选项:
+  --runtime-version <version>  指定要安装的运行时版本
+  --runtime-tarball <path>     从本地 tarball 安装（开发/离线验证）
+  --force                      即使版本已安装也重新安装
+
+sync 选项:
+  --kb <path>                  知识库根目录
+  --write                      应用 diff（默认只展示，不写入）
+  --check                      只检查，不改动（默认行为）
+
+doctor 选项:
+  --kb <path>                  知识库根目录
+  --port <port>                检查起始端口（默认 3210）
+
+环境变量:
+  KB_ROOT                      KB 根目录（低于 --kb，高于当前目录）
+  SYNOVA_HOME                  运行时与缓存目录（默认 ~/.synova）
+  SYNOVA_CONFIG_DIR            用户配置目录（默认 ~/.config/synova）
+  SYNOVA_RUNTIME_TARBALL       本地运行时 tarball
+  SYNOVA_RUNTIME_VERSION       运行时版本
+
+知识库解析优先级:
+  --kb > KB_ROOT > 当前目录（含 sources/wiki/self/spaces 之一）> 用户配置
+
+要求 Node.js >= ${MIN_NODE_MAJOR}。`;
+
+function parsePort(value, label) {
+  const num = Number(value);
+  if (!Number.isInteger(num) || num < 1 || num > 65535) {
+    throw new CliError(`${label} 必须是 1-65535 之间的整数，收到：${value}`);
+  }
+  return num;
+}
+
+function normalizeOptions(command, values) {
+  switch (command) {
+    case 'start':
+      return {
+        help: Boolean(values.help),
+        kb: values.kb,
+        host: values.host,
+        port: values.port === undefined ? undefined : parsePort(values.port, '--port'),
+        open: !values['no-open'],
+        runtimeVersion: values['runtime-version'],
+        runtimeTarball: values['runtime-tarball'],
+      };
+    case 'init':
+      return {
+        help: Boolean(values.help),
+        noGit: Boolean(values['no-git']),
+        force: Boolean(values.force),
+        setDefault: Boolean(values['set-default']),
+      };
+    case 'update':
+      return {
+        help: Boolean(values.help),
+        runtimeVersion: values['runtime-version'],
+        runtimeTarball: values['runtime-tarball'],
+        force: Boolean(values.force),
+      };
+    case 'sync':
+      return {
+        help: Boolean(values.help),
+        kb: values.kb,
+        write: Boolean(values.write),
+        check: Boolean(values.check),
+      };
+    case 'doctor':
+      return {
+        help: Boolean(values.help),
+        kb: values.kb,
+        port: values.port === undefined ? undefined : parsePort(values.port, '--port'),
+      };
+    default:
+      throw new CliError(`未知命令：${command}`);
+  }
+}
+
+export function parseCliArgs(argv) {
+  if (argv.length === 0) {
+    return { command: 'start', options: normalizeOptions('start', {}), positionals: [] };
+  }
+
+  const [first, ...rest] = argv;
+  if (first === '--help' || first === '-h') {
+    return { command: 'help', options: {}, positionals: [] };
+  }
+  if (first === '--version' || first === '-v' || first === '-V') {
+    return { command: 'version', options: {}, positionals: [] };
+  }
+
+  let command;
+  let commandArgs;
+  if (first.startsWith('-')) {
+    command = 'start';
+    commandArgs = argv;
+  } else if (COMMANDS.includes(first)) {
+    command = first;
+    commandArgs = rest;
+  } else {
+    throw new CliError(`未知命令：${first}`, {
+      hint: '运行 synova --help 查看可用命令。',
+    });
+  }
+
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: commandArgs,
+      options: OPTION_SPECS[command],
+      allowPositionals: true,
+      strict: true,
+    });
+  } catch (err) {
+    throw new CliError(`参数无效：${err.message}`, {
+      hint: '运行 synova --help 查看可用参数。',
+    });
+  }
+
+  const positionals = parsed.positionals;
+  if (command !== 'init' && positionals.length > 0) {
+    throw new CliError(`命令 ${command} 不接受位置参数：${positionals.join(' ')}`);
+  }
+  if (command === 'init' && positionals.length > 1) {
+    throw new CliError('init 只能指定一个目标目录');
+  }
+
+  const options = normalizeOptions(command, parsed.values);
+  if (command === 'sync' && options.write && options.check) {
+    throw new CliError('--write 与 --check 不能同时使用');
+  }
+
+  return { command, options, positionals };
+}
