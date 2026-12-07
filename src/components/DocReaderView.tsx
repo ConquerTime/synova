@@ -47,6 +47,7 @@ import { FormatCheckModal } from './FormatCheckModal';
 import { RevisionCaptureDialog } from './revision/RevisionCaptureDialog';
 import { countActiveItemsForDoc } from '@/lib/kb/revision-queue/drawer';
 import {
+  buildSelectionAnchor,
   normalizeAnchorMatchText,
   resolveAnchorLocation,
 } from '@/lib/kb/revision-queue/anchors';
@@ -103,6 +104,16 @@ function headingLabel(heading: HTMLElement): string {
   const clone = heading.cloneNode(true) as HTMLElement;
   clone.querySelectorAll('button').forEach((button) => button.remove());
   return clone.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+}
+
+/** Plain prose text without the inline 「记录修订项」 capture-button labels. */
+function readableProseText(prose: Element): string {
+  const raw = (prose as HTMLElement).innerText ?? prose.textContent ?? '';
+  return raw
+    .split('记录修订项')
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function findQuoteRange(root: Element, quote: string): Range | null {
@@ -565,15 +576,16 @@ export function DocReaderView({ docId }: { docId: string }) {
       );
       const top = Math.max(12, Math.min(window.innerHeight - 60, rect.top - 44));
       const headingText = heading ? headingLabel(heading) : '';
+      const plainText = readableProseText(prose);
       setSelectionBar({
         top,
         left,
-        anchor: {
-          kind: 'selection',
+        anchor: buildSelectionAnchor({
           quote,
-          ...(headingText ? { heading: headingText } : {}),
-          ...(heading?.id ? { headingId: heading.id } : {}),
-        },
+          heading: headingText || undefined,
+          headingId: heading?.id || undefined,
+          plainText,
+        }),
       });
     };
     document.addEventListener('mouseup', handleSelection);
@@ -597,22 +609,37 @@ export function DocReaderView({ docId }: { docId: string }) {
     if (handledRevisionRef.current === revisionParam) return;
     const item = revisionQueue?.items.find((candidate) => candidate.id === revisionParam);
     if (!item) return;
-    handledRevisionRef.current = revisionParam;
-    if (item.relPath !== data.doc.relPath) return;
+    if (item.relPath !== data.doc.relPath) {
+      handledRevisionRef.current = revisionParam;
+      return;
+    }
 
     if (isHtml) {
+      handledRevisionRef.current = revisionParam;
       window.scrollTo({ top: 0, behavior: 'smooth' });
       setAnchorNotice('已定位到 HTML 资料顶部：HTML 原始资料仅支持整篇捕获与定位。');
       return;
     }
 
+    // A drawer jump from 大纲盲讲 / Mermaid 盲讲 must land in read mode instead
+    // of being swallowed: drop ?mode from the URL, switch mode, then retry.
+    if (effectiveMode !== 'read') {
+      const params = new URLSearchParams(window.location.search);
+      params.delete('mode');
+      const query = params.toString();
+      router.replace(`${window.location.pathname}${query ? `?${query}` : ''}`);
+      setStudyMode('read');
+      return;
+    }
+
     const prose = articleRef.current?.querySelector('.md-prose');
     if (!prose) return;
+    handledRevisionRef.current = revisionParam;
     const headings = Array.from(prose.querySelectorAll<HTMLElement>('h2, h3')).map((heading) => ({
       id: heading.id,
       text: headingLabel(heading),
     }));
-    const plainText = (prose as HTMLElement).innerText ?? prose.textContent ?? '';
+    const plainText = readableProseText(prose);
     const resolution = resolveAnchorLocation(item.anchor, headings, plainText);
 
     let target: HTMLElement | null = null;
@@ -640,7 +667,7 @@ export function DocReaderView({ docId }: { docId: string }) {
     } else {
       setAnchorNotice('');
     }
-  }, [revisionParam, data, revisionQueue, isHtml]);
+  }, [revisionParam, data, revisionQueue, isHtml, effectiveMode, router]);
 
   const handleCaptureSection = useCallback((heading: string, headingId?: string) => {
     setCaptureDraft({
@@ -1200,9 +1227,15 @@ export function DocReaderView({ docId }: { docId: string }) {
               setCaptureDraft({
                 anchor: selectionBar.anchor,
                 title: '正文选区',
+                defaultNote: '',
               });
               setSelectionBar(null);
               window.getSelection()?.removeAllRanges();
+            }}
+            onMouseDown={(event) => {
+              // Keep the DOM selection alive until click fires; otherwise mousedown
+              // collapses it and the floating bar can unmount before capture.
+              event.preventDefault();
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-blue-800 shadow-lg hover:bg-blue-50"
           >

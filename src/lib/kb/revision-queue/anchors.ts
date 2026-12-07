@@ -117,6 +117,30 @@ export function describeAnchor(anchor: RevisionAnchor): string {
   return `正文选区摘录「${quote}」${anchor.heading ? `（最近小节「${anchor.heading}」）` : ''}`;
 }
 
+/** Builds a selection anchor with the context that prompt/CLI surfaces rely on. */
+export function buildSelectionAnchor(input: {
+  quote: string;
+  heading?: string;
+  headingId?: string;
+  plainText: string;
+  radius?: number;
+}): RevisionAnchor {
+  const quote = input.quote.trim();
+  const { contextBefore, contextAfter } = extractSelectionContext(
+    input.plainText,
+    quote,
+    input.radius
+  );
+  return {
+    kind: 'selection',
+    quote,
+    ...(input.heading ? { heading: input.heading } : {}),
+    ...(input.headingId ? { headingId: input.headingId } : {}),
+    ...(contextBefore ? { contextBefore } : {}),
+    ...(contextAfter ? { contextAfter } : {}),
+  };
+}
+
 /** Captures a little context around a selected quote for the handoff prompt. */
 export function extractSelectionContext(
   fullText: string,

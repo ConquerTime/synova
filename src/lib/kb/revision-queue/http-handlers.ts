@@ -37,6 +37,7 @@ function errorStatus(code: string): number {
     case 'invalid-anchor':
     case 'invalid-intent':
     case 'invalid-action':
+    case 'invalid-file':
     case 'note-required':
     case 'missing-payload':
       return 400;

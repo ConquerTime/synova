@@ -227,6 +227,58 @@ test('synova queue add / ask 与退出码契约', { skip: node24Only }, async ()
   }
 });
 
+test('synova queue apply 拒绝越界改动文件并保持条目可重试', { skip: node24Only }, async () => {
+  const base = makeTempDir('synova-queue-files-');
+  const env = envFor(base);
+  const kb = makeQueueKb(base);
+  try {
+    const added = await runCli(
+      ['queue', 'add', 'wiki/demo/note.md', '--note', '补对比', '--json', '--kb', kb],
+      { cwd: base, env }
+    );
+    assert.equal(added.code, 0, added.stderr);
+    const id = parseJson(added.stdout).item.id;
+
+    for (const file of ['../outside.md', '/abs/path.md', 'studio/private/x.md']) {
+      const bad = await runCli(
+        ['queue', 'apply', id, '--summary', '越界改动', '--files', file, '--json', '--kb', kb],
+        { cwd: base, env }
+      );
+      assert.equal(bad.code, 1);
+      assert.match(bad.stderr, /改动文件必须是四层内合法相对路径/);
+    }
+
+    const stillOpen = await runCli(['queue', 'show', id, '--json', '--kb', kb], {
+      cwd: base,
+      env,
+    });
+    assert.equal(parseJson(stillOpen.stdout).item.status, 'open');
+
+    const good = await runCli(
+      [
+        'queue',
+        'apply',
+        id,
+        '--summary',
+        '合法改动',
+        '--files',
+        'wiki/demo/note.md,sources/articles/raw.md',
+        '--json',
+        '--kb',
+        kb,
+      ],
+      { cwd: base, env }
+    );
+    assert.equal(good.code, 0, good.stderr);
+    assert.deepEqual(parseJson(good.stdout).item.changedFiles, [
+      'wiki/demo/note.md',
+      'sources/articles/raw.md',
+    ]);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test('synova sync 检测并同步包含修订队列规范的 Skill 与知识库协议模板', { skip: node24Only }, async () => {
   const base = makeTempDir('synova-queue-sync-');
   const env = envFor(base);

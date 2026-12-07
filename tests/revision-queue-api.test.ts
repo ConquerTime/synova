@@ -200,6 +200,14 @@ test('HTTP API 完整状态机与非法流转拒绝', async () => {
     );
     const id = (await readJson(created)).item.id;
 
+    // accept cannot resolve an open item; manual-close is the only fallback.
+    const acceptOpen = await fixture.item.PATCH(
+      jsonRequest(`/api/revision-queue/${id}`, 'PATCH', { action: 'accept' }),
+      itemContext(id)
+    );
+    assert.equal(acceptOpen.status, 409);
+    assert.equal((await readJson(acceptOpen)).error, 'invalid-transition');
+
     const ask = await fixture.item.PATCH(
       jsonRequest(`/api/revision-queue/${id}`, 'PATCH', { action: 'ask', question: '数字来源？' }),
       itemContext(id)
@@ -220,6 +228,17 @@ test('HTTP API 完整状态机与非法流转拒绝', async () => {
       itemContext(id)
     );
     assert.equal((await readJson(reply)).item.status, 'open');
+
+    const badFiles = await fixture.item.PATCH(
+      jsonRequest(`/api/revision-queue/${id}`, 'PATCH', {
+        action: 'apply',
+        summary: '越界文件',
+        files: ['../outside.md'],
+      }),
+      itemContext(id)
+    );
+    assert.equal(badFiles.status, 400);
+    assert.equal((await readJson(badFiles)).error, 'invalid-file');
 
     const applied = await fixture.item.PATCH(
       jsonRequest(`/api/revision-queue/${id}`, 'PATCH', {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildSelectionAnchor,
   docIdForRevision,
   extractSelectionContext,
   isRevisionDocMissing,
@@ -101,6 +102,30 @@ test('源文档缺失判定与选区上下文摘取', () => {
 
   const fallback = extractSelectionContext('没有这段文字', '找不到', 10);
   assert.deepEqual(fallback, { contextBefore: '', contextAfter: '' });
+});
+
+test('选区锚点构造自动带入前后文，供弹窗、CLI show 与交接 Prompt 使用', () => {
+  const anchor = buildSelectionAnchor({
+    quote: '需要修正的原文。',
+    heading: '方案对比',
+    headingId: '方案对比',
+    plainText: '前文说明。需要修正的原文。后文补充。',
+    radius: 6,
+  });
+  assert.deepEqual(anchor, {
+    kind: 'selection',
+    quote: '需要修正的原文。',
+    heading: '方案对比',
+    headingId: '方案对比',
+    contextBefore: '前文说明。',
+    contextAfter: '后文补充。',
+  });
+
+  const noContext = buildSelectionAnchor({
+    quote: '找不到',
+    plainText: '没有这段文字',
+  });
+  assert.deepEqual(noContext, { kind: 'selection', quote: '找不到' });
 });
 
 function revision(overrides: Partial<RevisionItem>): RevisionItem {

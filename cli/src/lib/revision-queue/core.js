@@ -52,7 +52,7 @@ const TRANSITIONS = {
   ask: { from: ['open'], to: 'needs-info', requires: 'question', history: 'agent-question' },
   reply: { from: ['needs-info'], to: 'open', requires: 'reply', history: 'user-reply' },
   apply: { from: ['open'], to: 'applied', requires: 'summary', history: 'applied' },
-  accept: { from: ['applied', 'open'], to: 'resolved', history: 'accepted' },
+  accept: { from: ['applied'], to: 'resolved', history: 'accepted' },
   reject: { from: ['applied'], to: 'open', requires: 'comment', history: 'rejected' },
   dismiss: { from: ['open', 'needs-info', 'applied'], to: 'dismissed', history: 'dismissed' },
   restore: { from: ['resolved', 'dismissed'], to: 'open', history: 'restored' },
@@ -320,6 +320,19 @@ function appendHistory(item, type, at, extra = {}) {
   item.history.push({ type, at, ...extra });
 }
 
+function normalizeChangedFile(input) {
+  const raw = cleanText(input, 500).replace(/\\/g, '/');
+  if (!raw) fail('invalid-file', '改动文件路径不能为空');
+  try {
+    return normalizeKbRelPath(raw);
+  } catch (err) {
+    if (err instanceof RevisionQueueError) {
+      fail('invalid-file', `改动文件必须是四层内合法相对路径：${raw}（${err.message}）`);
+    }
+    throw err;
+  }
+}
+
 /**
  * Applies one action to an item and enforces the state machine. Throws
  * `RevisionQueueError` with code `invalid-transition` for illegal jumps.
@@ -349,8 +362,9 @@ export function transitionRevisionItem(queue, id, action, payload = {}, now = ne
     } else if (rule.requires === 'summary') {
       const files = Array.isArray(payload.files)
         ? payload.files
-            .map((file) => cleanText(file, 500).replace(/\\/g, '/'))
+            .map((file) => cleanText(file, 500))
             .filter(Boolean)
+            .map((file) => normalizeChangedFile(file))
         : [];
       item.changeSummary = value;
       item.changedFiles = files;

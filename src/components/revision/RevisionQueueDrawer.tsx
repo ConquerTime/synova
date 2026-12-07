@@ -80,7 +80,7 @@ function RevisionCard({
   onToggleSelect: (id: string) => void;
   onJump: (item: RevisionItemView) => void;
   onCopy: (ids: string[]) => void;
-  onTransition: (id: string, transition: RevisionTransitionInput) => Promise<void>;
+  onTransition: (id: string, transition: RevisionTransitionInput) => Promise<boolean>;
   onOpenFile: (relPath: string) => void;
   onOpenDoc: (docId: string) => void;
 }) {
@@ -234,12 +234,16 @@ function RevisionCard({
                   <button
                     type="button"
                     disabled={busy || !rejectComment.trim()}
-                    onClick={() =>
-                      void onTransition(item.id, { action: 'reject', comment: rejectComment }).then(() => {
+                    onClick={async () => {
+                      const ok = await onTransition(item.id, {
+                        action: 'reject',
+                        comment: rejectComment,
+                      });
+                      if (ok) {
                         setRejectComment('');
                         setShowReject(false);
-                      })
-                    }
+                      }
+                    }}
                     className="rounded bg-amber-600 px-2 py-1 text-[11px] font-medium text-white disabled:opacity-50"
                   >
                     打回
@@ -265,9 +269,10 @@ function RevisionCard({
                 <button
                   type="button"
                   disabled={busy || !reply.trim()}
-                  onClick={() =>
-                    void onTransition(item.id, { action: 'reply', reply }).then(() => setReply(''))
-                  }
+                  onClick={async () => {
+                    const ok = await onTransition(item.id, { action: 'reply', reply });
+                    if (ok) setReply('');
+                  }}
                   className="rounded bg-violet-700 px-2 py-1 text-[11px] font-medium text-white disabled:opacity-50"
                 >
                   回复并回队列
@@ -374,6 +379,9 @@ export function RevisionQueueDrawer() {
 
   const activeCount = scoped.filter((item) => isActiveRevisionStatus(item.status)).length;
   const closedCount = groups.closed.length;
+  const globalClosedCount = items.filter(
+    (item) => item.status === 'resolved' || item.status === 'dismissed'
+  ).length;
 
   const toggleSelect = (id: string) => {
     setSelected((prev) => {
@@ -394,8 +402,10 @@ export function RevisionQueueDrawer() {
         next.delete(id);
         return next;
       });
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : '更新修订项失败');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -418,8 +428,13 @@ export function RevisionQueueDrawer() {
   const copyAllActive = () => void copy(scoped.filter((item) => isActiveRevisionStatus(item.status)).map((item) => item.id));
 
   const clearClosed = async () => {
-    if (closedCount === 0) return;
-    if (typeof window !== 'undefined' && !window.confirm(`确定清空 ${closedCount} 条已关闭修订项？`)) {
+    if (globalClosedCount === 0) return;
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        `确定清空全部 ${globalClosedCount} 条已关闭修订项？该操作作用于全库，不受本篇过滤限制。`
+      )
+    ) {
       return;
     }
     setBusy(true);
@@ -538,8 +553,10 @@ export function RevisionQueueDrawer() {
           ) : (
             QUEUE_GROUP_META.map((meta) => {
               const groupItems = groups[meta.key];
-              if (groupItems.length === 0) return null;
               const isClosedGroup = meta.key === 'closed';
+              if (groupItems.length === 0 && !(isClosedGroup && globalClosedCount > 0)) {
+                return null;
+              }
               const expanded = !isClosedGroup || closedOpen;
               return (
                 <section key={meta.key} className="mb-4">
@@ -558,22 +575,31 @@ export function RevisionQueueDrawer() {
                     ) : (
                       <span className="text-xs font-semibold text-[var(--ink-primary)]">
                         {meta.label}
-                        <span className="ml-1 font-normal text-[var(--ink-secondary)]">{groupItems.length}</span>
+                        <span className="ml-1 font-normal text-[var(--ink-secondary)]">
+                          {isClosedGroup && relPathFilter
+                            ? `${groupItems.length} 篇内 / 全库 ${globalClosedCount}`
+                            : groupItems.length}
+                        </span>
                       </span>
                     )}
                     <span className="truncate text-[10px] text-[var(--ink-secondary)]">{meta.hint}</span>
-                    {isClosedGroup && expanded ? (
+                    {isClosedGroup && expanded && globalClosedCount > 0 ? (
                       <button
                         type="button"
                         onClick={() => void clearClosed()}
                         className="ml-auto inline-flex items-center gap-1 text-[10px] text-red-600 hover:underline"
                       >
                         <Trash2 className="h-3 w-3" />
-                        清空已关闭
+                        清空全部 {globalClosedCount} 条已关闭
                       </button>
                     ) : null}
                   </div>
                   {expanded ? (
+                    groupItems.length === 0 ? (
+                      <p className="rounded border border-dashed border-[var(--line-hairline)] px-3 py-2 text-[11px] text-[var(--ink-secondary)]">
+                        本篇暂无已关闭项；清空操作作用于全库，不受本篇过滤限制。
+                      </p>
+                    ) : (
                     <div className="space-y-2">
                       {groupItems.map((item) => {
                         const doc = docsById.get(item.docId);
@@ -596,6 +622,7 @@ export function RevisionQueueDrawer() {
                         );
                       })}
                     </div>
+                    )
                   ) : null}
                 </section>
               );

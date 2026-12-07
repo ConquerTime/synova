@@ -159,6 +159,12 @@ test('完整状态机流转与非法跳转拒绝', () => {
   assert.equal(queue.items[0].status, 'open');
   assert.equal(queue.items[0].closedAt, null);
 
+  // open → resolved is reserved for the copy-prompt manual-close fallback.
+  expectQueueError(
+    () => queueCore.transitionRevisionItem(queue, id, 'accept'),
+    'invalid-transition'
+  );
+
   queue = queueCore.transitionRevisionItem(queue, id, 'manual-close', { comment: '无 CLI 场景手动关闭' }).queue;
   assert.equal(queue.items[0].status, 'resolved');
 
@@ -170,6 +176,37 @@ test('完整状态机流转与非法跳转拒绝', () => {
   assert.equal(queue.items.find((item: { id: string }) => item.id === second.item.id)?.status, 'dismissed');
   queue = queueCore.transitionRevisionItem(queue, second.item.id, 'restore').queue;
   assert.equal(queue.items.find((item: { id: string }) => item.id === second.item.id)?.status, 'open');
+});
+
+test('apply 的改动文件必须是四层内合法相对路径', () => {
+  let queue: any = queueCore.emptyQueue();
+  const created = queueCore.addRevisionItem(queue, baseInput(), new Date('2026-01-01T00:00:00Z'));
+  queue = created.queue;
+  const id = created.item.id;
+
+  for (const file of ['/abs/path.md', '../outside.md', 'studio/private/x.md', 'unknown/x.md', 'wiki/../self/x.md']) {
+    expectQueueError(
+      () =>
+        queueCore.transitionRevisionItem(queue, id, 'apply', {
+          summary: '非法文件',
+          files: [file],
+        }),
+      'invalid-file'
+    );
+    assert.equal(queue.items[0].status, 'open', '非法文件不得推进状态');
+    assert.deepEqual(queue.items[0].changedFiles, []);
+  }
+
+  const applied = queueCore.transitionRevisionItem(queue, id, 'apply', {
+    summary: '合法改动',
+    files: ['wiki/topic/note.md', 'sources/articles/raw.md', 'sources/articles/archive.html'],
+  }).queue;
+  assert.equal(applied.items[0].status, 'applied');
+  assert.deepEqual(applied.items[0].changedFiles, [
+    'wiki/topic/note.md',
+    'sources/articles/raw.md',
+    'sources/articles/archive.html',
+  ]);
 });
 
 test('健康台账去重键只压制重复异常，普通捕获允许同文档多条并存', () => {

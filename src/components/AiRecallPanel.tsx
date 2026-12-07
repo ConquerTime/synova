@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import {
@@ -62,12 +62,17 @@ export function AiRecallPanel({
   onCaptureRevision,
 }: {
   doc: KbDocDetail;
-  onCaptureRevision?: (snapshot: RevisionAiSnapshot, note: string) => void;
+  onCaptureRevision?: (
+    snapshot: RevisionAiSnapshot,
+    note: string
+  ) => void | Promise<void>;
 }) {
   const { aiStatus, aiStatusError, refreshAiStatus, aiOverride, setSettingsOpen } =
     useKb();
   const [tab, setTab] = useState<AiTab>('feynman');
   const [draft, setDraft] = useState('');
+  const [captureBusy, setCaptureBusy] = useState(false);
+  const captureLockRef = useRef(false);
 
   // Quick Quiz state
   const [quizLoading, setQuizLoading] = useState(false);
@@ -96,6 +101,20 @@ export function AiRecallPanel({
   });
 
   const isStreaming = status === 'submitted' || status === 'streaming';
+
+  const captureRevision = async (snapshot: RevisionAiSnapshot, note: string) => {
+    if (!onCaptureRevision || captureLockRef.current) return;
+    // Ref-based synchronous lock: a rapid double click cannot create two items
+    // before React commits the busy state.
+    captureLockRef.current = true;
+    setCaptureBusy(true);
+    try {
+      await onCaptureRevision(snapshot, note);
+    } finally {
+      captureLockRef.current = false;
+      setCaptureBusy(false);
+    }
+  };
 
   const handleSend = async (customText?: string) => {
     const text = (customText ?? draft).trim();
@@ -253,14 +272,15 @@ export function AiRecallPanel({
                       <button
                         type="button"
                         onClick={() =>
-                          onCaptureRevision(
+                          void captureRevision(
                             { question: q.question, critique: q.keyPoints.join('\n') },
                             `沉淀快测题「${shorten(q.question)}」的疑点与补充`
                           )
                         }
-                        className="text-[11px] font-medium text-violet-700 hover:underline"
+                        disabled={captureBusy}
+                        className="text-[11px] font-medium text-violet-700 hover:underline disabled:opacity-50"
                       >
-                        沉淀为修订项
+                        {captureBusy ? '沉淀中…' : '沉淀为修订项'}
                       </button>
                     ) : null}
                     <button
@@ -388,14 +408,15 @@ export function AiRecallPanel({
                           messages as unknown as MessageLike[],
                           messageIndex
                         );
-                        onCaptureRevision(
+                        void captureRevision(
                           { question, answer },
                           `沉淀「${shorten(question || answer)}」的盲区与补充`
                         );
                       }}
-                      className="mt-1.5 text-[11px] font-medium text-violet-700 hover:underline"
+                      disabled={captureBusy}
+                      className="mt-1.5 text-[11px] font-medium text-violet-700 hover:underline disabled:opacity-50"
                     >
-                      沉淀为修订项
+                      {captureBusy ? '沉淀中…' : '沉淀为修订项'}
                     </button>
                   ) : null}
                 </div>
