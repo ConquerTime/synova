@@ -47,6 +47,7 @@ ADR-0003 的模型 A（`bootstrap.sh` 把公开仓 clone 到 `<kb>/app`）与模
 - 跨进程锁：`runtime/.install.lock`（`wx` 创建，超时重试，5 分钟后视为陈旧锁）。
 - 失败清理临时目录与锁；重装时先把旧目录改名为备份，成功后删除，失败回滚。
 - 旧版本目录保留，便于回滚与离线启动。
+- `update` 成功后原子写入 `runtime/current.json` 作为激活版本指针；`start` 在未显式指定版本时使用该指针，缺省回落到 CLI 自身版本。
 
 ### D4 下载与完整性
 
@@ -89,7 +90,7 @@ KB 内只允许 Markdown、`AGENTS.md`、`.agents/skills/` 与 `.kb/` 状态；�
 |---|---|
 | `synova init [dir]` | 创建/补齐 KB；默认不覆盖非空文件；默认 `git init`，`--no-git` 关闭；`--force` 只补齐缺失/空文件 |
 | `synova` / `synova start` | 解析 KB、确保运行时、启动服务、默认打开浏览器 |
-| `synova update` | 只安装/重装运行时，不解析、不改动 KB |
+| `synova update` | 安装/重装运行时并更新激活版本指针，不解析、不改动 KB |
 | `synova sync` | diff 同步 `AGENTS.md` 与 skills |
 | `synova doctor` | 检查 Node、KB、配置、运行时、端口与 legacy 残留 |
 
@@ -120,7 +121,13 @@ KB 内只允许 Markdown、`AGENTS.md`、`.agents/skills/` 与 `.kb/` 状态；�
 
 ## 三、测试与验收
 
-- CLI 单测：参数解析、KB 解析优先级、init 不覆盖、原子安装与锁、sync diff、update 不动 KB。
+- 测试 seam：
+  - 复用 `KB_ROOT` / `SYNOVA_CONFIG_DIR`，新增 `SYNOVA_HOME` 覆写运行时缓存根目录，实现隔离的文件系统测试；
+  - `SYNOVA_RUNTIME_TARBALL` / `--runtime-tarball` 在 CLI 入口注入本地运行时，黑盒跑通下载校验之外的全链路；
+  - `--no-open` 禁止拉起真实浏览器；
+  - `checkNodeVersion(version)` 接受可注入版本字符串，覆盖 Node < 24 拦截分支。
+- CLI 单测：参数解析、KB 解析优先级、init 不覆盖、原子安装与锁、sync diff、update 不动 KB、激活版本指针。
+- CLI 黑盒测试：spawn `bin/synova.js`，断言退出码、stdout/stderr、KB 目录状态与 KB 纯度。
 - CI 矩阵：macOS / Linux / Windows × Node 24，执行 `typecheck`、`npm test`、`npm run test:cli`。
 - Linux 额外构建 standalone 运行时，并用 `scripts/e2e-cli.mjs` 以本地 tarball 完成 init → start → update → start 冒烟。
 - 未发布 npm 时，`SYNOVA_RUNTIME_TARBALL` / `--runtime-tarball` 提供完整本地端到端入口。

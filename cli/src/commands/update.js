@@ -5,6 +5,7 @@ import {
   listInstalledRuntimeVersions,
   RUNTIME_PACKAGE_NAME,
   validateRuntimeVersion,
+  writeActiveRuntimeVersion,
 } from '../lib/runtime.js';
 import { ui as defaultUi } from '../lib/ui.js';
 
@@ -26,6 +27,7 @@ export async function runUpdate(options, ctx = {}) {
       force: true,
       env,
     });
+    writeActiveRuntimeVersion(homeDir, result.version);
     ui.ok(`运行时已就绪：${RUNTIME_PACKAGE_NAME}@${result.version}`);
     ui.print(`目录：${result.dir}`);
     ui.print('知识库未做任何改动。');
@@ -39,6 +41,7 @@ export async function runUpdate(options, ctx = {}) {
 
   const installedBefore = listInstalledRuntimeVersions(homeDir);
   if (installedBefore.includes(targetVersion) && !options.force) {
+    writeActiveRuntimeVersion(homeDir, targetVersion);
     ui.ok(`运行时已是最新：${RUNTIME_PACKAGE_NAME}@${targetVersion}`);
     ui.print('如需重新安装，加 --force。');
     return 0;
@@ -51,6 +54,7 @@ export async function runUpdate(options, ctx = {}) {
     force: options.force,
     env,
   });
+  writeActiveRuntimeVersion(homeDir, result.version);
   ui.ok(`运行时已更新：${RUNTIME_PACKAGE_NAME}@${result.version}`);
   ui.print(`目录：${result.dir}`);
   if (installedBefore.length > 0) {

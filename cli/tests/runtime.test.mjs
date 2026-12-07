@@ -8,7 +8,9 @@ import {
   getRuntimeDir,
   isRuntimeInstalled,
   listInstalledRuntimeVersions,
+  readActiveRuntimeVersion,
   validateRuntimeVersion,
+  writeActiveRuntimeVersion,
 } from '../src/lib/runtime.js';
 import { CliError } from '../src/lib/errors.js';
 import { makeTempDir } from './helpers.mjs';
@@ -99,4 +101,28 @@ test('runtime dirs and installed versions are discovered', () => {
   fs.mkdirSync(path.join(home, 'runtime', 'not-a-version'));
 
   assert.deepEqual(listInstalledRuntimeVersions(home), ['1.2.3', '1.10.0']);
+});
+
+test('active runtime pointer is atomic and ignores missing installs', () => {
+  const home = path.join(makeTempDir(), 'home');
+  assert.equal(readActiveRuntimeVersion(home), null);
+
+  const runtimeDir = getRuntimeDir(home, '1.2.3');
+  fs.mkdirSync(path.join(runtimeDir, '.next'), { recursive: true });
+  fs.writeFileSync(path.join(runtimeDir, 'server.js'), 'x');
+  fs.writeFileSync(path.join(runtimeDir, 'package.json'), '{}');
+
+  const written = writeActiveRuntimeVersion(home, '1.2.3');
+  assert.equal(written.version, '1.2.3');
+  assert.equal(readActiveRuntimeVersion(home), '1.2.3');
+
+  fs.rmSync(runtimeDir, { recursive: true, force: true });
+  assert.equal(readActiveRuntimeVersion(home), null);
+
+  fs.writeFileSync(path.join(home, 'runtime', 'current.json'), '{not-json');
+  assert.equal(readActiveRuntimeVersion(home), null);
+  assert.deepEqual(
+    fs.readdirSync(path.join(home, 'runtime')).filter((name) => name.endsWith('.tmp')),
+    []
+  );
 });

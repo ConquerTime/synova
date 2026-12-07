@@ -58,12 +58,19 @@ export function isValidWorkspaceSubpath(subpath: string): boolean {
   return true;
 }
 
-function isSafeAbsoluteConfigRoot(rawPath: string): boolean {
+export function isSafeAbsoluteConfigRoot(
+  rawPath: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
   if (!rawPath || typeof rawPath !== 'string') return false;
   const trimmed = rawPath.trim();
-  if (!trimmed || trimmed.includes('\0') || trimmed.includes('\\')) return false;
-  if (!path.isAbsolute(trimmed)) return false;
-  const segments = trimmed.split('/');
+  if (!trimmed || trimmed.includes('\0')) return false;
+  // On Windows absolute paths legitimately contain backslashes; on POSIX keep
+  // rejecting them as a traversal-defence measure.
+  if (platform !== 'win32' && trimmed.includes('\\')) return false;
+  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+  if (!pathApi.isAbsolute(trimmed)) return false;
+  const segments = trimmed.split(/[\\/]+/);
   if (segments.some((seg) => seg === '..' || seg === '.')) return false;
   return true;
 }

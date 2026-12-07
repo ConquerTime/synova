@@ -63,6 +63,10 @@ test('update only replaces the runtime and leaves the KB untouched', async () =>
   });
   assert.equal(code, 0);
   assert.equal(fs.existsSync(path.join(home, 'runtime', '0.1.0', 'server.js')), true);
+  const active = JSON.parse(
+    fs.readFileSync(path.join(home, 'runtime', 'current.json'), 'utf8')
+  );
+  assert.equal(active.version, '0.1.0');
   assert.equal(hashTree(kb), before);
   assert.match(captured.text(), /知识库未做任何改动/);
 

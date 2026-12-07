@@ -34,7 +34,7 @@ npx synova-cli
 
 ```bash
 synova                     # 启动（--host 才对外开放；--no-open 不打开浏览器）
-synova update              # 只更新运行时，KB 零改动
+synova update              # 更新运行时并切换激活版本，KB 零改动
 synova sync                # 展示 AGENTS.md / skills 的 diff；--write 才应用
 synova doctor              # 检查 Node、KB、配置、运行时与端口
 ```

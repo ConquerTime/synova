@@ -27,6 +27,52 @@ export function getRuntimeDir(homeDir, version) {
   return path.join(getRuntimeRoot(homeDir), validateRuntimeVersion(version));
 }
 
+export function getActiveRuntimePath(homeDir) {
+  return path.join(getRuntimeRoot(homeDir), 'current.json');
+}
+
+export function readActiveRuntimeVersion(homeDir) {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(getActiveRuntimePath(homeDir), 'utf8'));
+  } catch {
+    return null;
+  }
+  if (typeof parsed?.version !== 'string' || !VERSION_RE.test(parsed.version)) {
+    return null;
+  }
+  return isRuntimeInstalled(getRuntimeDir(homeDir, parsed.version))
+    ? parsed.version
+    : null;
+}
+
+export function writeActiveRuntimeVersion(homeDir, version) {
+  const resolved = validateRuntimeVersion(version);
+  const runtimeRoot = getRuntimeRoot(homeDir);
+  fs.mkdirSync(runtimeRoot, { recursive: true });
+  const target = getActiveRuntimePath(homeDir);
+  const tmp = path.join(runtimeRoot, `.current.${process.pid}.${Date.now()}.tmp`);
+  try {
+    fs.writeFileSync(
+      tmp,
+      `${JSON.stringify(
+        { version: resolved, updatedAt: new Date().toISOString() },
+        null,
+        2
+      )}\n`,
+      'utf8'
+    );
+    fs.renameSync(tmp, target);
+  } finally {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // best effort cleanup
+    }
+  }
+  return { path: target, version: resolved };
+}
+
 export function isRuntimeInstalled(runtimeDir) {
   return (
     isDirectory(path.join(runtimeDir, '.next')) &&

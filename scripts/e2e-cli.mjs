@@ -264,6 +264,12 @@ async function main() {
   }
   const after = hashTree(kbDir);
   if (before !== after) throw new Error('update 改动了 KB');
+  const activeRuntime = JSON.parse(
+    fs.readFileSync(path.join(runtimeRoot, 'current.json'), 'utf8')
+  );
+  if (activeRuntime.version !== versions[0]) {
+    throw new Error(`激活版本指针未更新：${activeRuntime.version} !== ${versions[0]}`);
+  }
   const blockedAfterUpdate = blockedArtifacts(kbDir);
   if (blockedAfterUpdate.length > 0) {
     throw new Error(`update 后 KB 出现 App 产物：${blockedAfterUpdate.join(', ')}`);

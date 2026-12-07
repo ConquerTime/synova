@@ -26,7 +26,7 @@ synova doctor
 |---|---|
 | `synova init [dir]` | 生成 KB 四层骨架、`AGENTS.md` 与 `.agents/skills/`；默认不覆盖已有文件；默认执行 `git init`（`--no-git` 关闭） |
 | `synova` / `synova start` | 解析 KB、确保运行时、启动服务、默认打开浏览器 |
-| `synova update` | 只更新运行时，KB 零改动 |
+| `synova update` | 更新运行时并切换激活版本，KB 零改动 |
 | `synova sync` | 对比 `AGENTS.md` 与 skills，展示 diff；默认不写入 |
 | `synova doctor` | 检查 Node、KB、配置、运行时与端口 |
 
@@ -53,8 +53,10 @@ synova doctor
 - 运行时包名 `synova-runtime`，与 CLI 同版本发布，包含 Next.js standalone 产物（`.next/standalone` + `.next/static` + `public`）。
 - 下载通过 `npm pack` 完成，遵循用户 npm registry / 镜像配置，并校验 npm 返回的 integrity。
 - 安装目录为 `~/.synova/runtime/<version>/`，采用临时目录 + rename 的原子安装，带并发锁与失败清理。
+- `update` 成功后会原子写入 `~/.synova/runtime/current.json`；`start` 在未显式指定版本时优先使用该激活版本。
 - `SYNOVA_HOME` 可覆盖 `~/.synova`（测试或自定义安装位置）。
 - `SYNOVA_RUNTIME_TARBALL` 可指向本地运行时 tarball，用于尚未发布 npm 时的端到端验证。
+- 运行时下载使用 `npm pack`，因此也可通过 `npm_config_registry=http://127.0.0.1:<port>` 指向本地 mock registry 做黑盒测试。
 
 ## 开发
 

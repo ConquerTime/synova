@@ -15,6 +15,7 @@ import { getSynovaHome, resolveInputPath } from '../lib/paths.js';
 import {
   getRuntimeDir,
   isRuntimeInstalled,
+  readActiveRuntimeVersion,
   RUNTIME_PACKAGE_NAME,
   validateRuntimeVersion,
 } from '../lib/runtime.js';
@@ -55,12 +56,15 @@ export async function runStart(options, ctx = {}) {
   if (legacy) ui.warn(legacy);
 
   const homeDir = getSynovaHome(env);
-  const requestedVersion = validateRuntimeVersion(
-    options.runtimeVersion || env.SYNOVA_RUNTIME_VERSION || CLI_VERSION,
-    '运行时版本'
-  );
   const tarballOption = options.runtimeTarball || env.SYNOVA_RUNTIME_TARBALL;
   const tarball = tarballOption ? resolveInputPath(tarballOption, cwd) : null;
+  const explicitVersion = options.runtimeVersion || env.SYNOVA_RUNTIME_VERSION;
+  const activeVersion =
+    !explicitVersion && !tarball ? readActiveRuntimeVersion(homeDir) : null;
+  const requestedVersion = validateRuntimeVersion(
+    explicitVersion || activeVersion || CLI_VERSION,
+    '运行时版本'
+  );
 
   let installed;
   if (tarball) {
@@ -74,7 +78,11 @@ export async function runStart(options, ctx = {}) {
   } else {
     const targetDir = getRuntimeDir(homeDir, requestedVersion);
     if (isRuntimeInstalled(targetDir)) {
-      ui.info(`使用已安装运行时：${RUNTIME_PACKAGE_NAME}@${requestedVersion}`);
+      ui.info(
+        `使用已安装运行时：${RUNTIME_PACKAGE_NAME}@${requestedVersion}${
+          activeVersion ? '（激活版本）' : ''
+        }`
+      );
       installed = { version: requestedVersion, dir: targetDir, installed: false };
     } else {
       ui.info(`首次启动：从 npm registry 下载 ${RUNTIME_PACKAGE_NAME}@${requestedVersion} ...`);

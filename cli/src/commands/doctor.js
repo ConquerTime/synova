@@ -12,6 +12,7 @@ import {
   getRuntimeDir,
   isRuntimeInstalled,
   listInstalledRuntimeVersions,
+  readActiveRuntimeVersion,
   RUNTIME_PACKAGE_NAME,
 } from '../lib/runtime.js';
 import { ui as defaultUi } from '../lib/ui.js';
@@ -92,13 +93,18 @@ export async function runDoctor(options, ctx = {}) {
 
   const homeDir = getSynovaHome(env);
   const versions = listInstalledRuntimeVersions(homeDir);
-  const selected = getRuntimeDir(homeDir, CLI_VERSION);
+  const activeVersion = readActiveRuntimeVersion(homeDir);
+  const selectedVersion = activeVersion || CLI_VERSION;
+  const selected = getRuntimeDir(homeDir, selectedVersion);
   if (isRuntimeInstalled(selected)) {
-    ok('运行时', `${RUNTIME_PACKAGE_NAME}@${CLI_VERSION} -> ${selected}`);
+    ok(
+      '运行时',
+      `${RUNTIME_PACKAGE_NAME}@${selectedVersion}${activeVersion ? '（激活版本）' : ''} -> ${selected}`
+    );
   } else if (versions.length > 0) {
     warn(
       '运行时',
-      `已安装 ${versions.join(', ')}，但当前 CLI 版本 ${CLI_VERSION} 尚未安装；start 会自动下载`
+      `已安装 ${versions.join(', ')}，但当前使用的 ${selectedVersion} 尚未安装；start 会自动下载`
     );
   } else {
     warn('运行时', '尚未安装；首次 start 会从 npm registry 下载');
