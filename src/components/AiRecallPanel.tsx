@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useKb } from './KbProvider';
 import { formatClientError } from '@/lib/kb/ui-meta';
+import type { RevisionAiSnapshot } from '@/lib/kb/revision-queue/types';
 import type { KbDocDetail } from '@/lib/kb/types';
 
 type AiTab = 'feynman' | 'quiz' | 'interviewer';
@@ -34,7 +35,35 @@ const QUIZ_TYPE_LABEL: Record<QuizQuestion['type'], string> = {
   scenario: '场景追问',
 };
 
-export function AiRecallPanel({ doc }: { doc: KbDocDetail }) {
+type MessageLike = { role: string; parts: Array<{ type: string; text?: string }> };
+
+function messageText(message: MessageLike): string {
+  return message.parts
+    .filter((part) => part.type === 'text' && part.text)
+    .map((part) => part.text)
+    .join('\n')
+    .trim();
+}
+
+function previousUserText(messages: MessageLike[], index: number): string {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (messages[i].role === 'user') return messageText(messages[i]);
+  }
+  return '';
+}
+
+function shorten(text: string, max = 24): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  return clean.length > max ? `${clean.slice(0, max)}…` : clean;
+}
+
+export function AiRecallPanel({
+  doc,
+  onCaptureRevision,
+}: {
+  doc: KbDocDetail;
+  onCaptureRevision?: (snapshot: RevisionAiSnapshot, note: string) => void;
+}) {
   const { aiStatus, aiStatusError, refreshAiStatus, aiOverride, setSettingsOpen } =
     useKb();
   const [tab, setTab] = useState<AiTab>('feynman');
@@ -215,24 +244,40 @@ export function AiRecallPanel({ doc }: { doc: KbDocDetail }) {
                 key={q.id}
                 className="rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-3 text-xs"
               >
-                <div className="mb-1.5 flex items-center justify-between">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
                   <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-800">
                     Q{idx + 1} · {QUIZ_TYPE_LABEL[q.type]}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRevealedHints((prev) => {
-                        const n = new Set(prev);
-                        if (n.has(q.id)) n.delete(q.id);
-                        else n.add(q.id);
-                        return n;
-                      })
-                    }
-                    className="text-[11px] text-[var(--ink-secondary)] hover:text-blue-700"
-                  >
-                    {showHint ? '收起提示' : '查看提示'}
-                  </button>
+                  <span className="flex items-center gap-2">
+                    {onCaptureRevision ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onCaptureRevision(
+                            { question: q.question, critique: q.keyPoints.join('\n') },
+                            `沉淀快测题「${shorten(q.question)}」的疑点与补充`
+                          )
+                        }
+                        className="text-[11px] font-medium text-violet-700 hover:underline"
+                      >
+                        沉淀为修订项
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRevealedHints((prev) => {
+                          const n = new Set(prev);
+                          if (n.has(q.id)) n.delete(q.id);
+                          else n.add(q.id);
+                          return n;
+                        })
+                      }
+                      className="text-[11px] text-[var(--ink-secondary)] hover:text-blue-700"
+                    >
+                      {showHint ? '收起提示' : '查看提示'}
+                    </button>
+                  </span>
                 </div>
 
                 <p className="font-medium leading-relaxed text-[var(--ink-primary)] break-words">
@@ -313,7 +358,7 @@ export function AiRecallPanel({ doc }: { doc: KbDocDetail }) {
                 </button>
               </div>
             ) : (
-              messages.map((m) => (
+              messages.map((m, messageIndex) => (
                 <div
                   key={m.id}
                   className={`min-w-0 rounded-lg px-3 py-2 leading-relaxed break-words [overflow-wrap:anywhere] ${
@@ -334,6 +379,25 @@ export function AiRecallPanel({ doc }: { doc: KbDocDetail }) {
                       part.type === 'text' ? <span key={idx}>{part.text}</span> : null
                     )}
                   </div>
+                  {m.role === 'assistant' && onCaptureRevision ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const answer = messageText(m as unknown as MessageLike);
+                        const question = previousUserText(
+                          messages as unknown as MessageLike[],
+                          messageIndex
+                        );
+                        onCaptureRevision(
+                          { question, answer },
+                          `沉淀「${shorten(question || answer)}」的盲区与补充`
+                        );
+                      }}
+                      className="mt-1.5 text-[11px] font-medium text-violet-700 hover:underline"
+                    >
+                      沉淀为修订项
+                    </button>
+                  ) : null}
                 </div>
               ))
             )}

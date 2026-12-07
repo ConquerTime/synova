@@ -111,7 +111,7 @@ test('四层路径与锚点护栏：sources 提炼语义、HTML 整篇、self �
 });
 
 test('完整状态机流转与非法跳转拒绝', () => {
-  let queue = queueCore.emptyQueue();
+  let queue: any = queueCore.emptyQueue();
   const created = queueCore.addRevisionItem(queue, baseInput(), new Date('2026-01-01T00:00:00Z'));
   queue = created.queue;
   const id = created.item.id;
@@ -173,7 +173,7 @@ test('完整状态机流转与非法跳转拒绝', () => {
 });
 
 test('健康台账去重键只压制重复异常，普通捕获允许同文档多条并存', () => {
-  let queue = queueCore.emptyQueue();
+  let queue: any = queueCore.emptyQueue();
   const first = queueCore.addRevisionItem(
     queue,
     baseInput({ channel: 'health-ledger', dedupeKey: 'broken:wiki/topic/note:../missing.md' })
@@ -206,7 +206,7 @@ test('健康台账去重键只压制重复异常，普通捕获允许同文档�
 
 test('已关闭项按 30 天 / 100 条裁剪，并支持手动清空', () => {
   const now = new Date('2026-03-01T00:00:00Z');
-  const queue = queueCore.emptyQueue(now);
+  const queue: any = queueCore.emptyQueue(now);
   const open = queueCore.addRevisionItem(queue, baseInput({ note: '活跃项' }), now);
   queueCore.transitionRevisionItem(queue, open.item.id, 'ask', { question: '？' }, now);
 

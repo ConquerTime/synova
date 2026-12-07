@@ -6,6 +6,12 @@ import { setReadingRouteKbRoot } from '@/lib/kb/reading-route';
 import { getRouteProgressStore } from '@/lib/kb/route-progress-store';
 import type { KbSettingsPayload, KbSettingsRequest, KbSettingsResponse } from '@/lib/kb/kb-settings-types';
 import type {
+  RevisionCreateInput,
+  RevisionItemView,
+  RevisionQueueResponse,
+  RevisionTransitionInput,
+} from '@/lib/kb/revision-queue/types';
+import type {
   AiRuntimeOverride,
   AiStatusPayload,
   DocStatus,
@@ -46,6 +52,23 @@ interface KbContextValue {
     relPath: string,
     options?: { reveal?: boolean; mode?: LocalOpenMode } | boolean
   ) => Promise<void>;
+  revisionQueue: RevisionQueueResponse | null;
+  revisionQueueLoading: boolean;
+  revisionQueueError: string;
+  refreshRevisionQueue: () => Promise<void>;
+  createRevisionItem: (
+    input: RevisionCreateInput
+  ) => Promise<{ item: RevisionItemView; deduped: boolean }>;
+  transitionRevision: (
+    id: string,
+    transition: RevisionTransitionInput
+  ) => Promise<RevisionItemView>;
+  clearClosedRevisions: () => Promise<number>;
+  copyHandoffPrompt: (ids?: string[], status?: 'open' | 'active') => Promise<string>;
+  queueDrawerOpen: boolean;
+  queueDrawerFilter: { relPath?: string; itemId?: string } | null;
+  openQueueDrawer: (filter?: { relPath?: string; itemId?: string }) => void;
+  closeQueueDrawer: () => void;
 }
 
 const KbContext = createContext<KbContextValue | null>(null);
@@ -64,6 +87,14 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [kbSettings, setKbSettings] = useState<KbSettingsPayload | null>(null);
   const [kbSettingsError, setKbSettingsError] = useState('');
+  const [revisionQueue, setRevisionQueue] = useState<RevisionQueueResponse | null>(null);
+  const [revisionQueueLoading, setRevisionQueueLoading] = useState(true);
+  const [revisionQueueError, setRevisionQueueError] = useState('');
+  const [queueDrawerOpen, setQueueDrawerOpen] = useState(false);
+  const [queueDrawerFilter, setQueueDrawerFilter] = useState<{
+    relPath?: string;
+    itemId?: string;
+  } | null>(null);
 
   const flashNotice = useCallback((msg: string) => {
     setSyncNotice(msg);
@@ -91,6 +122,110 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
       } finally {
         setLoading(false);
       }
+    },
+    [flashNotice]
+  );
+
+  const refreshRevisionQueue = useCallback(async () => {
+    try {
+      const res = await fetch('/api/revision-queue?includeClosed=1', { cache: 'no-store' });
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        const raw = await res.text().catch(() => '');
+        throw new Error(raw || `HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as RevisionQueueResponse;
+      setRevisionQueue(data);
+      setRevisionQueueError('');
+    } catch (err) {
+      setRevisionQueueError(formatClientError(err));
+    } finally {
+      setRevisionQueueLoading(false);
+    }
+  }, []);
+
+  const openQueueDrawer = useCallback((filter?: { relPath?: string; itemId?: string }) => {
+    setQueueDrawerFilter(filter ?? null);
+    setQueueDrawerOpen(true);
+  }, []);
+
+  const closeQueueDrawer = useCallback(() => {
+    setQueueDrawerOpen(false);
+  }, []);
+
+  const createRevisionItem = useCallback(
+    async (input: RevisionCreateInput) => {
+      const res = await fetch('/api/revision-queue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        item?: RevisionItemView;
+        deduped?: boolean;
+        message?: string;
+      };
+      if (!res.ok || !data.item) {
+        throw new Error(data.message || `创建修订项失败（HTTP ${res.status}）`);
+      }
+      await refreshRevisionQueue();
+      return { item: data.item, deduped: Boolean(data.deduped) };
+    },
+    [refreshRevisionQueue]
+  );
+
+  const transitionRevision = useCallback(
+    async (id: string, transition: RevisionTransitionInput) => {
+      const res = await fetch(`/api/revision-queue/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(transition),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        item?: RevisionItemView;
+        message?: string;
+      };
+      if (!res.ok || !data.item) {
+        throw new Error(data.message || `更新修订项失败（HTTP ${res.status}）`);
+      }
+      await refreshRevisionQueue();
+      return data.item;
+    },
+    [refreshRevisionQueue]
+  );
+
+  const clearClosedRevisions = useCallback(async () => {
+    const res = await fetch('/api/revision-queue/clear-closed', { method: 'POST' });
+    const data = (await res.json().catch(() => ({}))) as { removed?: number; message?: string };
+    if (!res.ok) {
+      throw new Error(data.message || `清空已关闭修订项失败（HTTP ${res.status}）`);
+    }
+    await refreshRevisionQueue();
+    return data.removed ?? 0;
+  }, [refreshRevisionQueue]);
+
+  const copyHandoffPrompt = useCallback(
+    async (ids?: string[], status: 'open' | 'active' = 'open') => {
+      const res = await fetch('/api/revision-queue/prompt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(ids && ids.length > 0 ? { ids } : { status }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        prompt?: string;
+        message?: string;
+        count?: number;
+      };
+      if (!res.ok || typeof data.prompt !== 'string') {
+        throw new Error(data.message || `生成交接 Prompt 失败（HTTP ${res.status}）`);
+      }
+      try {
+        await navigator.clipboard.writeText(data.prompt);
+        flashNotice(`已复制 ${data.count ?? 0} 条修订项的交接 Prompt`);
+      } catch {
+        flashNotice('交接 Prompt 已生成，但剪贴板不可用');
+      }
+      return data.prompt;
     },
     [flashNotice]
   );
@@ -172,7 +307,8 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
     void refreshCorpus();
     void refreshAiStatus();
     void refreshKbSettings();
-  }, [refreshCorpus, refreshAiStatus, refreshKbSettings]);
+    void refreshRevisionQueue();
+  }, [refreshCorpus, refreshAiStatus, refreshKbSettings, refreshRevisionQueue]);
 
   const setAiOverride = useCallback((next: AiRuntimeOverride) => {
     setAiOverrideState(next);
@@ -204,6 +340,10 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
           setSseConnected(true);
         } else if (msg.type === 'kb-updated') {
           void refreshCorpus(`已同步更新：${msg.file ?? 'Markdown'}`);
+        } else if (msg.type === 'queue-updated') {
+          // Queue changes refresh only the local queue state; the Markdown index
+          // and corpus must not rebuild for a sidecar file.
+          void refreshRevisionQueue();
         } else if (msg.type === 'kb-switched') {
           window.location.assign('/');
         }
@@ -215,7 +355,7 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
       es.close();
       setSseConnected(false);
     };
-  }, [refreshCorpus]);
+  }, [refreshCorpus, refreshRevisionQueue]);
 
   // Global Cmd/Ctrl+K shortcut for instant search
   useEffect(() => {
@@ -316,6 +456,18 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
         rateDoc,
         setDocStatus,
         openLocalFile,
+        revisionQueue,
+        revisionQueueLoading,
+        revisionQueueError,
+        refreshRevisionQueue,
+        createRevisionItem,
+        transitionRevision,
+        clearClosedRevisions,
+        copyHandoffPrompt,
+        queueDrawerOpen,
+        queueDrawerFilter,
+        openQueueDrawer,
+        closeQueueDrawer,
       }}
     >
       {children}

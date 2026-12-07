@@ -17,6 +17,8 @@ import {
   Minimize2,
   Network,
   FileCheck2,
+  ListChecks,
+  MessageSquarePlus,
 } from 'lucide-react';
 import { useKb } from './KbProvider';
 import { DocReaderBody } from './doc/DocReaderBody';
@@ -42,6 +44,13 @@ import { useRouteProgress } from './doc/useRouteProgress';
 import { ContextDrawer } from './ContextDrawer';
 import { AiRecallPanel } from './AiRecallPanel';
 import { FormatCheckModal } from './FormatCheckModal';
+import { RevisionCaptureDialog } from './revision/RevisionCaptureDialog';
+import { countActiveItemsForDoc } from '@/lib/kb/revision-queue/drawer';
+import {
+  normalizeAnchorMatchText,
+  resolveAnchorLocation,
+} from '@/lib/kb/revision-queue/anchors';
+import type { RevisionAiSnapshot, RevisionAnchor } from '@/lib/kb/revision-queue/types';
 import {
   computeFloatingOutlineBottomOffset,
   DOC_OUTLINE_NARROW_MEDIA_QUERY,
@@ -79,6 +88,61 @@ type RightPanel = 'context' | 'ai';
  */
 let rememberedFloatingOutlineOpen = false;
 
+function findNearestHeading(root: Element, node: Node | null): HTMLElement | null {
+  const headings = Array.from(root.querySelectorAll<HTMLElement>('h2'));
+  let current: HTMLElement | null = null;
+  for (const heading of headings) {
+    const position = heading.compareDocumentPosition(node ?? heading);
+    if (position & Node.DOCUMENT_POSITION_FOLLOWING) current = heading;
+  }
+  return current;
+}
+
+/** H2s carry an inline capture button; strip it before storing/compare heading text. */
+function headingLabel(heading: HTMLElement): string {
+  const clone = heading.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll('button').forEach((button) => button.remove());
+  return clone.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+}
+
+function findQuoteRange(root: Element, quote: string): Range | null {
+  const normalizedQuote = normalizeAnchorMatchText(quote);
+  if (!normalizedQuote) return null;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    const value = node.nodeValue ?? '';
+    const exact = value.indexOf(quote);
+    if (exact >= 0) {
+      const range = document.createRange();
+      range.setStart(node, exact);
+      range.setEnd(node, exact + quote.length);
+      return range;
+    }
+    if (normalizeAnchorMatchText(value) === normalizedQuote) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range;
+    }
+    node = walker.nextNode();
+  }
+  return null;
+}
+
+function highlightRevisionRange(range: Range): void {
+  const win = window as unknown as {
+    Highlight?: new (range: Range) => unknown;
+    CSS?: { highlights?: Map<string, unknown> };
+  };
+  if (!win.Highlight || !win.CSS?.highlights) return;
+  win.CSS.highlights.set('revision-anchor', new win.Highlight(range));
+}
+
+function clearRevisionHighlight(): void {
+  const win = window as unknown as { CSS?: { highlights?: Map<string, unknown> } };
+  win.CSS?.highlights?.delete('revision-anchor');
+}
+
 export function DocReaderView({ docId }: { docId: string }) {
   const {
     corpus,
@@ -88,6 +152,9 @@ export function DocReaderView({ docId }: { docId: string }) {
     openMode,
     setOpenMode,
     refreshCorpus,
+    revisionQueue,
+    createRevisionItem,
+    openQueueDrawer,
   } = useKb();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -234,6 +301,20 @@ export function DocReaderView({ docId }: { docId: string }) {
   const [ratingBusy, setRatingBusy] = useState(false);
   const [ratingNotice, setRatingNotice] = useState('');
   const [formatCheckOpen, setFormatCheckOpen] = useState(false);
+  const [captureDraft, setCaptureDraft] = useState<{
+    anchor: RevisionAnchor;
+    defaultNote?: string;
+    aiSnapshot?: RevisionAiSnapshot | null;
+    title?: string;
+  } | null>(null);
+  const [selectionBar, setSelectionBar] = useState<{
+    top: number;
+    left: number;
+    anchor: RevisionAnchor;
+  } | null>(null);
+  const [anchorNotice, setAnchorNotice] = useState('');
+  const revisionParam = searchParams.get('revision');
+  const handledRevisionRef = useRef<string | null>(null);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [isNarrow, setIsNarrow] = useState(false);
@@ -453,6 +534,143 @@ export function DocReaderView({ docId }: { docId: string }) {
     [corpus]
   );
 
+  // Markdown selection → floating capture bar (HTML previews are whole-doc only).
+  useEffect(() => {
+    if (!data || isHtml || effectiveMode !== 'read') {
+      setSelectionBar(null);
+      return;
+    }
+    const handleSelection = () => {
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+        setSelectionBar(null);
+        return;
+      }
+      const quote = selection.toString().trim();
+      if (quote.length < 2 || quote.length > 1000) {
+        setSelectionBar(null);
+        return;
+      }
+      const range = selection.getRangeAt(0);
+      const prose = articleRef.current?.querySelector('.md-prose');
+      if (!prose || !prose.contains(range.commonAncestorContainer)) {
+        setSelectionBar(null);
+        return;
+      }
+      const heading = findNearestHeading(prose, range.startContainer);
+      const rect = range.getBoundingClientRect();
+      const left = Math.min(
+        Math.max(12, window.innerWidth - 160),
+        Math.max(12, rect.left + rect.width / 2 - 60)
+      );
+      const top = Math.max(12, Math.min(window.innerHeight - 60, rect.top - 44));
+      const headingText = heading ? headingLabel(heading) : '';
+      setSelectionBar({
+        top,
+        left,
+        anchor: {
+          kind: 'selection',
+          quote,
+          ...(headingText ? { heading: headingText } : {}),
+          ...(heading?.id ? { headingId: heading.id } : {}),
+        },
+      });
+    };
+    document.addEventListener('mouseup', handleSelection);
+    document.addEventListener('keyup', handleSelection);
+    return () => {
+      document.removeEventListener('mouseup', handleSelection);
+      document.removeEventListener('keyup', handleSelection);
+    };
+  }, [data, isHtml, effectiveMode]);
+
+  useEffect(() => {
+    handledRevisionRef.current = null;
+    setAnchorNotice('');
+    setSelectionBar(null);
+    clearRevisionHighlight();
+  }, [docId]);
+
+  // Follow a drawer anchor deep link (?revision=<id>) after the doc and queue load.
+  useEffect(() => {
+    if (!revisionParam || !data) return;
+    if (handledRevisionRef.current === revisionParam) return;
+    const item = revisionQueue?.items.find((candidate) => candidate.id === revisionParam);
+    if (!item) return;
+    handledRevisionRef.current = revisionParam;
+    if (item.relPath !== data.doc.relPath) return;
+
+    if (isHtml) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setAnchorNotice('已定位到 HTML 资料顶部：HTML 原始资料仅支持整篇捕获与定位。');
+      return;
+    }
+
+    const prose = articleRef.current?.querySelector('.md-prose');
+    if (!prose) return;
+    const headings = Array.from(prose.querySelectorAll<HTMLElement>('h2, h3')).map((heading) => ({
+      id: heading.id,
+      text: headingLabel(heading),
+    }));
+    const plainText = (prose as HTMLElement).innerText ?? prose.textContent ?? '';
+    const resolution = resolveAnchorLocation(item.anchor, headings, plainText);
+
+    let target: HTMLElement | null = null;
+    if (resolution.mode === 'selection' && item.anchor.quote) {
+      const range = findQuoteRange(prose, item.anchor.quote);
+      if (range) {
+        highlightRevisionRange(range);
+        target = range.startContainer.parentElement;
+      }
+    }
+    if (!target && resolution.headingId) {
+      target = document.getElementById(resolution.headingId);
+    }
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    if (resolution.drifted) {
+      setAnchorNotice(
+        resolution.mode === 'section'
+          ? '原位置已变动，已定位到所属小节。'
+          : '原位置已变动，已定位到文档顶部。'
+      );
+    } else {
+      setAnchorNotice('');
+    }
+  }, [revisionParam, data, revisionQueue, isHtml]);
+
+  const handleCaptureSection = useCallback((heading: string, headingId?: string) => {
+    setCaptureDraft({
+      anchor: { kind: 'section', heading, ...(headingId ? { headingId } : {}) },
+      title: `小节「${heading}」`,
+    });
+  }, []);
+
+  const handleAiCapture = useCallback(
+    async (snapshot: RevisionAiSnapshot, note: string) => {
+      const targetDoc = data?.doc;
+      if (!targetDoc) return;
+      try {
+        const result = await createRevisionItem({
+          channel: 'ai-recall',
+          relPath: targetDoc.relPath,
+          anchor: { kind: 'document' },
+          note,
+          aiSnapshot: snapshot,
+        });
+        setAnchorNotice(result.deduped ? '该修订项已在队列中' : '已沉淀为修订项');
+        openQueueDrawer({ relPath: targetDoc.relPath });
+        window.setTimeout(() => setAnchorNotice(''), 3000);
+      } catch (err) {
+        setAnchorNotice(err instanceof Error ? err.message : '沉淀修订项失败');
+      }
+    },
+    [data, createRevisionItem, openQueueDrawer]
+  );
+
   if (loading && !data) {
     return (
       <div className="p-8 text-sm text-[var(--ink-secondary)]">
@@ -480,6 +698,7 @@ export function DocReaderView({ docId }: { docId: string }) {
   }
 
   const { doc, neighbors, brokenLinks, reviewRecord } = data;
+  const activeRevisionCount = countActiveItemsForDoc(revisionQueue?.items ?? [], doc.relPath);
   const layerMeta = LAYER_META[doc.layer];
   const mastery = reviewRecord?.mastery ?? 'untested';
   const masteryMeta = MASTERY_META[mastery];
@@ -721,6 +940,33 @@ export function DocReaderView({ docId }: { docId: string }) {
                 </button>
               )}
 
+              {activeRevisionCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => openQueueDrawer({ relPath: doc.relPath })}
+                  title="打开修订队列并只看本篇"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 transition hover:bg-amber-100"
+                >
+                  <ListChecks className="h-3.5 w-3.5" />
+                  <span>本篇 {activeRevisionCount} 条</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  setCaptureDraft({
+                    anchor: { kind: 'document' },
+                    title: isHtml ? '整篇 HTML 资料' : '整篇文档',
+                  })
+                }
+                title={isHtml ? 'HTML 原始资料仅支持整篇捕获，不修改原文' : '为整篇文档记录修订项'}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs font-medium text-violet-800 transition hover:bg-violet-100"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5" />
+                <span>记录修订项</span>
+              </button>
+
               {!isHtml && (
                 <button
                   type="button"
@@ -736,6 +982,19 @@ export function DocReaderView({ docId }: { docId: string }) {
           </div>
         </div>
       </header>
+
+      {anchorNotice ? (
+        <div className="flex items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-6 py-2 text-xs text-amber-900">
+          <span>{anchorNotice}</span>
+          <button
+            type="button"
+            onClick={() => setAnchorNotice('')}
+            className="shrink-0 rounded border border-amber-300 bg-white px-2 py-0.5 text-[11px] hover:bg-amber-100"
+          >
+            知道了
+          </button>
+        </div>
+      ) : null}
 
       {!fullscreenActive && activeRoute && (
         <DocRouteBar
@@ -800,6 +1059,7 @@ export function DocReaderView({ docId }: { docId: string }) {
               mode={effectiveMode}
               existingDocIds={existingDocIds}
               onNavigateDoc={handleNavigateDoc}
+              onCaptureSection={handleCaptureSection}
               fullscreen={fullscreenActive}
             />
           )}
@@ -853,7 +1113,7 @@ export function DocReaderView({ docId }: { docId: string }) {
                 onNavigateDoc={handleNavigateDoc}
               />
             ) : (
-              <AiRecallPanel doc={doc} />
+              <AiRecallPanel doc={doc} onCaptureRevision={handleAiCapture} />
             )}
           </div>
         </aside>
@@ -927,6 +1187,40 @@ export function DocReaderView({ docId }: { docId: string }) {
           }}
         />
       )}
+
+      {/* 选区浮条：Markdown 正文划词后 3 秒内记录修订项 */}
+      {selectionBar ? (
+        <div
+          className="fixed z-40"
+          style={{ top: selectionBar.top, left: selectionBar.left }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setCaptureDraft({
+                anchor: selectionBar.anchor,
+                title: '正文选区',
+              });
+              setSelectionBar(null);
+              window.getSelection()?.removeAllRanges();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-blue-800 shadow-lg hover:bg-blue-50"
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5" />
+            记录修订项
+          </button>
+        </div>
+      ) : null}
+
+      <RevisionCaptureDialog
+        open={Boolean(captureDraft)}
+        doc={doc}
+        anchor={captureDraft?.anchor ?? { kind: 'document' }}
+        defaultNote={captureDraft?.defaultNote}
+        aiSnapshot={captureDraft?.aiSnapshot ?? null}
+        title={captureDraft?.title}
+        onClose={() => setCaptureDraft(null)}
+      />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
 import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import { Link2Off } from 'lucide-react';
@@ -41,16 +41,28 @@ function resolveClientRelativeDocId(fromRelPath: string, rawHref: string): strin
   return normalized.replace(/\.md$/i, '');
 }
 
+function flattenText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(flattenText).join('');
+  if (node && typeof node === 'object' && 'props' in node) {
+    const props = (node as { props?: { children?: ReactNode } }).props;
+    return flattenText(props?.children);
+  }
+  return '';
+}
+
 export const MarkdownRenderer = memo(function MarkdownRenderer({
   markdown,
   currentRelPath,
   existingDocIds,
   onNavigateDoc,
+  onCaptureSection,
 }: {
   markdown: string;
   currentRelPath: string;
   existingDocIds: Set<string>;
   onNavigateDoc?: (docId: string) => void;
+  onCaptureSection?: (heading: string, headingId?: string) => void;
 }) {
   return (
     <div className="md-prose">
@@ -58,6 +70,30 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}
         components={{
+          h2({ node, children, ...props }) {
+            const rawId = node?.properties?.id;
+            const headingId = typeof rawId === 'string' ? rawId : undefined;
+            const headingText = flattenText(children).trim();
+            return (
+              <h2 {...props} id={headingId} className="group/md-h2">
+                {children}
+                {onCaptureSection ? (
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      onCaptureSection(headingText, headingId);
+                    }}
+                    title="为这个小节记录修订项"
+                    className="ml-2 inline-flex translate-y-[-1px] items-center rounded border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 align-middle text-[10px] font-normal text-[var(--ink-secondary)] opacity-0 transition hover:bg-[var(--bg-tint)] focus:opacity-100 group-hover/md-h2:opacity-100"
+                  >
+                    记录修订项
+                  </button>
+                ) : null}
+              </h2>
+            );
+          },
           a({ href, children }) {
             const raw = href ?? '';
             if (/^(https?:|mailto:|tel:)/i.test(raw)) {
