@@ -570,15 +570,17 @@ export function RevisionQueueDrawer() {
                       >
                         {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                         {meta.label}
-                        <span className="font-normal text-[var(--ink-secondary)]">{groupItems.length}</span>
+                        <span className="font-normal text-[var(--ink-secondary)]">
+                          {relPathFilter
+                            ? `${groupItems.length} 篇内 / 全库 ${globalClosedCount}`
+                            : groupItems.length}
+                        </span>
                       </button>
                     ) : (
                       <span className="text-xs font-semibold text-[var(--ink-primary)]">
                         {meta.label}
                         <span className="ml-1 font-normal text-[var(--ink-secondary)]">
-                          {isClosedGroup && relPathFilter
-                            ? `${groupItems.length} 篇内 / 全库 ${globalClosedCount}`
-                            : groupItems.length}
+                          {groupItems.length}
                         </span>
                       </span>
                     )}
