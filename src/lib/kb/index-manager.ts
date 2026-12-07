@@ -4,6 +4,7 @@ import chokidar, { type FSWatcher } from 'chokidar';
 import MiniSearch from 'minisearch';
 import { parseHtmlDoc, parseMarkdownDoc, MAX_HTML_BYTES, stripMarkdownFormatting, toPosixPath } from './parser';
 import { ReviewStore } from './review-store';
+import { buildWeakSpotSummary } from './weak-spots';
 import { resolveKbRoot } from './kb-root-resolver';
 import type {
   BrokenLink,
@@ -467,9 +468,19 @@ export class KbIndexManager {
       .slice(0, 6)
       .map((d) => d.id);
 
+    const coreDocs = Array.from(this.docsById.values()).filter(
+      (doc) => doc.kind === 'md'
+    );
+    const weakSpots = buildWeakSpotSummary(coreDocs, reviewState.docs);
+    const activeWeakSpotDocIds = new Set(
+      weakSpots.spots.map((spot) => spot.docId)
+    );
+
     const dueIds = this.reviewStore.getDueDocIds(
       knowledgeDocs.map((d) => d.id),
-      reviewState
+      reviewState,
+      new Date(),
+      { activeWeakSpotDocIds }
     );
 
     return {
@@ -491,6 +502,7 @@ export class KbIndexManager {
       dueIds,
       recentIds,
       routes: this.routes,
+      weakSpots,
     };
   }
 

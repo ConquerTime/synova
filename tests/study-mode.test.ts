@@ -10,7 +10,15 @@ import {
 const PLAIN_DOC = { mermaidBlocks: [], oralSegments: [] };
 const RICH_DOC = {
   mermaidBlocks: [
-    { id: 'mermaid-1', heading: '架构', code: 'graph TD; A-->B;' },
+    {
+      id: 'mermaid-1',
+      heading: '架构',
+      code: 'graph TD; A-->B;',
+      parentH2AnchorId: '架构',
+      localIndex: 0,
+      fingerprint: '0a1b2c3d',
+      weakSpotKey: 'mermaid:架构:0',
+    },
   ],
   oralSegments: [
     {
