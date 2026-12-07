@@ -1,0 +1,648 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+/**
+ * 修订队列共享核心契约。
+ *
+ * Companion App 后端与 `synova` CLI 都从这里读取/写入同一份 `.kb/revision-queue.json`：
+ * 数据模型、状态机、四层路径护栏、已关闭项留存裁剪、原子写与交接 Prompt 渲染
+ * 必须保持单点定义，避免两端行为漂移。
+ */
+
+export const QUEUE_VERSION = 1;
+export const QUEUE_DIR_REL = '.kb';
+export const QUEUE_FILE_REL = '.kb/revision-queue.json';
+export const CLOSED_RETENTION_DAYS = 30;
+export const CLOSED_RETENTION_LIMIT = 100;
+
+export const CORE_LAYERS = ['sources', 'wiki', 'self', 'spaces'];
+export const REVISION_STATUSES = ['open', 'needs-info', 'applied', 'resolved', 'dismissed'];
+export const ACTIVE_STATUSES = ['open', 'needs-info', 'applied'];
+export const CLOSED_STATUSES = ['resolved', 'dismissed'];
+export const REVISION_CHANNELS = ['doc-reader', 'ai-recall', 'health-ledger', 'cli', 'manual'];
+export const INTENT_CHIPS = ['deepen', 'verify', 'distill-wiki', 'fix-link'];
+export const ANCHOR_KINDS = ['document', 'section', 'selection'];
+
+export const STATUS_LABELS = {
+  open: '待处理',
+  'needs-info': '待补充',
+  applied: '待验收',
+  resolved: '已验收',
+  dismissed: '已忽略',
+};
+
+export const CHANNEL_LABELS = {
+  'doc-reader': '文档阅读',
+  'ai-recall': 'AI 抽测',
+  'health-ledger': '健康台账',
+  cli: '终端新增',
+  manual: '手动新增',
+};
+
+export const INTENT_LABELS = {
+  deepen: '补充深化',
+  verify: '修正核实',
+  'distill-wiki': '提炼进 wiki',
+  'fix-link': '修复链接',
+};
+
+/** Transition table keeps illegal jumps out of both the App and the CLI. */
+const TRANSITIONS = {
+  ask: { from: ['open'], to: 'needs-info', requires: 'question', history: 'agent-question' },
+  reply: { from: ['needs-info'], to: 'open', requires: 'reply', history: 'user-reply' },
+  apply: { from: ['open'], to: 'applied', requires: 'summary', history: 'applied' },
+  accept: { from: ['applied', 'open'], to: 'resolved', history: 'accepted' },
+  reject: { from: ['applied'], to: 'open', requires: 'comment', history: 'rejected' },
+  dismiss: { from: ['open', 'needs-info', 'applied'], to: 'dismissed', history: 'dismissed' },
+  restore: { from: ['resolved', 'dismissed'], to: 'open', history: 'restored' },
+  'manual-close': { from: ['open'], to: 'resolved', history: 'manual-close' },
+};
+
+export class RevisionQueueError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = 'RevisionQueueError';
+    this.code = code;
+  }
+}
+
+function fail(code, message) {
+  throw new RevisionQueueError(code, message);
+}
+
+function nowIso(now) {
+  return (now instanceof Date ? now : new Date(now ?? Date.now())).toISOString();
+}
+
+function cleanText(value, maxLength) {
+  if (typeof value !== 'string') return '';
+  return value.trim().slice(0, maxLength);
+}
+
+function truncate(value, maxLength) {
+  const text = String(value ?? '').trim();
+  return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
+}
+
+export function emptyQueue(now = new Date()) {
+  return {
+    version: QUEUE_VERSION,
+    updatedAt: nowIso(now),
+    items: [],
+  };
+}
+
+export function queueFilePath(kbRoot) {
+  return path.join(kbRoot, ...QUEUE_FILE_REL.split('/'));
+}
+
+/** Returns the four-layer name for a normalized path, or null for non-core paths. */
+export function layerForPath(relPath) {
+  if (typeof relPath !== 'string') return null;
+  const first = relPath.replace(/\\/g, '/').split('/')[0];
+  return CORE_LAYERS.includes(first) ? first : null;
+}
+
+export function docKindForPath(relPath) {
+  return /\.html?$/i.test(relPath) ? 'html' : 'md';
+}
+
+export function docIdFromRelPath(relPath) {
+  return String(relPath).replace(/\.md$/i, '');
+}
+
+/**
+ * Normalizes a KB-relative document path and rejects absolute paths, traversal,
+ * `studio/`, and anything outside the four core layers.
+ */
+export function normalizeKbRelPath(input) {
+  if (typeof input !== 'string') {
+    fail('invalid-path', '文档路径必须是字符串');
+  }
+  const raw = input.trim().replace(/\\/g, '/');
+  if (!raw) fail('invalid-path', '文档路径不能为空');
+  if (raw.startsWith('/') || /^[a-zA-Z]:\//.test(raw)) {
+    fail('invalid-path', '文档路径必须是知识库内的相对路径');
+  }
+  const segments = raw.split('/');
+  if (segments.some((segment) => !segment || segment === '.' || segment === '..')) {
+    fail('invalid-path', '文档路径不能包含空段、`.` 或 `..`');
+  }
+  const layer = segments[0];
+  if (layer === 'studio') {
+    fail('invalid-path', 'studio/ 创作层在第一版保持隔离，不接入修订队列');
+  }
+  if (!CORE_LAYERS.includes(layer)) {
+    fail('invalid-path', '仅支持 sources/ wiki/ self/ spaces/ 四层内的文档路径');
+  }
+  if (!/\.(md|html?)$/i.test(raw)) {
+    fail('invalid-path', '修订项只能绑定 .md 文档；sources/ 下可额外绑定 .html/.htm');
+  }
+  if (/\.html?$/i.test(raw) && layer !== 'sources') {
+    fail('invalid-path', '只有 sources/ 允许 .html/.htm 原始资料');
+  }
+  return segments.join('/');
+}
+
+/** Validates a wiki target path used by sources/ digest revisions. */
+export function normalizeWikiTargetPath(input) {
+  if (typeof input !== 'string' || !input.trim()) {
+    fail('invalid-target', '目标 wiki 路径不能为空');
+  }
+  let normalized;
+  try {
+    normalized = normalizeKbRelPath(input);
+  } catch (err) {
+    if (err instanceof RevisionQueueError) {
+      fail('invalid-target', err.message);
+    }
+    throw err;
+  }
+  if (!normalized.startsWith('wiki/') || !/\.md$/i.test(normalized)) {
+    fail('invalid-target', '目标路径必须是 wiki/ 下的 .md 文档');
+  }
+  return normalized;
+}
+
+function normalizeAnchor(input, docKind) {
+  const anchor = input && typeof input === 'object' ? input : { kind: 'document' };
+  const kind = ANCHOR_KINDS.includes(anchor.kind) ? anchor.kind : 'document';
+  if (docKind === 'html' && kind !== 'document') {
+    fail('invalid-anchor', 'sources/ 下的 .html/.htm 仅支持整篇文档级锚点');
+  }
+  if (kind === 'document') {
+    return { kind: 'document' };
+  }
+  if (kind === 'section') {
+    const heading = cleanText(anchor.heading, 300);
+    if (!heading) fail('invalid-anchor', '小节级锚点必须包含小节标题');
+    const headingId = cleanText(anchor.headingId, 200);
+    return { kind: 'section', heading, ...(headingId ? { headingId } : {}) };
+  }
+  const quote = cleanText(anchor.quote, 2000);
+  if (!quote) fail('invalid-anchor', '选区级锚点必须包含原文摘录');
+  const heading = cleanText(anchor.heading, 300);
+  const headingId = cleanText(anchor.headingId, 200);
+  const contextBefore = cleanText(anchor.contextBefore, 400);
+  const contextAfter = cleanText(anchor.contextAfter, 400);
+  return {
+    kind: 'selection',
+    quote,
+    ...(heading ? { heading } : {}),
+    ...(headingId ? { headingId } : {}),
+    ...(contextBefore ? { contextBefore } : {}),
+    ...(contextAfter ? { contextAfter } : {}),
+  };
+}
+
+function normalizeAiSnapshot(input) {
+  if (!input || typeof input !== 'object') return null;
+  const snapshot = {};
+  const question = cleanText(input.question, 8000);
+  const answer = cleanText(input.answer, 8000);
+  const critique = cleanText(input.critique, 8000);
+  if (question) snapshot.question = question;
+  if (answer) snapshot.answer = answer;
+  if (critique) snapshot.critique = critique;
+  return Object.keys(snapshot).length > 0 ? snapshot : null;
+}
+
+/**
+ * Validates and normalizes create input. Returned object has no id/status yet;
+ * `createRevisionItem` adds those.
+ */
+export function validateRevisionInput(input) {
+  if (!input || typeof input !== 'object') {
+    fail('invalid-input', '修订项参数必须是对象');
+  }
+  const relPath = normalizeKbRelPath(input.relPath);
+  const layer = layerForPath(relPath);
+  const docKind = docKindForPath(relPath);
+  const channel = REVISION_CHANNELS.includes(input.channel) ? input.channel : 'manual';
+  const note = cleanText(input.note, 4000);
+  if (!note) fail('note-required', '请填写一句话修订备注');
+
+  let intent = null;
+  if (input.intent !== undefined && input.intent !== null && input.intent !== '') {
+    if (!INTENT_CHIPS.includes(input.intent)) {
+      fail('invalid-intent', `未知的快捷意图：${input.intent}`);
+    }
+    intent = input.intent;
+  }
+
+  let targetPath = null;
+  if (input.targetPath !== undefined && input.targetPath !== null && String(input.targetPath).trim()) {
+    if (layer !== 'sources') {
+      fail('invalid-target', '只有 sources/ 修订项可以填写目标 wiki/ 路径');
+    }
+    targetPath = normalizeWikiTargetPath(String(input.targetPath));
+  }
+
+  const dedupeKey = cleanText(input.dedupeKey, 500) || null;
+
+  return {
+    channel,
+    relPath,
+    layer,
+    docKind,
+    anchor: normalizeAnchor(input.anchor, docKind),
+    targetPath,
+    intent,
+    note,
+    aiSnapshot: normalizeAiSnapshot(input.aiSnapshot),
+    dedupeKey,
+  };
+}
+
+export function guardrailsForItem(item) {
+  return {
+    readOnlySource: item.layer === 'sources',
+    digestIntoWiki: item.layer === 'sources',
+    htmlDocumentOnly: item.docKind === 'html',
+    noFabrication: item.layer === 'self',
+  };
+}
+
+export function createRevisionItem(input, now = new Date()) {
+  const normalized = validateRevisionInput(input);
+  const at = nowIso(now);
+  return {
+    id: `rq_${crypto.randomUUID()}`,
+    ...normalized,
+    status: 'open',
+    changeSummary: null,
+    changedFiles: [],
+    history: [
+      {
+        type: 'created',
+        at,
+        channel: normalized.channel,
+      },
+    ],
+    createdAt: at,
+    updatedAt: at,
+    closedAt: null,
+  };
+}
+
+function findItem(queue, id) {
+  const item = queue.items.find((candidate) => candidate.id === id);
+  if (!item) fail('not-found', `未找到修订项：${id}`);
+  return item;
+}
+
+/**
+ * Adds an item. Health-ledger style callers may pass `dedupeKey`; an active
+ * item with the same key on the same document short-circuits to that item.
+ * Ordinary captures never dedupe, so one document can hold many revisions.
+ */
+export function addRevisionItem(queue, input, now = new Date()) {
+  const normalized = validateRevisionInput(input);
+  if (normalized.dedupeKey) {
+    const existing = queue.items.find(
+      (item) =>
+        item.dedupeKey === normalized.dedupeKey &&
+        item.relPath === normalized.relPath &&
+        ACTIVE_STATUSES.includes(item.status)
+    );
+    if (existing) {
+      return { queue, item: existing, deduped: true };
+    }
+  }
+  const item = createRevisionItem(normalized, now);
+  queue.items.unshift(item);
+  queue.updatedAt = nowIso(now);
+  return { queue, item, deduped: false };
+}
+
+function appendHistory(item, type, at, extra = {}) {
+  item.history.push({ type, at, ...extra });
+}
+
+/**
+ * Applies one action to an item and enforces the state machine. Throws
+ * `RevisionQueueError` with code `invalid-transition` for illegal jumps.
+ */
+export function transitionRevisionItem(queue, id, action, payload = {}, now = new Date()) {
+  const rule = TRANSITIONS[action];
+  if (!rule) fail('invalid-action', `未知的状态操作：${action}`);
+  const item = findItem(queue, id);
+  if (!rule.from.includes(item.status)) {
+    fail(
+      'invalid-transition',
+      `不能从 ${item.status} 执行 ${action}（允许的来源状态：${rule.from.join('/')}）`
+    );
+  }
+  const at = nowIso(now);
+
+  if (rule.requires) {
+    const value = cleanText(payload[rule.requires], 8000);
+    if (!value) {
+      const labels = { question: '追问问题', reply: '事实回复', summary: '变更摘要', comment: '打回追评' };
+      fail('missing-payload', `请提供${labels[rule.requires] ?? rule.requires}`);
+    }
+    if (rule.requires === 'question') {
+      appendHistory(item, rule.history, at, { text: value });
+    } else if (rule.requires === 'reply') {
+      appendHistory(item, rule.history, at, { text: value });
+    } else if (rule.requires === 'summary') {
+      const files = Array.isArray(payload.files)
+        ? payload.files
+            .map((file) => cleanText(file, 500).replace(/\\/g, '/'))
+            .filter(Boolean)
+        : [];
+      item.changeSummary = value;
+      item.changedFiles = files;
+      appendHistory(item, rule.history, at, { summary: value, files });
+    } else if (rule.requires === 'comment') {
+      appendHistory(item, rule.history, at, { text: value });
+      item.changeSummary = null;
+      item.changedFiles = [];
+    }
+  } else if (action === 'accept' || action === 'manual-close') {
+    const comment = cleanText(payload.comment ?? payload.text, 4000);
+    appendHistory(item, rule.history, at, comment ? { text: comment } : {});
+  } else if (action === 'dismiss') {
+    const reason = cleanText(payload.reason ?? payload.text, 4000);
+    appendHistory(item, rule.history, at, reason ? { text: reason } : {});
+  } else if (action === 'restore') {
+    appendHistory(item, rule.history, at);
+  }
+
+  item.status = rule.to;
+  item.updatedAt = at;
+  item.closedAt = CLOSED_STATUSES.includes(rule.to) ? at : null;
+  queue.updatedAt = at;
+  return { queue, item };
+}
+
+export function queueCounts(items) {
+  const counts = {
+    total: items.length,
+    open: 0,
+    'needs-info': 0,
+    applied: 0,
+    resolved: 0,
+    dismissed: 0,
+    active: 0,
+    closed: 0,
+  };
+  for (const item of items) {
+    if (counts[item.status] !== undefined) counts[item.status] += 1;
+    if (ACTIVE_STATUSES.includes(item.status)) counts.active += 1;
+    if (CLOSED_STATUSES.includes(item.status)) counts.closed += 1;
+  }
+  return counts;
+}
+
+/**
+ * Keeps only the most recent closed items: at most 100 and no older than 30 days.
+ * Active items are never pruned. Mutates and returns the queue.
+ */
+export function pruneClosedItems(queue, now = new Date()) {
+  const nowMs = (now instanceof Date ? now : new Date(now)).getTime();
+  const cutoff = nowMs - CLOSED_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  const closed = [];
+  const kept = [];
+  for (const item of queue.items) {
+    if (!CLOSED_STATUSES.includes(item.status)) {
+      kept.push(item);
+      continue;
+    }
+    const closedMs = Date.parse(item.closedAt ?? item.updatedAt ?? item.createdAt);
+    if (!Number.isFinite(closedMs) || closedMs < cutoff) continue;
+    closed.push({ item, closedMs });
+  }
+  closed.sort((a, b) => b.closedMs - a.closedMs);
+  for (const entry of closed.slice(0, CLOSED_RETENTION_LIMIT)) {
+    kept.push(entry.item);
+  }
+  const pruned = queue.items.length - kept.length;
+  queue.items = kept;
+  return { queue, pruned };
+}
+
+export function clearClosedItems(queue, now = new Date()) {
+  const before = queue.items.length;
+  queue.items = queue.items.filter((item) => !CLOSED_STATUSES.includes(item.status));
+  queue.updatedAt = nowIso(now);
+  return { queue, removed: before - queue.items.length };
+}
+
+function normalizeStoredItem(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (typeof raw.id !== 'string' || typeof raw.relPath !== 'string') return null;
+  if (!REVISION_STATUSES.includes(raw.status)) return null;
+  const layer = layerForPath(raw.relPath);
+  if (!layer) return null;
+  const history = Array.isArray(raw.history) ? raw.history.filter((entry) => entry && typeof entry === 'object') : [];
+  return {
+    ...raw,
+    layer,
+    docKind: raw.docKind === 'html' ? 'html' : docKindForPath(raw.relPath),
+    changedFiles: Array.isArray(raw.changedFiles)
+      ? raw.changedFiles.filter((file) => typeof file === 'string')
+      : [],
+    history,
+    closedAt: typeof raw.closedAt === 'string' ? raw.closedAt : null,
+  };
+}
+
+function normalizeQueue(raw, { salvage = false } = {}) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) {
+    fail('corrupt-queue', '修订队列文件结构无效');
+  }
+  const items = [];
+  for (const candidate of raw.items) {
+    const item = normalizeStoredItem(candidate);
+    if (item) items.push(item);
+    else if (!salvage) fail('corrupt-queue', '修订队列包含无法识别的条目');
+  }
+  return {
+    version: QUEUE_VERSION,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
+    items,
+  };
+}
+
+/**
+ * Reads the queue. Missing file → empty queue without creating it. Corrupt file
+ * → a timestamped copy is kept next to the original and an empty queue is
+ * written back so the App and CLI can recover without manual cleanup.
+ */
+export function loadQueueFile(kbRoot, now = new Date()) {
+  const filePath = queueFilePath(kbRoot);
+  if (!fs.existsSync(filePath)) {
+    return { queue: emptyQueue(now), recovered: 'missing', filePath };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    return recoverCorruptQueue(filePath, kbRoot, now);
+  }
+  try {
+    const queue = normalizeQueue(parsed, { salvage: true });
+    return { queue, recovered: null, filePath };
+  } catch {
+    return recoverCorruptQueue(filePath, kbRoot, now);
+  }
+}
+
+function recoverCorruptQueue(filePath, kbRoot, now) {
+  const backup = `${filePath}.corrupt-${Date.now()}`;
+  try {
+    fs.copyFileSync(filePath, backup);
+  } catch {
+    // Best effort: recovery must still continue if the backup cannot be kept.
+  }
+  const queue = emptyQueue(now);
+  try {
+    writeQueueAtomic(kbRoot, queue);
+  } catch {
+    // The next successful save recreates the file.
+  }
+  return { queue, recovered: 'corrupt', filePath, backup };
+}
+
+function writeQueueAtomic(kbRoot, queue) {
+  const dir = path.join(kbRoot, QUEUE_DIR_REL);
+  fs.mkdirSync(dir, { recursive: true });
+  const filePath = queueFilePath(kbRoot);
+  const tmp = path.join(dir, `.revision-queue.${process.pid}.${Date.now()}.tmp`);
+  const payload = `${JSON.stringify(queue, null, 2)}\n`;
+  try {
+    fs.writeFileSync(tmp, payload, 'utf8');
+    fs.renameSync(tmp, filePath);
+  } finally {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // ignore cleanup failures
+    }
+  }
+}
+
+/** Prunes closed items, stamps updatedAt, and writes via tmp + rename. */
+export function saveQueueFile(kbRoot, queue, now = new Date()) {
+  pruneClosedItems(queue, now);
+  queue.version = QUEUE_VERSION;
+  queue.updatedAt = nowIso(now);
+  writeQueueAtomic(kbRoot, queue);
+  return { queue };
+}
+
+export function anchorSummary(anchor) {
+  if (!anchor || anchor.kind === 'document') return '整篇文档';
+  if (anchor.kind === 'section') {
+    return `小节「${anchor.heading}」${anchor.headingId ? `（#${anchor.headingId}）` : ''}`;
+  }
+  const quote = truncate(anchor.quote, 120);
+  return `正文选区摘录「${quote}」${anchor.heading ? `（最近小节「${anchor.heading}」）` : ''}`;
+}
+
+function guardrailLines(item) {
+  const guardrails = guardrailsForItem(item);
+  const lines = [];
+  if (guardrails.readOnlySource) {
+    lines.push('- `sources/` 为只读原始资料：只做消化/提炼，输出必须落到 `wiki/`，不得改动原文。');
+  }
+  if (guardrails.htmlDocumentOnly) {
+    lines.push('- 该资料是 `.html/.htm`：仅允许整篇处理，不划词、不改写原 HTML。');
+  }
+  if (item.targetPath) {
+    lines.push(`- 目标 wiki 路径：\`${item.targetPath}\``);
+  }
+  if (guardrails.noFabrication) {
+    lines.push(
+      '- `self/` 为事实口径：严禁编造数字、角色、上线结果或作者归属；缺失事实必须留白或先追问。'
+    );
+  }
+  if (lines.length === 0) {
+    lines.push('- 保持四层边界：只修改目标文档及其必要链接，不越界写入其他层。');
+  }
+  return lines;
+}
+
+export function renderItemHandoffPrompt(item) {
+  const lines = [];
+  lines.push(`### 修订项 ${item.id}（${STATUS_LABELS[item.status] ?? item.status}）`);
+  lines.push(
+    `- 源文档：\`${item.relPath}\`（${item.layer} 层${item.docKind === 'html' ? ' · HTML 原始资料' : ''}）`
+  );
+  lines.push(`- 锚点：${anchorSummary(item.anchor)}`);
+  if (item.anchor?.quote) {
+    if (item.anchor.contextBefore) lines.push(`- 上文：${item.anchor.contextBefore}`);
+    if (item.anchor.contextAfter) lines.push(`- 下文：${item.anchor.contextAfter}`);
+  }
+  if (item.intent) lines.push(`- 快捷意图：${INTENT_LABELS[item.intent] ?? item.intent}`);
+  lines.push(`- 备注：${item.note}`);
+  if (item.aiSnapshot) {
+    const snapshot = item.aiSnapshot;
+    if (snapshot.question) lines.push(`- AI 抽测问题：${snapshot.question}`);
+    if (snapshot.answer) lines.push(`- 当轮回答：${snapshot.answer}`);
+    if (snapshot.critique) lines.push(`- 当轮点评：${snapshot.critique}`);
+  }
+  lines.push(...guardrailLines(item));
+  if (item.changeSummary) lines.push(`- 上一轮变更摘要：${item.changeSummary}`);
+  if (item.changedFiles?.length) {
+    lines.push(`- 上一轮改动文件：${item.changedFiles.map((file) => `\`${file}\``).join('、')}`);
+  }
+  lines.push(
+    `- 完成后上报：\`synova queue apply ${item.id} --summary "<变更摘要>" --files "<改动的 .md 相对路径，逗号分隔>"\``
+  );
+  lines.push(`- 需要补充事实时：\`synova queue ask ${item.id} --question "<追问>"\``);
+  return lines.join('\n');
+}
+
+const HANDOFF_RULES = [
+  '## 交接纪律',
+  '1. 按文档归组处理；每改完一条立即执行 `synova queue apply <id> --summary "..." --files "..."`，不要憋到最后批量上报。',
+  '2. `sources/` 修订项只做消化提炼，更新 `wiki/`；不得修改 `sources/` 原文，`.html/.htm` 仅整篇处理。',
+  '3. `self/` 修订项严守事实口径；缺数字、角色或结果时留白或使用 `synova queue ask <id> --question "..."`，严禁编造。',
+  '4. 遇意图歧义先 ask 并继续处理其余条目，不阻断整批。',
+  '5. 不要自动执行 `git commit` / `git push`；把改动留在工作区供人工验收。',
+  '6. 不要手工编辑 `.kb/` 下的队列 JSON，统一使用 `synova queue` 读写。',
+];
+
+export function renderBatchHandoffPrompt(items) {
+  if (!items || items.length === 0) {
+    return '当前没有可交接的修订项。';
+  }
+  const groups = new Map();
+  for (const item of items) {
+    const key = item.relPath;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+  const lines = [
+    '# Synova 修订队列 · 交接 Prompt',
+    '',
+    `共 ${items.length} 条修订项，分布在 ${groups.size} 篇文档。请按文档归组逐条处理。`,
+  ];
+  for (const [relPath, groupItems] of groups) {
+    lines.push('', `## 文档 \`${relPath}\``, '');
+    for (const item of groupItems) {
+      lines.push(renderItemHandoffPrompt(item), '');
+    }
+  }
+  lines.push(...HANDOFF_RULES);
+  return lines.join('\n').trimEnd();
+}
+
+export function filterRevisionItems(items, filters = {}) {
+  const includeClosed = filters.includeClosed ?? true;
+  const statusList = filters.status
+    ? String(filters.status)
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean)
+    : null;
+  return items.filter((item) => {
+    if (!includeClosed && !ACTIVE_STATUSES.includes(item.status)) return false;
+    if (statusList && !statusList.includes(item.status)) return false;
+    if (filters.relPath && item.relPath !== filters.relPath) return false;
+    return true;
+  });
+}
