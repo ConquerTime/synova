@@ -18,10 +18,68 @@ export interface HeadingSection {
   anchors: string[];
 }
 
+export interface HeadingGroupChild {
+  anchorId: string;
+  level: 3;
+  heading: string;
+  bodyMarkdown: string;
+  anchors: string[];
+}
+
+/**
+ * 大纲盲讲与卡壳弱点共用的 H2 分组：
+ * 保留无直属正文但含非空 H3 的父级 H2，聚合正文与锚点用于盲讲核对。
+ */
+export interface HeadingGroup {
+  key: string;
+  anchorId: string;
+  level: 2 | 3;
+  heading: string;
+  bodyMarkdown: string;
+  combinedBodyMarkdown: string;
+  anchors: string[];
+  children: HeadingGroupChild[];
+}
+
 export interface MermaidBlock {
   id: string;
   heading: string;
   code: string;
+  /** 所属 H2 的锚点 id；首个 H2 之前的图块为 '__root__'。 */
+  parentH2AnchorId: string;
+  /** 同一父 H2 内 0-based 顺序，用于稳定 key。 */
+  localIndex: number;
+  /** 归一化代码的确定性 8 位十六进制指纹。 */
+  fingerprint: string;
+  /** 'mermaid:<parentH2AnchorId>:<localIndex>' */
+  weakSpotKey: string;
+}
+
+export type WeakSpotKind = 'h2' | 'mermaid';
+export type WeakSpotStatus = 'active' | 'resolved';
+export type WeakSpotResolvedBy = 'ai' | 'manual';
+
+export interface WeakSpotRecord {
+  /** 'h2:<anchorId>' | 'mermaid:<parentH2AnchorId>:<localIndex>' */
+  key: string;
+  kind: WeakSpotKind;
+  anchorId: string;
+  titleSnapshot: string;
+  fingerprint?: string;
+  status: WeakSpotStatus;
+  stuckCount: number;
+  markedAt: string;
+  lastTestedAt?: string;
+  resolvedAt?: string;
+  resolvedBy?: WeakSpotResolvedBy;
+}
+
+export interface WeakSpotMarkInput {
+  key: string;
+  kind: WeakSpotKind;
+  anchorId: string;
+  titleSnapshot: string;
+  fingerprint?: string;
 }
 
 export interface ClozeToken {
@@ -95,6 +153,8 @@ export interface KbDocDetail extends KbDocSummary {
   bodyMarkdown: string;
   frontmatter: Record<string, unknown>;
   sections: HeadingSection[];
+  /** H2 分组（含无直属正文但有 H3 子节的父级；无 H2 时以非空 H3 兜底）。 */
+  headingGroups: HeadingGroup[];
   mermaidBlocks: MermaidBlock[];
   oralSegments: OralSegment[];
   rawLinks: RawLinkRef[];
@@ -159,6 +219,8 @@ export interface DocReviewRecord {
   streak: number;
   fsrsCard: SerializedFsrsCard;
   logs: ReviewLogEntry[];
+  /** 附着在文档复习记录上的 H2 / Mermaid 卡壳弱点，不独立拥有 FSRS 卡片。 */
+  weakSpots?: Record<string, WeakSpotRecord>;
 }
 
 export interface ReviewStateFile {
@@ -190,6 +252,42 @@ export interface KbCorpusResponse {
   recentIds: string[];
   /** Derived read-only routes: one per map with a non-empty `## 阅读路线` section. */
   routes: KbRoute[];
+  /** 派生轻量弱点汇总，避免首页与复习中心逐文档请求。 */
+  weakSpots: WeakSpotSummary;
+}
+
+export interface WeakSpotSummaryItem {
+  docId: string;
+  key: string;
+  currentKey: string;
+  kind: WeakSpotKind;
+  anchorId: string;
+  title: string;
+  titleSnapshot: string;
+  fingerprint?: string;
+  stuckCount: number;
+  markedAt: string;
+  lastTestedAt?: string;
+}
+
+export interface DriftedWeakSpotItem {
+  docId: string;
+  key: string;
+  kind: WeakSpotKind;
+  titleSnapshot: string;
+  stuckCount: number;
+  markedAt: string;
+}
+
+export interface WeakSpotSummary {
+  /** 已对账（仍匹配当前文档结构）的未消红弱点总数。 */
+  activeCount: number;
+  /** 涉及文档数（仅统计已对账弱点）。 */
+  docCount: number;
+  /** 原文标题变更/删除导致无法匹配的旧条目数。 */
+  driftedCount: number;
+  spots: WeakSpotSummaryItem[];
+  drifted: DriftedWeakSpotItem[];
 }
 
 export interface SearchHit {
