@@ -241,6 +241,10 @@ export class ReviewStore {
         status: 'active',
         stuckCount: existing.stuckCount + 1,
         markedAt: stampedAt,
+        // 复发只清除消红字段；上次测试时间仍然有效，供补漏优先级排序。
+        ...(existing.lastTestedAt
+          ? { lastTestedAt: existing.lastTestedAt }
+          : {}),
       };
     }
 

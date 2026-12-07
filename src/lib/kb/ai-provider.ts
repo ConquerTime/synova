@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { LanguageModel } from 'ai';
+import { buildVerdictProtocolInstruction } from './ai-verdict';
 import { getKbRoot } from './index-manager';
 import type {
   AiProviderKind,
@@ -213,10 +214,95 @@ function truncateText(text: string, maxChars: number): string {
   return text.slice(0, maxChars) + '\n\n...[后续内容因上下文窗口限制已截断]';
 }
 
+export interface RecallPromptOptions {
+  /** 弱点聚焦：目标 H2 分组 key（'h2:<anchorId>'）或 Mermaid 图块 key。 */
+  focusWeakSpotKeys?: string[];
+}
+
+interface FocusSpotContext {
+  key: string;
+  kind: 'h2' | 'mermaid';
+  title: string;
+  body: string;
+}
+
+export function collectFocusSpotContext(
+  doc: KbDocDetail,
+  focusWeakSpotKeys: string[] | undefined
+): FocusSpotContext[] {
+  if (!focusWeakSpotKeys || focusWeakSpotKeys.length === 0) return [];
+  const seen = new Set<string>();
+  const spots: FocusSpotContext[] = [];
+
+  for (const key of focusWeakSpotKeys) {
+    const clean = key.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+
+    const group = doc.headingGroups.find((item) => item.key === clean);
+    if (group) {
+      spots.push({
+        key: clean,
+        kind: 'h2',
+        title: group.heading,
+        body: group.combinedBodyMarkdown,
+      });
+      continue;
+    }
+
+    const block = doc.mermaidBlocks.find(
+      (item) => item.weakSpotKey === clean
+    );
+    if (block) {
+      spots.push({
+        key: clean,
+        kind: 'mermaid',
+        title: block.heading,
+        body: ['```mermaid', block.code, '```'].join('\n'),
+      });
+    }
+  }
+
+  return spots;
+}
+
+function buildFocusSection(spots: FocusSpotContext[], mode: string): string[] {
+  const heading =
+    mode === 'quiz'
+      ? '【当前聚焦卡壳点（优先围绕这些点出题）】'
+      : '【当前聚焦卡壳点（请优先追问与判定）】';
+  const lines = [heading];
+
+  if (spots.length === 0) {
+    lines.push('（请求的聚焦 key 未在当前文档结构中找到，请结合全文谨慎追问。）');
+    return lines;
+  }
+
+  spots.forEach((spot, index) => {
+    lines.push(
+      `${index + 1}. ${spot.kind === 'mermaid' ? 'Mermaid 图块' : 'H2 小节'}《${spot.title}》 (key: ${spot.key})`
+    );
+    lines.push(truncateText(spot.body, 6000));
+    lines.push('');
+  });
+
+  if (mode === 'quiz') {
+    lines.push(
+      '出题时优先覆盖上述卡壳点，并为对应题目填写 weakSpotKey 与 weakSpotTitle；仍保持 3 题。'
+    );
+  } else {
+    lines.push(
+      '围绕这些卡壳点展开追问：优先让用户口述核心机制、关键取舍与失效边界，不要一次把全文重讲一遍。'
+    );
+  }
+  return lines;
+}
+
 export function buildRecallSystemPrompt(
   mode: 'feynman' | 'quiz' | 'interviewer',
   doc: KbDocDetail,
-  neighbors: Array<{ relPath: string; layer: string; title: string; excerpt: string }>
+  neighbors: Array<{ relPath: string; layer: string; title: string; excerpt: string }>,
+  options?: RecallPromptOptions
 ): string {
   const neighborContext =
     neighbors.length > 0
@@ -234,6 +320,18 @@ export function buildRecallSystemPrompt(
   const groundTruthRule =
     '严格遵循真实口径边界：禁止编造任何未出现在文档或 self/ 资料中的项目指标、百分比、角色或作者归属；如果文档未写，直接指出“当前笔记未记录该细节”。';
 
+  const focusKeys = (options?.focusWeakSpotKeys ?? [])
+    .map((key) => key.trim())
+    .filter(Boolean);
+  const focusLines: string[] =
+    focusKeys.length > 0
+      ? ['', ...buildFocusSection(collectFocusSpotContext(doc, focusKeys), mode)]
+      : [];
+  const verdictLines: string[] =
+    focusKeys.length > 0 && mode !== 'quiz'
+      ? ['', buildVerdictProtocolInstruction(focusKeys)]
+      : [];
+
   if (mode === 'feynman') {
     return [
       '你是一位温和但严谨的「费曼学习听众」，正在帮助用户巩固刚刚学习或整理好的知识文档。',
@@ -250,6 +348,8 @@ export function buildRecallSystemPrompt(
       '',
       '【1 跳关联文档摘要】',
       neighborContext,
+      ...focusLines,
+      ...verdictLines,
     ].join('\n');
   }
 
@@ -269,6 +369,8 @@ export function buildRecallSystemPrompt(
       '',
       '【1 跳关联文档摘要（含个人实战与上游资料）】',
       neighborContext,
+      ...focusLines,
+      ...verdictLines,
     ].join('\n');
   }
 
@@ -285,5 +387,6 @@ export function buildRecallSystemPrompt(
     '',
     '【1 跳关联文档摘要】',
     neighborContext,
+    ...focusLines,
   ].join('\n');
 }

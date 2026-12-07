@@ -651,7 +651,13 @@ export function DocWorkbenchPanel({
 
             {tab === 'ai' && !isHtml && (
               <div className="px-4 py-4">
-                <AiRecallPanel key={data.doc.id} doc={data.doc} />
+                <AiRecallPanel
+                key={data.doc.id}
+                doc={data.doc}
+                onWeakSpotResolved={() => {
+                  void refresh();
+                }}
+              />
               </div>
             )}
           </>

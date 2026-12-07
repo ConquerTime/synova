@@ -49,11 +49,19 @@ export function WeakSpotReviewSection() {
   }, [corpus, skippedKeys]);
 
   useEffect(() => {
-    if (round !== null) return;
-    setRound(batches[0] ?? []);
-    setIndex(0);
-    setResults({});
-  }, [batches, round]);
+    if (round === null) {
+      setRound(batches[0] ?? []);
+      setIndex(0);
+      setResults({});
+      return;
+    }
+    // 初始为空后若其他页面新标红了弱点，自动装载第一批。
+    if (round.length === 0 && batches.length > 0 && index >= round.length) {
+      setRound(batches[0] ?? []);
+      setIndex(0);
+      setResults({});
+    }
+  }, [batches, round, index]);
 
   const current = round?.[index] ?? null;
   const roundDone = round !== null && index >= round.length;
@@ -196,18 +204,20 @@ export function WeakSpotReviewSection() {
     return null;
   }
 
+  const detailForCurrent =
+    detail && detail.id === current.docId ? detail : null;
   const group =
-    detail?.headingGroups.find(
+    detailForCurrent?.headingGroups.find(
       (item) => item.key === current.currentKey || item.key === current.key
     ) ?? null;
   const block =
-    detail?.mermaidBlocks.find(
+    detailForCurrent?.mermaidBlocks.find(
       (item) =>
         item.weakSpotKey === current.currentKey ||
         item.weakSpotKey === current.key
     ) ?? null;
   const matchingSection = block
-    ? (detail?.sections.find(
+    ? (detailForCurrent?.sections.find(
         (section) =>
           section.heading === block.heading ||
           section.bodyMarkdown.includes(block.code)
@@ -215,6 +225,7 @@ export function WeakSpotReviewSection() {
     : null;
   const isRevealed = revealedKey === current.key;
   const progress = Math.round((doneCount / WEAK_SPOT_BATCH_SIZE) * 100);
+  const showDetailLoading = detailLoading || (!detailForCurrent && !detailError);
 
   return (
     <>
@@ -276,7 +287,7 @@ export function WeakSpotReviewSection() {
             )}
           </div>
 
-          {detailLoading ? (
+          {showDetailLoading ? (
             <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-6 text-xs text-[var(--ink-secondary)]">
               <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
               正在加载卡壳内容…
@@ -299,7 +310,7 @@ export function WeakSpotReviewSection() {
                   <div className="mt-2 border-t border-[var(--line-hairline)] pt-3">
                     <MarkdownRenderer
                       markdown={matchingSection.bodyMarkdown}
-                      currentRelPath={detail?.relPath ?? ''}
+                      currentRelPath={detailForCurrent?.relPath ?? ''}
                       existingDocIds={new Set(corpus.docs.map((doc) => doc.id))}
                     />
                   </div>
@@ -346,7 +357,7 @@ export function WeakSpotReviewSection() {
                 <div className="mt-3 border-t border-[var(--line-hairline)] pt-3">
                   <MarkdownRenderer
                     markdown={group.combinedBodyMarkdown}
-                    currentRelPath={detail?.relPath ?? ''}
+                    currentRelPath={detailForCurrent?.relPath ?? ''}
                     existingDocIds={new Set(corpus.docs.map((doc) => doc.id))}
                   />
                 </div>
@@ -389,7 +400,7 @@ export function WeakSpotReviewSection() {
             </button>
             <button
               type="button"
-              disabled={!detail || detailLoading}
+              disabled={!detailForCurrent || showDetailLoading}
               onClick={() => setDrawerOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-medium text-violet-800 hover:bg-violet-100 disabled:opacity-50"
             >
@@ -406,7 +417,7 @@ export function WeakSpotReviewSection() {
         </div>
       </div>
 
-      {drawerOpen && detail && (
+      {drawerOpen && detailForCurrent && (
         <div className="fixed inset-0 z-50 flex justify-end">
           <button
             type="button"
@@ -434,7 +445,11 @@ export function WeakSpotReviewSection() {
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
-              <AiRecallPanel doc={detail} />
+              <AiRecallPanel
+                doc={detailForCurrent}
+                focusWeakSpotKeys={[current.currentKey]}
+                onWeakSpotResolved={() => completeCurrent('done')}
+              />
             </div>
           </aside>
         </div>

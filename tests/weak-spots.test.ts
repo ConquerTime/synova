@@ -196,7 +196,7 @@ test('mermaid blocks carry stable parent anchors, local indexes, and determinist
   assert.equal(first[0].fingerprint, second[0].fingerprint);
 });
 
-test('mermaid blocks before the first H2 use __root__ and skip 关联知识 sections', () => {
+test('mermaid blocks before the first H2 use __root__ and skip 关联知识 H2/H3 sections', () => {
   const blocks = extractMermaidBlocksWithContext(`# 文档
 
 \`\`\`mermaid
@@ -217,11 +217,25 @@ graph TD
 graph TD
   N --> Z
 \`\`\`
+
+### 关联知识
+
+\`\`\`mermaid
+graph TD
+  H --> W
+\`\`\`
+
+### 可标记子节
+
+\`\`\`mermaid
+graph TD
+  K --> V
+\`\`\`
 `);
 
   assert.deepEqual(
     blocks.map((block) => block.weakSpotKey),
-    ['mermaid:__root__:0', 'mermaid:正常章节:0']
+    ['mermaid:__root__:0', 'mermaid:正常章节:0', 'mermaid:正常章节:1']
   );
 });
 
@@ -394,6 +408,7 @@ test('ReviewStore manages weak spot lifecycle: idempotent mark, resolve, recurre
     assert.equal(recurred.stuckCount, 2);
     assert.equal(recurred.resolvedAt, undefined);
     assert.equal(recurred.resolvedBy, undefined);
+    assert.equal(recurred.lastTestedAt, day2.toISOString());
     assert.equal(recurred.markedAt, day3.toISOString());
 
     const touched = store.touchWeakSpots(

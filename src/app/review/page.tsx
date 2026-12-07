@@ -12,8 +12,11 @@ import {
   Flag,
   Rocket,
   Route,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import { useKb } from '@/components/KbProvider';
+import { AiRecallPanel } from '@/components/AiRecallPanel';
 import { OutlineRecallMode } from '@/components/OutlineRecallMode';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { WeakSpotReviewSection } from '@/components/review/WeakSpotReviewSection';
@@ -77,6 +80,7 @@ export default function ReviewPage() {
   const [previewMode, setPreviewMode] = useState<'outline' | 'read'>('outline');
   const [currentDetail, setCurrentDetail] = useState<KbDocDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [reviewAiOpen, setReviewAiOpen] = useState(false);
 
   const spaceDocs = useMemo(
     () => (corpus?.docs ?? []).filter((d) => d.layer === 'spaces'),
@@ -169,6 +173,7 @@ export default function ReviewPage() {
       setCurrentDetail(null);
       return;
     }
+    setReviewAiOpen(false);
     let cancelled = false;
     setDetailLoading(true);
     fetch(`/api/doc?id=${encodeURIComponent(activeDocId)}`, { cache: 'no-store' })
@@ -725,6 +730,14 @@ export default function ReviewPage() {
                       <EyeOff className="h-3.5 w-3.5" />
                       <span>{previewMode === 'outline' ? '切到原文' : '切到大纲盲讲'}</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setReviewAiOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2.5 py-1 font-medium text-violet-800 hover:bg-violet-100"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>原地 AI 追问</span>
+                    </button>
                     <Link
                       href={
                         tab === 'map' && activeMapRoute
@@ -831,6 +844,46 @@ export default function ReviewPage() {
           </section>
         </div>
         </>
+      )}
+
+      {reviewAiOpen && currentDetail && tab !== 'weak-spots' && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <button
+            type="button"
+            aria-label="关闭 AI 追问抽屉"
+            onClick={() => setReviewAiOpen(false)}
+            className="absolute inset-0 bg-slate-900/30 backdrop-blur-[1px]"
+          />
+          <aside className="relative flex h-full w-full max-w-md flex-col border-l border-[var(--line-hairline)] bg-[var(--bg-surface)] shadow-xl">
+            <div className="flex items-center justify-between border-b border-[var(--line-hairline)] px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-[var(--ink-primary)]">
+                  原地 AI 追问
+                </div>
+                <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+                  {currentDetail.title}
+                  {currentActiveWeakCount > 0
+                    ? ` · 聚焦 ${currentActiveWeakCount} 个卡壳点`
+                    : ''}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReviewAiOpen(false)}
+                className="rounded-md border border-[var(--line-hairline)] bg-white p-1.5 text-[var(--ink-secondary)] hover:bg-[var(--bg-tint)]"
+                aria-label="关闭"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              <AiRecallPanel
+                doc={currentDetail}
+                focusWeakSpotKeys={currentWeakMatches.map((item) => item.currentKey)}
+              />
+            </div>
+          </aside>
+        </div>
       )}
     </div>
   );

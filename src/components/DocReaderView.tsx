@@ -903,7 +903,12 @@ export function DocReaderView({ docId }: { docId: string }) {
                 onNavigateDoc={handleNavigateDoc}
               />
             ) : (
-              <AiRecallPanel doc={doc} />
+              <AiRecallPanel
+                doc={doc}
+                onWeakSpotResolved={() => {
+                  void refresh();
+                }}
+              />
             )}
           </div>
         </aside>

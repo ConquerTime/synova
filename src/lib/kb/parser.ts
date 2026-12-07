@@ -555,6 +555,7 @@ export function extractMermaidBlocksWithContext(markdown: string): MermaidBlock[
   const blocks: MermaidBlock[] = [];
   let nearestHeading = '架构图';
   let parentH2AnchorId = '__root__';
+  let parentRelatedKnowledge = false;
   let insideRelatedKnowledge = false;
   let inMermaid = false;
   let inOtherFence = false;
@@ -569,14 +570,18 @@ export function extractMermaidBlocksWithContext(markdown: string): MermaidBlock[
       nearestHeading = heading.text;
       if (heading.level === 1) {
         parentH2AnchorId = '__root__';
+        parentRelatedKnowledge = false;
         insideRelatedKnowledge = false;
       } else if (heading.level === 2) {
-        if (heading.text === '关联知识') {
-          insideRelatedKnowledge = true;
-        } else {
-          insideRelatedKnowledge = false;
+        parentRelatedKnowledge = heading.text === '关联知识';
+        insideRelatedKnowledge = parentRelatedKnowledge;
+        if (!parentRelatedKnowledge) {
           parentH2AnchorId = heading.anchorId;
         }
+      } else if (heading.level === 3) {
+        // 父级 H2 为「关联知识」时整段跳过；独立 H3「关联知识」也跳过自身内容。
+        insideRelatedKnowledge =
+          parentRelatedKnowledge || heading.text === '关联知识';
       }
     }
 

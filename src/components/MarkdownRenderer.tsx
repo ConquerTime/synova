@@ -78,19 +78,19 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}
         components={{
-          h2({ node, children }) {
+          h2({ node, children, ...props }) {
             const id = headingNodeId(node);
             return (
-              <h2>
+              <h2 {...props}>
                 {children}
                 {id && weakAnchorIds?.has(id) ? <WeakSpotDot /> : null}
               </h2>
             );
           },
-          h3({ node, children }) {
+          h3({ node, children, ...props }) {
             const id = headingNodeId(node);
             return (
-              <h3>
+              <h3 {...props}>
                 {children}
                 {id && weakAnchorIds?.has(id) ? <WeakSpotDot /> : null}
               </h3>
