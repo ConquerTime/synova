@@ -690,7 +690,9 @@ export function AiRecallPanel({
                       <button
                         type="button"
                         onClick={() => {
-                          const answer = messageText(m as unknown as MessageLike);
+                          // Use parsed visible text so hidden SYNOVA_VERDICT
+                          // protocol markers never enter the revision snapshot.
+                          const answer = parsed.text;
                           const question = previousUserText(
                             messages as unknown as MessageLike[],
                             messageIndex
