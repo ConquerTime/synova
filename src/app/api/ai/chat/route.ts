@@ -21,6 +21,7 @@ const ChatRequestSchema = z.object({
   mode: z.enum(['feynman', 'interviewer']).default('feynman'),
   messages: z.array(z.any()),
   providerConfig: ProviderOverrideSchema,
+  focusWeakSpotKeys: z.array(z.string().min(1)).max(20).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -70,7 +71,12 @@ export async function POST(req: NextRequest) {
       excerpt: n.excerpt,
     }));
 
-  const system = buildRecallSystemPrompt(parsed.data.mode, docContext.doc, neighbors);
+  const system = buildRecallSystemPrompt(
+    parsed.data.mode,
+    docContext.doc,
+    neighbors,
+    { focusWeakSpotKeys: parsed.data.focusWeakSpotKeys }
+  );
   try {
     const modelMessages = await convertToModelMessages(parsed.data.messages as UIMessage[]);
 

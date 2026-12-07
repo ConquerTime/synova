@@ -616,28 +616,48 @@ function releaseQueueLock(lockPath, token) {
   }
 }
 
+/** Releases the reclaim gate only when it still belongs to this reclaimer. */
+function releaseReclaimGate(gatePath, token) {
+  try {
+    if (fs.readFileSync(gatePath, 'utf8').trim() === token) fs.unlinkSync(gatePath);
+  } catch {
+    // Already released or replaced; never unlink someone else's gate.
+  }
+}
+
+/** Reclaims a stale gate only when its content stayed unchanged from check to unlink. */
+function reclaimStaleGate(gatePath) {
+  let before;
+  try {
+    before = fs.readFileSync(gatePath, 'utf8');
+    const stat = fs.statSync(gatePath);
+    if (Date.now() - stat.mtimeMs <= RECLAIM_STALE_MS) return;
+    const after = fs.readFileSync(gatePath, 'utf8');
+    if (after === before) fs.unlinkSync(gatePath);
+  } catch {
+    // Another reclaimer already cleaned it up.
+  }
+}
+
 /**
  * Serializes stale-lock reclamation with a short-lived gate file. The gate is
- * released in `finally`; reclaimers that lose the race simply wait and retry.
+ * token-checked on release; a stalled reclaimer can never delete the gate of
+ * the next one.
  */
 function reclaimQueueLock(lockPath) {
   const gatePath = `${lockPath}.reclaim`;
+  const gateToken = makeLockToken();
   let gateFd;
   try {
     gateFd = fs.openSync(gatePath, 'wx');
   } catch (err) {
     if (err && err.code === 'EEXIST') {
-      try {
-        const stat = fs.statSync(gatePath);
-        if (Date.now() - stat.mtimeMs > RECLAIM_STALE_MS) fs.unlinkSync(gatePath);
-      } catch {
-        // Another reclaimer already finished.
-      }
+      reclaimStaleGate(gatePath);
     }
     return false;
   }
   try {
-    fs.writeFileSync(gateFd, `${process.pid}\n`);
+    fs.writeFileSync(gateFd, `${gateToken}\n`);
     fs.closeSync(gateFd);
     gateFd = null;
 
@@ -671,11 +691,7 @@ function reclaimQueueLock(lockPath) {
         // ignore close failures
       }
     }
-    try {
-      fs.unlinkSync(gatePath);
-    } catch {
-      // A stale gate is reclaimed by the next waiter.
-    }
+    releaseReclaimGate(gatePath, gateToken);
   }
 }
 

@@ -9,13 +9,20 @@ import {
   Circle,
   EyeOff,
   Flame,
+  Flag,
   Rocket,
   Route,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import { useKb } from '@/components/KbProvider';
+import { AiRecallPanel } from '@/components/AiRecallPanel';
 import { OutlineRecallMode } from '@/components/OutlineRecallMode';
+import { MermaidRecallMode } from '@/components/MermaidRecallMode';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
+import { WeakSpotReviewSection } from '@/components/review/WeakSpotReviewSection';
 import { docHref, LAYER_META, MASTERY_META } from '@/lib/kb/ui-meta';
+import { reconcileWeakSpots } from '@/lib/kb/weak-spots';
 import {
   buildRouteQueue,
   computeRouteProgress,
@@ -27,10 +34,17 @@ import {
 import { useRouteProgress } from '@/components/doc/useRouteProgress';
 import type { FsrsRatingKey, KbDocDetail } from '@/lib/kb/types';
 
-type ReviewTab = 'due' | 'sprint' | 'map';
+type ReviewTab = 'due' | 'sprint' | 'map' | 'weak-spots';
 
 export default function ReviewPage() {
-  const { corpus, loading, rateDoc } = useKb();
+  const {
+    corpus,
+    loading,
+    rateDoc,
+    markWeakSpot,
+    resolveWeakSpot,
+    cleanupWeakSpots,
+  } = useKb();
   const [tab, setTab] = useState<ReviewTab>('due');
 
   // Sprint builder controls
@@ -55,9 +69,19 @@ export default function ReviewPage() {
     queueTokenRef.current += 1;
     setSelectedDocId(docId);
   }, []);
+
+  // 深链 `?tab=weak-spots` 在客户端挂载后生效，避免静态页强制 CSR bailout。
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('tab') === 'weak-spots') {
+      setTab('weak-spots');
+      setSelectedDocId(null);
+    }
+  }, []);
   const [previewMode, setPreviewMode] = useState<'outline' | 'read'>('outline');
   const [currentDetail, setCurrentDetail] = useState<KbDocDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [reviewAiOpen, setReviewAiOpen] = useState(false);
 
   const spaceDocs = useMemo(
     () => (corpus?.docs ?? []).filter((d) => d.layer === 'spaces'),
@@ -115,6 +139,7 @@ export default function ReviewPage() {
     if (!corpus) return [];
     if (tab === 'due') return corpus.dueIds;
     if (tab === 'map') return mapQueueIds;
+    if (tab === 'weak-spots') return [];
     return activeSprintIds ?? [];
   }, [corpus, tab, activeSprintIds, mapQueueIds]);
 
@@ -149,6 +174,7 @@ export default function ReviewPage() {
       setCurrentDetail(null);
       return;
     }
+    setReviewAiOpen(false);
     let cancelled = false;
     setDetailLoading(true);
     fetch(`/api/doc?id=${encodeURIComponent(activeDocId)}`, { cache: 'no-store' })
@@ -184,6 +210,28 @@ export default function ReviewPage() {
   const currentMastery = currentDetail
     ? (corpus.reviewState.docs[currentDetail.id]?.mastery ?? 'untested')
     : 'untested';
+  const currentWeakSpots = currentDetail
+    ? corpus.reviewState.docs[currentDetail.id]?.weakSpots
+    : undefined;
+  const currentWeakMatches = currentDetail
+    ? reconcileWeakSpots(
+        currentDetail.headingGroups,
+        currentDetail.mermaidBlocks,
+        currentWeakSpots
+      ).matched
+    : [];
+  const currentActiveWeakCount = currentWeakMatches.length;
+  const currentH2WeakCount = currentWeakMatches.filter(
+    (item) => item.kind === 'h2'
+  ).length;
+  const currentMermaidWeakCount = currentWeakMatches.filter(
+    (item) => item.kind === 'mermaid'
+  ).length;
+  const currentWeakAnchorIds = new Set(
+    currentWeakMatches
+      .filter((item) => item.kind === 'h2')
+      .map((item) => item.anchorId)
+  );
 
   const buildSprint = () => {
     if (selectedSpaceId !== 'none') {
@@ -295,7 +343,7 @@ export default function ReviewPage() {
             复习中心与专题冲刺
           </h1>
           <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-            日常按 FSRS 到期队列刷记忆；考前可按主题冲刺包或主题地图路线一键组队过一遍。
+            日常按 FSRS 到期队列刷记忆；考前可按主题冲刺包或主题地图路线一键组队过一遍；卡壳弱点则用「弱点补漏」定时清障。
           </p>
         </div>
 
@@ -354,6 +402,23 @@ export default function ReviewPage() {
           >
             <Route className="h-3.5 w-3.5" />
             <span>按地图复习（{routes?.length ?? 0}）</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'weak-spots'}
+            onClick={() => {
+              setTab('weak-spots');
+              selectDocId(null);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 ${
+              tab === 'weak-spots'
+                ? 'bg-red-600 text-white'
+                : 'text-[var(--ink-secondary)]'
+            }`}
+          >
+            <Flag className="h-3.5 w-3.5" />
+            <span>弱点补漏（{corpus.weakSpots.activeCount}）</span>
           </button>
         </div>
       </header>
@@ -496,7 +561,9 @@ export default function ReviewPage() {
         </div>
       )}
 
-      {queueIds.length === 0 ? (
+      {tab === 'weak-spots' ? (
+        <WeakSpotReviewSection />
+      ) : queueIds.length === 0 ? (
         <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-8 text-center">
           <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" />
           <h2 className="mt-3 text-base font-semibold text-[var(--ink-primary)]">
@@ -670,6 +737,14 @@ export default function ReviewPage() {
                       <EyeOff className="h-3.5 w-3.5" />
                       <span>{previewMode === 'outline' ? '切到原文' : '切到大纲盲讲'}</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setReviewAiOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2.5 py-1 font-medium text-violet-800 hover:bg-violet-100"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>原地 AI 追问</span>
+                    </button>
                     <Link
                       href={
                         tab === 'map' && activeMapRoute
@@ -685,26 +760,95 @@ export default function ReviewPage() {
                 </div>
 
                 {previewMode === 'outline' ? (
-                  <OutlineRecallMode
-                    sections={currentDetail.sections}
-                    currentRelPath={currentDetail.relPath}
-                    existingDocIds={existingDocIds}
-                  />
+                  <div className="space-y-4">
+                    {(currentH2WeakCount > 0 ||
+                      currentMermaidWeakCount === 0) && (
+                      <OutlineRecallMode
+                        key={`${currentDetail.id}-outline`}
+                        groups={currentDetail.headingGroups}
+                        weakSpots={currentWeakSpots}
+                        currentRelPath={currentDetail.relPath}
+                        existingDocIds={existingDocIds}
+                        defaultOnlyWeak={currentActiveWeakCount > 0}
+                        onToggleWeakSpot={(group, activeMatch) => {
+                          if (activeMatch) {
+                            void resolveWeakSpot(
+                              currentDetail.id,
+                              activeMatch.key,
+                              'manual'
+                            );
+                            return;
+                          }
+                          void markWeakSpot(currentDetail.id, {
+                            key: group.key,
+                            kind: 'h2',
+                            anchorId: group.anchorId,
+                            titleSnapshot: group.heading,
+                          });
+                        }}
+                        onCleanupDrifted={(keys) =>
+                          void cleanupWeakSpots(currentDetail.id, keys)
+                        }
+                      />
+                    )}
+                    {currentMermaidWeakCount > 0 && (
+                      <MermaidRecallMode
+                        key={`${currentDetail.id}-mermaid`}
+                        blocks={currentDetail.mermaidBlocks}
+                        sections={currentDetail.sections}
+                        weakSpots={currentWeakSpots}
+                        currentRelPath={currentDetail.relPath}
+                        existingDocIds={existingDocIds}
+                        defaultOnlyWeak
+                        onToggleWeakSpot={(block, activeMatch) => {
+                          if (activeMatch) {
+                            void resolveWeakSpot(
+                              currentDetail.id,
+                              activeMatch.key,
+                              'manual'
+                            );
+                            return;
+                          }
+                          void markWeakSpot(currentDetail.id, {
+                            key: block.weakSpotKey,
+                            kind: 'mermaid',
+                            anchorId: block.parentH2AnchorId,
+                            titleSnapshot: block.heading,
+                            fingerprint: block.fingerprint,
+                          });
+                        }}
+                        onCleanupDrifted={(keys) =>
+                          void cleanupWeakSpots(currentDetail.id, keys)
+                        }
+                      />
+                    )}
+                  </div>
                 ) : (
                   <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-6">
                     <MarkdownRenderer
                       markdown={currentDetail.bodyMarkdown}
                       currentRelPath={currentDetail.relPath}
                       existingDocIds={existingDocIds}
+                      weakAnchorIds={currentWeakAnchorIds}
                     />
                   </div>
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-5 py-3 text-xs">
                   <span className="text-[var(--ink-secondary)]">
-                    {tab === 'map'
-                      ? '评分仍会影响 FSRS 排期，并将本篇标记为路线完成：'
-                      : '完成本篇回忆，打卡进入下一篇：'}
+                    {currentActiveWeakCount > 0 ? (
+                      <>
+                        本篇有{' '}
+                        <strong className="text-amber-800">
+                          {currentActiveWeakCount} 个未消红卡壳点
+                        </strong>
+                        ，建议先选「模糊」；选「讲得清 / 很稳」不会自动清除卡壳标记：
+                      </>
+                    ) : tab === 'map' ? (
+                      '评分仍会影响 FSRS 排期，并将本篇标记为路线完成：'
+                    ) : (
+                      '完成本篇回忆，打卡进入下一篇：'
+                    )}
                   </span>
                   <div className="flex flex-wrap gap-1.5">
                     {(
@@ -714,17 +858,28 @@ export default function ReviewPage() {
                         { key: 'good', label: '讲得清 · 正常排期', cls: 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100' },
                         { key: 'easy', label: '很稳 · 拉长间隔', cls: 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100' },
                       ] as const
-                    ).map((btn) => (
-                      <button
-                        key={btn.key}
-                        type="button"
-                        onClick={() => void handleRateAndNext(btn.key)}
-                        disabled={ratingPending}
-                        className={`rounded-lg border px-3 py-1.5 font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${btn.cls}`}
-                      >
-                        {btn.label}
-                      </button>
-                    ))}
+                    ).map((btn) => {
+                      const suggested =
+                        currentActiveWeakCount > 0 && btn.key === 'hard';
+                      return (
+                        <button
+                          key={btn.key}
+                          type="button"
+                          onClick={() => void handleRateAndNext(btn.key)}
+                          disabled={ratingPending}
+                          className={`rounded-lg border px-3 py-1.5 font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${btn.cls} ${
+                            suggested ? 'ring-2 ring-amber-300 ring-offset-1' : ''
+                          }`}
+                        >
+                          {btn.label}
+                          {suggested && (
+                            <span className="ml-1 rounded bg-amber-200/80 px-1 py-px text-[9px] font-semibold text-amber-900">
+                              建议
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </>
@@ -732,6 +887,46 @@ export default function ReviewPage() {
           </section>
         </div>
         </>
+      )}
+
+      {reviewAiOpen && currentDetail && tab !== 'weak-spots' && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <button
+            type="button"
+            aria-label="关闭 AI 追问抽屉"
+            onClick={() => setReviewAiOpen(false)}
+            className="absolute inset-0 bg-slate-900/30 backdrop-blur-[1px]"
+          />
+          <aside className="relative flex h-full w-full max-w-md flex-col border-l border-[var(--line-hairline)] bg-[var(--bg-surface)] shadow-xl">
+            <div className="flex items-center justify-between border-b border-[var(--line-hairline)] px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-[var(--ink-primary)]">
+                  原地 AI 追问
+                </div>
+                <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+                  {currentDetail.title}
+                  {currentActiveWeakCount > 0
+                    ? ` · 聚焦 ${currentActiveWeakCount} 个卡壳点`
+                    : ''}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReviewAiOpen(false)}
+                className="rounded-md border border-[var(--line-hairline)] bg-white p-1.5 text-[var(--ink-secondary)] hover:bg-[var(--bg-tint)]"
+                aria-label="关闭"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              <AiRecallPanel
+                doc={currentDetail}
+                focusWeakSpotKeys={currentWeakMatches.map((item) => item.currentKey)}
+              />
+            </div>
+          </aside>
+        </div>
       )}
     </div>
   );

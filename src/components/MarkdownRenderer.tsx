@@ -51,18 +51,38 @@ function flattenText(node: ReactNode): string {
   return '';
 }
 
+function WeakSpotDot() {
+  return (
+    <span
+      title="已标记卡壳（只读提示）"
+      aria-label="已标记卡壳"
+      className="ml-2 inline-block h-2 w-2 rounded-full bg-red-500 align-middle"
+    />
+  );
+}
+
+function headingNodeId(node: unknown): string | undefined {
+  if (!node || typeof node !== 'object') return undefined;
+  const properties = (node as { properties?: Record<string, unknown> }).properties;
+  const id = properties?.id;
+  return typeof id === 'string' && id.length > 0 ? id : undefined;
+}
+
 export const MarkdownRenderer = memo(function MarkdownRenderer({
   markdown,
   currentRelPath,
   existingDocIds,
   onNavigateDoc,
   onCaptureSection,
+  weakAnchorIds,
 }: {
   markdown: string;
   currentRelPath: string;
   existingDocIds: Set<string>;
   onNavigateDoc?: (docId: string) => void;
   onCaptureSection?: (heading: string, headingId?: string) => void;
+  /** 原文阅读模式：仅在已标红卡壳的标题旁展示轻量只读红点。 */
+  weakAnchorIds?: Set<string>;
 }) {
   return (
     <div className="md-prose">
@@ -71,12 +91,12 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
         rehypePlugins={rehypePlugins}
         components={{
           h2({ node, children, ...props }) {
-            const rawId = node?.properties?.id;
-            const headingId = typeof rawId === 'string' ? rawId : undefined;
+            const headingId = headingNodeId(node);
             const headingText = flattenText(children).trim();
             return (
               <h2 {...props} id={headingId} className="group/md-h2">
                 {children}
+                {headingId && weakAnchorIds?.has(headingId) ? <WeakSpotDot /> : null}
                 {onCaptureSection ? (
                   <button
                     type="button"
@@ -92,6 +112,15 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
                   </button>
                 ) : null}
               </h2>
+            );
+          },
+          h3({ node, children, ...props }) {
+            const headingId = headingNodeId(node);
+            return (
+              <h3 {...props}>
+                {children}
+                {headingId && weakAnchorIds?.has(headingId) ? <WeakSpotDot /> : null}
+              </h3>
             );
           },
           a({ href, children }) {

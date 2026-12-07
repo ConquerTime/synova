@@ -17,6 +17,7 @@ const QuizRequestSchema = z.object({
       model: z.string().optional(),
     })
     .optional(),
+  focusWeakSpotKeys: z.array(z.string().min(1)).max(20).optional(),
 });
 
 const QuizQuestionSchema = z.object({
@@ -25,6 +26,8 @@ const QuizQuestionSchema = z.object({
   question: z.string(),
   hint: z.string(),
   keyPoints: z.array(z.string()).min(1).max(6),
+  weakSpotKey: z.string().optional(),
+  weakSpotTitle: z.string().optional(),
 });
 
 const QuizResponseSchema = z.object({
@@ -87,8 +90,17 @@ export async function POST(req: NextRequest) {
       excerpt: n.excerpt,
     }));
 
-  const system = buildRecallSystemPrompt('quiz', docContext.doc, neighbors);
-  const prompt = `请针对《${docContext.doc.title}》生成 3 道高质量主动回忆自测题。`;
+  const system = buildRecallSystemPrompt(
+    'quiz',
+    docContext.doc,
+    neighbors,
+    { focusWeakSpotKeys: parsed.data.focusWeakSpotKeys }
+  );
+  const focusKeys = parsed.data.focusWeakSpotKeys?.filter(Boolean) ?? [];
+  const prompt =
+    focusKeys.length > 0
+      ? `请针对《${docContext.doc.title}》优先围绕当前聚焦卡壳点生成 3 道高质量主动回忆自测题，并为对应题目填写 weakSpotKey 与 weakSpotTitle。`
+      : `请针对《${docContext.doc.title}》生成 3 道高质量主动回忆自测题。`;
 
   try {
     const result = await generateText({
@@ -110,7 +122,7 @@ export async function POST(req: NextRequest) {
         model: resolvedModel.model,
         system:
           system +
-          '\n\n严格只返回纯 JSON，不要任何额外解释或 Markdown 代码块，格式：{"questions":[{"id":"q1","type":"concept","question":"...","hint":"...","keyPoints":["...","..."]}]}（type 只能是 concept | tradeoff | scenario，共 3 题）。',
+          '\n\n严格只返回纯 JSON，不要任何额外解释或 Markdown 代码块，格式：{"questions":[{"id":"q1","type":"concept","question":"...","hint":"...","keyPoints":["...","..."],"weakSpotKey":"h2:example","weakSpotTitle":"卡壳小节标题"}]}（type 只能是 concept | tradeoff | scenario，共 3 题；weakSpotKey/weakSpotTitle 仅在围绕卡壳点出题时填写）。',
         prompt,
       });
       const json = extractJsonObject(fallback.text);

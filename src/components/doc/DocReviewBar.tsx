@@ -42,6 +42,7 @@ export function DocReviewBar({
   onRate,
   onStatusChange,
   compact = false,
+  hasActiveWeakSpots = false,
 }: {
   doc: KbDocDetail;
   busy: boolean;
@@ -50,22 +51,34 @@ export function DocReviewBar({
   onStatusChange: (status: DocStatus) => void;
   /** Inline toolbar variant: collapses rating buttons into a dropdown on narrow containers. */
   compact?: boolean;
+  /** 存在未消红卡壳点时轻量建议 Hard；不拦截 Good / Easy。 */
+  hasActiveWeakSpots?: boolean;
 }) {
-  const ratingButtons = RATING_BUTTONS.map((btn) => (
-    <button
-      key={btn.key}
-      type="button"
-      disabled={busy}
-      onClick={() => onRate(btn.key)}
-      title={`${btn.label} · ${btn.hint}`}
-      aria-label={`${btn.label} · ${btn.hint}`}
-      className={`rounded-lg border ${
-        compact ? 'px-2.5 py-1' : 'px-3 py-1.5'
-      } font-medium transition disabled:opacity-50 ${btn.className}`}
-    >
-      {btn.label}
-    </button>
-  ));
+  const ratingButtons = RATING_BUTTONS.map((btn) => {
+    const suggested = hasActiveWeakSpots && btn.key === 'hard';
+    return (
+      <button
+        key={btn.key}
+        type="button"
+        disabled={busy}
+        onClick={() => onRate(btn.key)}
+        title={`${btn.label} · ${btn.hint}${suggested ? ' · 建议先聚焦卡壳小节' : ''}`}
+        aria-label={`${btn.label} · ${btn.hint}`}
+        className={`rounded-lg border ${
+          compact ? 'px-2.5 py-1' : 'px-3 py-1.5'
+        } font-medium transition disabled:opacity-50 ${btn.className} ${
+          suggested ? 'ring-2 ring-amber-300 ring-offset-1' : ''
+        }`}
+      >
+        {btn.label}
+        {suggested && (
+          <span className="ml-1 rounded bg-amber-200/80 px-1 py-px text-[9px] font-semibold text-amber-900">
+            建议
+          </span>
+        )}
+      </button>
+    );
+  });
 
   return (
     <div
@@ -93,6 +106,14 @@ export function DocReviewBar({
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
+        {hasActiveWeakSpots && (
+          <span
+            className="mr-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800"
+            title="评分不会自动清除卡壳标记；建议先针对卡壳小节选择「模糊」。"
+          >
+            有未消红卡壳点
+          </span>
+        )}
         <span className="mr-1 text-[var(--ink-secondary)]">打卡：</span>
         {compact ? (
           <>

@@ -457,6 +457,17 @@ test('锁：活进程不被抢占、PID 复用/超龄可回收、EACCES 视为�
     fs.writeFileSync(lockPath, `${deadPid}:1:dead\n`);
     assert.equal(queueCore.queueLockIsStale(lockPath), true);
 
+    // A stale reclaim gate is cleared by content/age, and its lifecycle never
+    // blocks lock acquisition.
+    fs.writeFileSync(gatePath, '999999999:1:stale\n');
+    const oldGate = (Date.now() - 3000) / 1000;
+    fs.utimesSync(gatePath, oldGate, oldGate);
+    assert.equal(queueCore.withQueueFileLock(kb, () => 'ok', { timeoutMs: 1000 }), 'ok');
+    assert.equal(fs.existsSync(gatePath), false, '陈旧 reclaim gate 应被清理');
+    assert.equal(fs.existsSync(lockPath), false);
+
+    fs.writeFileSync(lockPath, `${deadPid}:1:dead\n`);
+
     const run = (note: string) =>
       queueCore.withQueueFileLockAsync(kb, async () => {
         const { queue } = queueCore.loadQueueFile(kb);

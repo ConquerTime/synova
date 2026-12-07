@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import {
@@ -12,11 +12,19 @@ import {
   RefreshCw,
   Send,
   Settings,
+  Sparkles,
   Square,
+  Target,
 } from 'lucide-react';
 import { useKb } from './KbProvider';
 import { formatClientError } from '@/lib/kb/ui-meta';
 import type { RevisionAiSnapshot } from '@/lib/kb/revision-queue/types';
+import { parseAssistantMessage, type SynovaVerdict } from '@/lib/kb/ai-verdict';
+import {
+  reconcileWeakSpots,
+  resolveStoredWeakSpotKeys,
+  type MatchedWeakSpot,
+} from '@/lib/kb/weak-spots';
 import type { KbDocDetail } from '@/lib/kb/types';
 
 type AiTab = 'feynman' | 'quiz' | 'interviewer';
@@ -27,6 +35,8 @@ interface QuizQuestion {
   question: string;
   hint: string;
   keyPoints: string[];
+  weakSpotKey?: string;
+  weakSpotTitle?: string;
 }
 
 const QUIZ_TYPE_LABEL: Record<QuizQuestion['type'], string> = {
@@ -59,16 +69,29 @@ function shorten(text: string, max = 24): string {
 
 export function AiRecallPanel({
   doc,
+  focusWeakSpotKeys,
+  onWeakSpotResolved,
   onCaptureRevision,
 }: {
   doc: KbDocDetail;
+  /** `/review` 抽屉传入的定向聚焦 key；为空时按文档未消红弱点自动进入聚焦。 */
+  focusWeakSpotKeys?: string[];
+  onWeakSpotResolved?: (storedKey: string) => void;
   onCaptureRevision?: (
     snapshot: RevisionAiSnapshot,
     note: string
   ) => void | Promise<void>;
 }) {
-  const { aiStatus, aiStatusError, refreshAiStatus, aiOverride, setSettingsOpen } =
-    useKb();
+  const {
+    corpus,
+    aiStatus,
+    aiStatusError,
+    refreshAiStatus,
+    aiOverride,
+    setSettingsOpen,
+    resolveWeakSpot,
+    touchWeakSpots,
+  } = useKb();
   const [tab, setTab] = useState<AiTab>('feynman');
   const [draft, setDraft] = useState('');
   const [captureBusy, setCaptureBusy] = useState(false);
@@ -80,6 +103,72 @@ export function AiRecallPanel({
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [revealedQuizIds, setRevealedQuizIds] = useState<Set<string>>(() => new Set());
   const [revealedHints, setRevealedHints] = useState<Set<string>>(() => new Set());
+
+  // 弱点聚焦状态
+  const [focusOverride, setFocusOverride] = useState<boolean | null>(null);
+  const [selectedFocusKeys, setSelectedFocusKeys] = useState<string[] | null>(null);
+  const [confirmedVerdictKeys, setConfirmedVerdictKeys] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [confirmPendingKey, setConfirmPendingKey] = useState<string | null>(null);
+  const [confirmError, setConfirmError] = useState('');
+  const quizSeqRef = useRef(0);
+  const focusSignature = (focusWeakSpotKeys ?? []).join('|');
+
+  useEffect(() => {
+    // 切换文档或定向聚焦项时，废弃在途出题请求并清空上一篇的题目/揭示状态。
+    quizSeqRef.current += 1;
+    setFocusOverride(null);
+    setSelectedFocusKeys(null);
+    setConfirmedVerdictKeys(new Set());
+    setConfirmError('');
+    setQuizLoading(false);
+    setQuizError('');
+    setQuestions([]);
+    setRevealedQuizIds(new Set());
+    setRevealedHints(new Set());
+  }, [doc.id, focusSignature]);
+
+  const weakSpots = corpus?.reviewState.docs[doc.id]?.weakSpots;
+  const activeMatches = useMemo(
+    () =>
+      reconcileWeakSpots(
+        doc.headingGroups,
+        doc.mermaidBlocks,
+        weakSpots
+      ).matched,
+    [doc.headingGroups, doc.mermaidBlocks, weakSpots]
+  );
+
+  const autoFocusKeys = activeMatches.map((match) => match.currentKey);
+  const providedFocusKeys = (focusWeakSpotKeys ?? []).filter(Boolean);
+  const validFocusKeys = new Set([
+    ...doc.headingGroups.map((group) => group.key),
+    ...doc.mermaidBlocks.map((block) => block.weakSpotKey),
+  ]);
+  const defaultFocusKeys = (
+    providedFocusKeys.length > 0 ? providedFocusKeys : autoFocusKeys
+  ).filter((key) => validFocusKeys.has(key));
+  const effectiveFocusKeys = (selectedFocusKeys ?? defaultFocusKeys).filter(
+    (key) => validFocusKeys.has(key)
+  );
+  const focusMode =
+    focusOverride ??
+    (providedFocusKeys.length > 0 || activeMatches.length > 0);
+  const storedFocusKeys = resolveStoredWeakSpotKeys(
+    activeMatches,
+    effectiveFocusKeys
+  );
+
+  // 用户手动进入/切出弱点聚焦时，也清空旧的全篇快测题，避免模式错配。
+  useEffect(() => {
+    quizSeqRef.current += 1;
+    setQuizLoading(false);
+    setQuizError('');
+    setQuestions([]);
+    setRevealedQuizIds(new Set());
+    setRevealedHints(new Set());
+  }, [focusMode]);
 
   const activeProvider =
     aiOverride.provider ?? aiStatus?.activeProvider ?? 'openai-compatible';
@@ -127,12 +216,20 @@ export function AiRecallPanel({
           docId: doc.id,
           mode: chatMode,
           providerConfig: aiOverride,
+          ...(focusMode && effectiveFocusKeys.length > 0
+            ? { focusWeakSpotKeys: effectiveFocusKeys }
+            : {}),
         },
       }
     );
+    if (focusMode && effectiveFocusKeys.length > 0) {
+      void touchWeakSpots(doc.id, storedFocusKeys);
+    }
   };
 
   const handleGenerateQuiz = async () => {
+    const seq = quizSeqRef.current + 1;
+    quizSeqRef.current = seq;
     setQuizLoading(true);
     setQuizError('');
     setRevealedQuizIds(new Set());
@@ -144,6 +241,9 @@ export function AiRecallPanel({
         body: JSON.stringify({
           docId: doc.id,
           providerConfig: aiOverride,
+          ...(focusMode && effectiveFocusKeys.length > 0
+            ? { focusWeakSpotKeys: effectiveFocusKeys }
+            : {}),
         }),
       });
       const contentType = res.headers.get('content-type') || '';
@@ -158,13 +258,115 @@ export function AiRecallPanel({
       if (!res.ok || !data.questions) {
         throw new Error(data.error || '生成题目失败');
       }
+      if (seq !== quizSeqRef.current) return;
       setQuestions(data.questions);
+      if (focusMode && storedFocusKeys.length > 0) {
+        void touchWeakSpots(doc.id, storedFocusKeys);
+      }
     } catch (err) {
-      setQuizError(formatClientError(err));
+      if (seq === quizSeqRef.current) {
+        setQuizError(formatClientError(err));
+      }
     } finally {
-      setQuizLoading(false);
+      if (seq === quizSeqRef.current) {
+        setQuizLoading(false);
+      }
     }
   };
+
+  const focusTitleFor = (key: string): string => {
+    const match = activeMatches.find(
+      (item) => item.currentKey === key || item.key === key
+    );
+    return match?.title ?? key;
+  };
+
+  const handleConfirmVerdict = async (
+    verdict: SynovaVerdict,
+    match: MatchedWeakSpot
+  ) => {
+    if (confirmPendingKey) return;
+    setConfirmPendingKey(verdict.weakSpotKey);
+    setConfirmError('');
+    try {
+      await resolveWeakSpot(doc.id, match.key, 'ai');
+      setConfirmedVerdictKeys((prev) => {
+        const next = new Set(prev);
+        next.add(verdict.weakSpotKey);
+        return next;
+      });
+      onWeakSpotResolved?.(match.key);
+    } catch (err) {
+      setConfirmError(
+        err instanceof Error ? err.message : '确认消红失败'
+      );
+    } finally {
+      setConfirmPendingKey(null);
+    }
+  };
+
+  const enterFocus = () => {
+    setFocusOverride(true);
+    setSelectedFocusKeys(
+      activeMatches.length > 0 ? activeMatches.map((item) => item.currentKey) : null
+    );
+  };
+
+  const exitFocus = () => {
+    setFocusOverride(false);
+    setSelectedFocusKeys(null);
+  };
+
+  const focusBar = focusMode ? (
+    <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 text-xs text-amber-900">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1 font-medium">
+            <Target className="h-3.5 w-3.5" />
+            <span>弱点聚焦</span>
+            <span className="rounded bg-amber-200/70 px-1 py-px text-[10px]">
+              {effectiveFocusKeys.length} 项
+            </span>
+          </div>
+          {effectiveFocusKeys.length > 0 ? (
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {effectiveFocusKeys.slice(0, 6).map((key) => (
+                <span
+                  key={key}
+                  className="max-w-full truncate rounded border border-amber-300 bg-white px-1.5 py-0.5 text-[10px] text-amber-900"
+                  title={key}
+                >
+                  {focusTitleFor(key)}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-1 text-[11px] text-amber-800">
+              当前文档已无未消红卡壳点，本次将按全篇抽测。
+            </p>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={exitFocus}
+          className="shrink-0 rounded border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-medium text-amber-900 hover:bg-amber-100"
+        >
+          切回全篇抽测
+        </button>
+      </div>
+    </div>
+  ) : (
+    activeMatches.length > 0 && (
+      <button
+        type="button"
+        onClick={enterFocus}
+        className="mb-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
+      >
+        <Target className="h-3.5 w-3.5" />
+        <span>进入弱点聚焦（{activeMatches.length}）</span>
+      </button>
+    )
+  );
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden">
@@ -228,6 +430,8 @@ export function AiRecallPanel({
         )
       )}
 
+      {focusBar}
+
       {tab === 'quiz' ? (
         <div className="min-w-0 flex-1 space-y-3 overflow-y-auto pr-0.5">
           <button
@@ -239,12 +443,18 @@ export function AiRecallPanel({
             {quizLoading ? (
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>基于文档与关联项目出题中…</span>
+                <span>{focusMode ? '围绕卡壳点出题中…' : '基于文档与关联项目出题中…'}</span>
               </>
             ) : (
               <>
                 <Brain className="h-3.5 w-3.5" />
-                <span>{questions.length > 0 ? '重新生成 3 题' : '围绕当前知识生成 3 题'}</span>
+                <span>
+                  {questions.length > 0
+                    ? '重新生成 3 题'
+                    : focusMode
+                      ? '围绕卡壳点生成 3 题'
+                      : '围绕当前知识生成 3 题'}
+                </span>
               </>
             )}
           </button>
@@ -299,6 +509,15 @@ export function AiRecallPanel({
                     </button>
                   </span>
                 </div>
+
+                {(q.weakSpotTitle || q.weakSpotKey) && (
+                  <div className="mb-1.5 inline-flex max-w-full items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
+                    <Target className="h-3 w-3 shrink-0" />
+                    <span className="truncate">
+                      卡壳项 · {q.weakSpotTitle ?? q.weakSpotKey}
+                    </span>
+                  </div>
+                )}
 
                 <p className="font-medium leading-relaxed text-[var(--ink-primary)] break-words">
                   {q.question}
@@ -363,7 +582,9 @@ export function AiRecallPanel({
             {messages.length === 0 ? (
               <div className="py-8 text-center">
                 <p className="text-[var(--ink-secondary)]">
-                  已自动注入《{doc.title}》及 1 跳关联节点上下文。
+                  {focusMode && effectiveFocusKeys.length > 0
+                    ? `已自动注入《${doc.title}》与 ${effectiveFocusKeys.length} 个聚焦卡壳点上下文。`
+                    : `已自动注入《${doc.title}》及 1 跳关联节点上下文。`}
                 </p>
                 <button
                   type="button"
@@ -378,51 +599,124 @@ export function AiRecallPanel({
                 </button>
               </div>
             ) : (
-              messages.map((m, messageIndex) => (
-                <div
-                  key={m.id}
-                  className={`min-w-0 rounded-lg px-3 py-2 leading-relaxed break-words [overflow-wrap:anywhere] ${
-                    m.role === 'user'
-                      ? 'ml-4 bg-blue-600 text-white'
-                      : 'mr-2 border border-[var(--line-hairline)] bg-white text-[var(--ink-primary)]'
-                  }`}
-                >
-                  <div className="mb-0.5 text-[10px] opacity-70">
-                    {m.role === 'user'
-                      ? '我'
-                      : chatMode === 'feynman'
-                        ? '费曼听众'
-                        : 'AI 面试官'}
-                  </div>
-                  <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                    {m.parts.map((part, idx) =>
-                      part.type === 'text' ? <span key={idx}>{part.text}</span> : null
-                    )}
-                  </div>
-                  {m.role === 'assistant' && onCaptureRevision ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const answer = messageText(m as unknown as MessageLike);
-                        const question = previousUserText(
-                          messages as unknown as MessageLike[],
-                          messageIndex
-                        );
-                        void captureRevision(
-                          { question, answer },
-                          `沉淀「${shorten(question || answer)}」的盲区与补充`
-                        );
-                      }}
-                      disabled={captureBusy}
-                      className="mt-1.5 text-[11px] font-medium text-violet-700 hover:underline disabled:opacity-50"
+              messages.map((m, messageIndex) => {
+                if (m.role === 'user') {
+                  return (
+                    <div
+                      key={m.id}
+                      className="ml-4 min-w-0 rounded-lg bg-blue-600 px-3 py-2 leading-relaxed text-white break-words [overflow-wrap:anywhere]"
                     >
-                      {captureBusy ? '沉淀中…' : '沉淀为修订项'}
-                    </button>
-                  ) : null}
-                </div>
-              ))
+                      <div className="mb-0.5 text-[10px] opacity-70">我</div>
+                      <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                        {m.parts.map((part, idx) =>
+                          part.type === 'text' ? (
+                            <span key={idx}>{part.text}</span>
+                          ) : null
+                        )}
+                      </div>
+                    </div>
+                  );
+                }
+
+                const raw = m.parts
+                  .map((part) => (part.type === 'text' ? part.text : ''))
+                  .join('');
+                const parsed = parseAssistantMessage(raw);
+                const verdictMatch = parsed.verdict
+                  ? activeMatches.find(
+                      (item) =>
+                        item.currentKey === parsed.verdict!.weakSpotKey ||
+                        item.key === parsed.verdict!.weakSpotKey
+                    )
+                  : undefined;
+                const canConfirm =
+                  parsed.verdict?.verdict === 'pass' &&
+                  Boolean(verdictMatch) &&
+                  effectiveFocusKeys.includes(parsed.verdict.weakSpotKey) &&
+                  !confirmedVerdictKeys.has(parsed.verdict.weakSpotKey) &&
+                  !isStreaming;
+                const showMissing =
+                  parsed.verdict &&
+                  parsed.verdict.verdict !== 'pass' &&
+                  !isStreaming;
+
+                return (
+                  <div
+                    key={m.id}
+                    className="mr-2 min-w-0 rounded-lg border border-[var(--line-hairline)] bg-white px-3 py-2 leading-relaxed text-[var(--ink-primary)] break-words [overflow-wrap:anywhere]"
+                  >
+                    <div className="mb-0.5 text-[10px] opacity-70">
+                      {chatMode === 'feynman' ? '费曼听众' : 'AI 面试官'}
+                    </div>
+                    <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                      {parsed.text}
+                    </div>
+
+                    {canConfirm && parsed.verdict && verdictMatch && (
+                      <button
+                        type="button"
+                        disabled={confirmPendingKey === parsed.verdict.weakSpotKey}
+                        onClick={() =>
+                          void handleConfirmVerdict(parsed.verdict!, verdictMatch)
+                        }
+                        className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
+                      >
+                        {confirmPendingKey === parsed.verdict.weakSpotKey ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="h-3 w-3" />
+                        )}
+                        <span>✅ AI 判定已答通 · 确认消红</span>
+                      </button>
+                    )}
+
+                    {showMissing && parsed.verdict && (
+                      <details className="mt-2 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
+                        <summary className="cursor-pointer font-medium">
+                          AI 判定：{parsed.verdict.verdict === 'partial' ? '部分答通' : '尚未答通'}
+                          {parsed.verdict.reason ? ` · ${parsed.verdict.reason}` : ''}
+                        </summary>
+                        {parsed.verdict.missingPoints.length > 0 && (
+                          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                            {parsed.verdict.missingPoints.map((point, idx) => (
+                              <li key={idx}>{point}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </details>
+                    )}
+
+                    {onCaptureRevision ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const answer = messageText(m as unknown as MessageLike);
+                          const question = previousUserText(
+                            messages as unknown as MessageLike[],
+                            messageIndex
+                          );
+                          void captureRevision(
+                            { question, answer },
+                            `沉淀「${shorten(question || answer)}」的盲区与补充`
+                          );
+                        }}
+                        disabled={captureBusy}
+                        className="mt-1.5 text-[11px] font-medium text-violet-700 hover:underline disabled:opacity-50"
+                      >
+                        {captureBusy ? '沉淀中…' : '沉淀为修订项'}
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })
             )}
           </div>
+
+          {confirmError && (
+            <div className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700">
+              {confirmError}
+            </div>
+          )}
 
           {error && (
             <div className="mt-2 flex max-h-36 min-w-0 items-start gap-1.5 overflow-y-auto rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">
@@ -450,7 +744,11 @@ export function AiRecallPanel({
                   void handleSend();
                 }
               }}
-              placeholder="输入你的复述或回答（Enter 发送，Shift+Enter 换行）…"
+              placeholder={
+                focusMode
+                  ? '先口述当前卡壳项的核心机制与边界（Enter 发送，Shift+Enter 换行）…'
+                  : '输入你的复述或回答（Enter 发送，Shift+Enter 换行）…'
+              }
               className="min-w-0 flex-1 resize-none rounded-lg border border-[var(--line-hairline)] bg-white px-2.5 py-2 text-xs text-[var(--ink-primary)] focus:border-blue-600 focus:outline-none"
             />
             {isStreaming ? (

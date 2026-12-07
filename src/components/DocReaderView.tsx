@@ -68,6 +68,7 @@ import {
   loadDocFullscreen,
   persistDocFullscreen,
 } from '@/lib/kb/doc-fullscreen';
+import { reconcileWeakSpots } from '@/lib/kb/weak-spots';
 import {
   buildLocalOpenUri,
   docHref,
@@ -80,6 +81,7 @@ import type {
   FsrsRatingKey,
   LocalOpenMode,
   StudyMode,
+  WeakSpotMarkInput,
 } from '@/lib/kb/types';
 
 type RightPanel = 'context' | 'ai';
@@ -232,6 +234,9 @@ export function DocReaderView({ docId }: { docId: string }) {
     corpus,
     rateDoc,
     setDocStatus,
+    markWeakSpot: markWeakSpotApi,
+    resolveWeakSpot: resolveWeakSpotApi,
+    cleanupWeakSpots: cleanupWeakSpotsApi,
     openLocalFile,
     openMode,
     setOpenMode,
@@ -853,6 +858,47 @@ export function DocReaderView({ docId }: { docId: string }) {
     await refresh();
   };
 
+  const flashRatingNotice = (message: string) => {
+    setRatingNotice(message);
+    window.setTimeout(() => setRatingNotice(''), 3000);
+  };
+
+  const handleMarkWeakSpot = async (input: WeakSpotMarkInput) => {
+    try {
+      await markWeakSpotApi(doc.id, input);
+      await refresh();
+      flashRatingNotice('已标记卡壳弱点');
+    } catch (err) {
+      flashRatingNotice(err instanceof Error ? err.message : '标记卡壳失败');
+    }
+  };
+
+  const handleResolveWeakSpot = async (key: string) => {
+    try {
+      await resolveWeakSpotApi(doc.id, key, 'manual');
+      await refresh();
+      flashRatingNotice('已确认掌握并消红');
+    } catch (err) {
+      flashRatingNotice(err instanceof Error ? err.message : '消红失败');
+    }
+  };
+
+  const handleCleanupWeakSpots = async (keys: string[]) => {
+    try {
+      await cleanupWeakSpotsApi(doc.id, keys);
+      await refresh();
+      flashRatingNotice(`已清理 ${keys.length} 条漂移卡壳项`);
+    } catch (err) {
+      flashRatingNotice(err instanceof Error ? err.message : '清理卡壳项失败');
+    }
+  };
+
+  const activeWeakSpotCount = reconcileWeakSpots(
+    doc.headingGroups,
+    doc.mermaidBlocks,
+    reviewRecord?.weakSpots
+  ).matched.length;
+
   return (
     <div className="flex min-h-screen flex-col">
       {/* Top Document Bar */}
@@ -1172,6 +1218,10 @@ export function DocReaderView({ docId }: { docId: string }) {
               onNavigateDoc={handleNavigateDoc}
               onCaptureSection={handleCaptureSection}
               fullscreen={fullscreenActive}
+              weakSpots={reviewRecord?.weakSpots}
+              onMarkWeakSpot={(input) => void handleMarkWeakSpot(input)}
+              onResolveWeakSpot={(key) => void handleResolveWeakSpot(key)}
+              onCleanupWeakSpots={(keys) => void handleCleanupWeakSpots(keys)}
             />
           )}
 
@@ -1224,7 +1274,13 @@ export function DocReaderView({ docId }: { docId: string }) {
                 onNavigateDoc={handleNavigateDoc}
               />
             ) : (
-              <AiRecallPanel doc={doc} onCaptureRevision={handleAiCapture} />
+              <AiRecallPanel
+                doc={doc}
+                onCaptureRevision={handleAiCapture}
+                onWeakSpotResolved={() => {
+                  void refresh();
+                }}
+              />
             )}
           </div>
         </aside>
@@ -1277,6 +1333,7 @@ export function DocReaderView({ docId }: { docId: string }) {
               doc={doc}
               busy={ratingBusy}
               notice={ratingNotice}
+              hasActiveWeakSpots={activeWeakSpotCount > 0}
               onRate={(rating) => void handleRate(rating)}
               onStatusChange={(status) => void handleStatusChange(status)}
             />

@@ -28,6 +28,7 @@ import { HtmlDocPreview } from './HtmlDocPreview';
 import { useDocDetail } from './useDocDetail';
 import { useReadingProgress } from './useReadingProgress';
 import { buildStudyHref, normalizeStudyMode } from '@/lib/kb/study-mode';
+import { reconcileWeakSpots } from '@/lib/kb/weak-spots';
 import {
   buildLocalOpenUri,
   docHref,
@@ -43,6 +44,7 @@ import type {
   KbDocSummary,
   MasteryLevel,
   StudyMode,
+  WeakSpotMarkInput,
 } from '@/lib/kb/types';
 
 const TABS: ReadonlyArray<{ id: DocTab; label: string }> = [
@@ -152,6 +154,9 @@ export function DocWorkbenchPanel({
     corpus,
     rateDoc,
     setDocStatus,
+    markWeakSpot,
+    resolveWeakSpot,
+    cleanupWeakSpots,
     openLocalFile,
     openMode,
     refreshCorpus,
@@ -303,6 +308,44 @@ export function DocWorkbenchPanel({
   const handleRetry = useCallback(() => {
     void refresh();
   }, [refresh]);
+
+  const handleMarkWeakSpot = async (input: WeakSpotMarkInput) => {
+    if (!data) return;
+    try {
+      await markWeakSpot(data.doc.id, input);
+      await refresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '标记卡壳失败');
+    }
+  };
+
+  const handleResolveWeakSpot = async (key: string) => {
+    if (!data) return;
+    try {
+      await resolveWeakSpot(data.doc.id, key, 'manual');
+      await refresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '消红失败');
+    }
+  };
+
+  const handleCleanupWeakSpots = async (keys: string[]) => {
+    if (!data) return;
+    try {
+      await cleanupWeakSpots(data.doc.id, keys);
+      await refresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '清理卡壳项失败');
+    }
+  };
+
+  const activeWeakSpotCount = data
+    ? reconcileWeakSpots(
+        data.doc.headingGroups,
+        data.doc.mermaidBlocks,
+        data.reviewRecord?.weakSpots
+      ).matched.length
+    : 0;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--bg-surface)]">
@@ -567,6 +610,7 @@ export function DocWorkbenchPanel({
                         notice={ratingNotice}
                         onRate={(rating) => void handleRate(rating)}
                         onStatusChange={(status) => void handleStatusChange(status)}
+                        hasActiveWeakSpots={activeWeakSpotCount > 0}
                         compact
                       />
                     </div>
@@ -577,6 +621,10 @@ export function DocWorkbenchPanel({
                       mode={studyMode}
                       existingDocIds={existingDocIds}
                       onNavigateDoc={onNavigateDoc}
+                      weakSpots={data.reviewRecord?.weakSpots}
+                      onMarkWeakSpot={(input) => void handleMarkWeakSpot(input)}
+                      onResolveWeakSpot={(key) => void handleResolveWeakSpot(key)}
+                      onCleanupWeakSpots={(keys) => void handleCleanupWeakSpots(keys)}
                     />
                   </div>
                 </>
@@ -603,7 +651,13 @@ export function DocWorkbenchPanel({
 
             {tab === 'ai' && !isHtml && (
               <div className="px-4 py-4">
-                <AiRecallPanel key={data.doc.id} doc={data.doc} />
+                <AiRecallPanel
+                key={data.doc.id}
+                doc={data.doc}
+                onWeakSpotResolved={() => {
+                  void refresh();
+                }}
+              />
               </div>
             )}
           </>

@@ -12,6 +12,7 @@ import {
   EyeOff,
   FileCode2,
   FileWarning,
+  Flag,
   Link2Off,
   Network,
   Sparkles,
@@ -101,6 +102,9 @@ export default function HomePage() {
   };
   for (const d of corpus.docs) layerCounts[d.layer]++;
 
+  const weakSpotCount = corpus.weakSpots.activeCount;
+  const weakSpotDocCount = corpus.weakSpots.docCount;
+
   return (
     <div className="mx-auto max-w-7xl px-6 py-6">
       {/* Header & Layer Strip */}
@@ -131,6 +135,34 @@ export default function HomePage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Main Column */}
         <div className="space-y-6 lg:col-span-8">
+          {weakSpotCount > 0 && (
+            <section className="rounded-xl border border-red-200 bg-gradient-to-r from-red-50 via-amber-50 to-white p-5">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Flag className="h-4 w-4 text-red-600" />
+                    <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                      今日 5 分钟弱点补漏
+                    </h2>
+                    <span className="tabular-nums rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-700">
+                      {weakSpotCount} 个待补弱点
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+                    涉及 {weakSpotDocCount} 篇文档的 H2 / Mermaid 卡壳点；按复发次数与到期优先级自动抽 5 项，逐项盲讲或原地 AI 追问后消红。
+                  </p>
+                </div>
+                <Link
+                  href="/review?tab=weak-spots"
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-red-700"
+                >
+                  <span>开始今日补漏</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            </section>
+          )}
+
           {/* Ad-hoc Post-Learning Self-Check */}
           <section className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)]">
             <div className="flex items-center justify-between border-b border-[var(--line-hairline)] px-5 py-3.5">

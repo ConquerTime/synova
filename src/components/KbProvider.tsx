@@ -14,10 +14,13 @@ import type {
 import type {
   AiRuntimeOverride,
   AiStatusPayload,
+  DocReviewRecord,
   DocStatus,
   FsrsRatingKey,
   KbCorpusResponse,
   LocalOpenMode,
+  WeakSpotMarkInput,
+  WeakSpotResolvedBy,
 } from '@/lib/kb/types';
 
 const AI_CONFIG_STORAGE_KEY = 'second-brain-ai-config-v1';
@@ -48,6 +51,23 @@ interface KbContextValue {
   setKbRoot: (input: KbSettingsRequest) => Promise<KbSettingsPayload>;
   rateDoc: (docId: string, rating: FsrsRatingKey, note?: string) => Promise<void>;
   setDocStatus: (docId: string, status: DocStatus) => Promise<void>;
+  markWeakSpot: (
+    docId: string,
+    input: WeakSpotMarkInput
+  ) => Promise<DocReviewRecord | null>;
+  resolveWeakSpot: (
+    docId: string,
+    key: string,
+    resolvedBy: WeakSpotResolvedBy
+  ) => Promise<DocReviewRecord | null>;
+  touchWeakSpots: (
+    docId: string,
+    keys: string[]
+  ) => Promise<DocReviewRecord | null>;
+  cleanupWeakSpots: (
+    docId: string,
+    keys: string[]
+  ) => Promise<DocReviewRecord | null>;
   openLocalFile: (
     relPath: string,
     options?: { reveal?: boolean; mode?: LocalOpenMode } | boolean
@@ -401,6 +421,50 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
     [refreshCorpus]
   );
 
+  const postWeakSpot = useCallback(
+    async (body: Record<string, unknown>): Promise<DocReviewRecord | null> => {
+      const res = await fetch('/api/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        record?: DocReviewRecord | null;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || '更新卡壳弱点失败');
+      }
+      await refreshCorpus();
+      return data.record ?? null;
+    },
+    [refreshCorpus]
+  );
+
+  const markWeakSpot = useCallback(
+    (docId: string, input: WeakSpotMarkInput) =>
+      postWeakSpot({ action: 'weak-spot-mark', docId, ...input }),
+    [postWeakSpot]
+  );
+
+  const resolveWeakSpot = useCallback(
+    (docId: string, key: string, resolvedBy: WeakSpotResolvedBy) =>
+      postWeakSpot({ action: 'weak-spot-resolve', docId, key, resolvedBy }),
+    [postWeakSpot]
+  );
+
+  const touchWeakSpots = useCallback(
+    (docId: string, keys: string[]) =>
+      postWeakSpot({ action: 'weak-spot-touch', docId, keys }),
+    [postWeakSpot]
+  );
+
+  const cleanupWeakSpots = useCallback(
+    (docId: string, keys: string[]) =>
+      postWeakSpot({ action: 'weak-spot-cleanup', docId, keys }),
+    [postWeakSpot]
+  );
+
   const openLocalFile = useCallback(
     async (
       relPath: string,
@@ -455,6 +519,10 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
         setKbRoot,
         rateDoc,
         setDocStatus,
+        markWeakSpot,
+        resolveWeakSpot,
+        touchWeakSpots,
+        cleanupWeakSpots,
         openLocalFile,
         revisionQueue,
         revisionQueueLoading,
