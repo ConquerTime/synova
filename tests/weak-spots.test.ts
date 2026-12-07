@@ -373,6 +373,73 @@ test('resolveStoredWeakSpotKeys maps fallback current keys back to stored keys f
   }
 });
 
+test('mermaid exact key requires a matching fingerprint and falls back to the moved diagram', () => {
+  const doc = parseMarkdownDoc(
+    '/tmp/kb/wiki/demo/groups.md',
+    '/tmp/kb',
+    GROUP_DOC,
+    1733000000000
+  );
+  const [firstBlock, secondBlock] = doc.mermaidBlocks;
+  assert.notEqual(firstBlock.fingerprint, secondBlock.fingerprint);
+
+  // 模拟在更早位置插入一张图后 localIndex 平移：存储 key 仍指向 index 0，
+  // 但内容指纹属于已移动到 index 1 的原图。
+  const moved = weakSpot({
+    key: 'mermaid:有正文:0',
+    kind: 'mermaid',
+    anchorId: '有正文',
+    titleSnapshot: '旧图',
+    fingerprint: secondBlock.fingerprint,
+  });
+
+  const result = reconcileWeakSpots(
+    doc.headingGroups,
+    doc.mermaidBlocks,
+    { [moved.key]: moved }
+  );
+
+  assert.equal(result.matched.length, 1);
+  assert.equal(result.matched[0].currentKey, 'mermaid:有正文:1');
+  assert.equal(result.matched[0].fingerprint, secondBlock.fingerprint);
+  assert.equal(result.drifted.length, 0);
+});
+
+test('reconciliation reserves each target so two records never bind the same section', () => {
+  const doc = parseMarkdownDoc(
+    '/tmp/kb/wiki/demo/groups.md',
+    '/tmp/kb',
+    GROUP_DOC,
+    1733000000000
+  );
+  const exact = weakSpot({
+    key: 'h2:有正文',
+    kind: 'h2',
+    anchorId: '有正文',
+    titleSnapshot: '有正文',
+  });
+  const legacyFallback = weakSpot({
+    key: 'h2:legacy',
+    kind: 'h2',
+    anchorId: 'legacy',
+    titleSnapshot: '有正文',
+  });
+
+  // 回退项排在前面也不能抢走后续精确 key 的目标。
+  const result = reconcileWeakSpots(
+    doc.headingGroups,
+    doc.mermaidBlocks,
+    { [legacyFallback.key]: legacyFallback, [exact.key]: exact }
+  );
+
+  assert.equal(result.matched.length, 1);
+  assert.equal(result.matched[0].key, 'h2:有正文');
+  assert.deepEqual(
+    result.drifted.map((item) => item.key),
+    ['h2:legacy']
+  );
+});
+
 test('buildWeakSpotSummary counts matched active spots, docs, and drift without resolved entries', () => {
   const doc = parseMarkdownDoc(
     '/tmp/kb/wiki/demo/groups.md',

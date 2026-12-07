@@ -42,13 +42,19 @@ function matchHeadingGroup(
   record: WeakSpotRecord,
   groups: HeadingGroup[]
 ): HeadingGroup | null {
-  const exact = groups.find((group) => group.key === record.key);
-  if (exact) return exact;
+  return groups.find((group) => group.key === record.key) ?? null;
+}
 
+function fallbackHeadingGroup(
+  record: WeakSpotRecord,
+  groups: HeadingGroup[],
+  claimed: ReadonlySet<string>
+): HeadingGroup | null {
   const candidates = groups.filter(
     (group) => group.heading === record.titleSnapshot
   );
-  return candidates.length === 1 ? candidates[0] : null;
+  if (candidates.length !== 1) return null;
+  return claimed.has(candidates[0].key) ? null : candidates[0];
 }
 
 function matchMermaidBlock(
@@ -56,18 +62,67 @@ function matchMermaidBlock(
   blocks: MermaidBlock[]
 ): MermaidBlock | null {
   const exact = blocks.find((block) => block.weakSpotKey === record.key);
-  if (exact) return exact;
+  if (!exact) return null;
+  // 同 H2 下插入/删除更早的图会让 localIndex 平移；精确 key 必须同时校验内容指纹，
+  // 否则会把旧卡壳项误绑到另一张图上。
+  if (record.fingerprint && exact.fingerprint !== record.fingerprint) return null;
+  return exact;
+}
 
+function fallbackMermaidBlock(
+  record: WeakSpotRecord,
+  blocks: MermaidBlock[],
+  claimed: ReadonlySet<string>
+): MermaidBlock | null {
   if (!record.fingerprint) return null;
   const candidates = blocks.filter(
     (block) => block.fingerprint === record.fingerprint
   );
-  return candidates.length === 1 ? candidates[0] : null;
+  if (candidates.length !== 1) return null;
+  return claimed.has(candidates[0].weakSpotKey) ? null : candidates[0];
+}
+
+function toHeadingMatch(
+  record: WeakSpotRecord,
+  group: HeadingGroup
+): MatchedWeakSpot {
+  return {
+    key: record.key,
+    currentKey: group.key,
+    kind: 'h2',
+    anchorId: group.anchorId,
+    title: group.heading,
+    titleSnapshot: record.titleSnapshot,
+    stuckCount: record.stuckCount,
+    markedAt: record.markedAt,
+    lastTestedAt: record.lastTestedAt,
+  };
+}
+
+function toMermaidMatch(
+  record: WeakSpotRecord,
+  block: MermaidBlock
+): MatchedWeakSpot {
+  return {
+    key: record.key,
+    currentKey: block.weakSpotKey,
+    kind: 'mermaid',
+    anchorId: block.parentH2AnchorId,
+    title: block.heading,
+    titleSnapshot: record.titleSnapshot,
+    fingerprint: block.fingerprint,
+    stuckCount: record.stuckCount,
+    markedAt: record.markedAt,
+    lastTestedAt: record.lastTestedAt,
+  };
 }
 
 /**
  * Reconciles stored active weak spots against the document's current structure:
  * exact key → unique title snapshot (h2) / content fingerprint (mermaid) → drifted.
+ *
+ * 两阶段匹配避免多个旧记录绑定到同一目标：先分配全部精确 key，再让回退匹配
+ * 只选择未被占用的目标；仍失配的条目进入 drifted，不会静默覆盖。
  */
 export function reconcileWeakSpots(
   groups: HeadingGroup[],
@@ -78,57 +133,56 @@ export function reconcileWeakSpots(
   const drifted: DriftedWeakSpot[] = [];
   if (!weakSpots) return { matched, drifted };
 
-  for (const record of Object.values(weakSpots)) {
-    if (record.status !== 'active') continue;
+  const records = Object.values(weakSpots).filter(
+    (record) => record.status === 'active'
+  );
+  const matchedByKey = new Map<string, MatchedWeakSpot>();
+  const claimed = new Set<string>();
 
+  const assign = (record: WeakSpotRecord, match: MatchedWeakSpot) => {
+    matchedByKey.set(record.key, match);
+    claimed.add(match.currentKey);
+  };
+
+  // Phase 1: exact stored key.
+  for (const record of records) {
     if (record.kind === 'h2') {
       const group = matchHeadingGroup(record, groups);
-      if (!group) {
-        drifted.push({
-          key: record.key,
-          kind: record.kind,
-          titleSnapshot: record.titleSnapshot,
-          stuckCount: record.stuckCount,
-          markedAt: record.markedAt,
-        });
-        continue;
+      if (group && !claimed.has(group.key)) {
+        assign(record, toHeadingMatch(record, group));
       }
-      matched.push({
-        key: record.key,
-        currentKey: group.key,
-        kind: 'h2',
-        anchorId: group.anchorId,
-        title: group.heading,
-        titleSnapshot: record.titleSnapshot,
-        stuckCount: record.stuckCount,
-        markedAt: record.markedAt,
-        lastTestedAt: record.lastTestedAt,
-      });
       continue;
     }
-
     const block = matchMermaidBlock(record, blocks);
-    if (!block) {
-      drifted.push({
-        key: record.key,
-        kind: record.kind,
-        titleSnapshot: record.titleSnapshot,
-        stuckCount: record.stuckCount,
-        markedAt: record.markedAt,
-      });
+    if (block && !claimed.has(block.weakSpotKey)) {
+      assign(record, toMermaidMatch(record, block));
+    }
+  }
+
+  // Phase 2: unique fallback into still-unclaimed targets.
+  for (const record of records) {
+    if (matchedByKey.has(record.key)) continue;
+    if (record.kind === 'h2') {
+      const group = fallbackHeadingGroup(record, groups, claimed);
+      if (group) assign(record, toHeadingMatch(record, group));
       continue;
     }
-    matched.push({
+    const block = fallbackMermaidBlock(record, blocks, claimed);
+    if (block) assign(record, toMermaidMatch(record, block));
+  }
+
+  for (const record of records) {
+    const match = matchedByKey.get(record.key);
+    if (match) {
+      matched.push(match);
+      continue;
+    }
+    drifted.push({
       key: record.key,
-      currentKey: block.weakSpotKey,
-      kind: 'mermaid',
-      anchorId: block.parentH2AnchorId,
-      title: block.heading,
+      kind: record.kind,
       titleSnapshot: record.titleSnapshot,
-      fingerprint: block.fingerprint,
       stuckCount: record.stuckCount,
       markedAt: record.markedAt,
-      lastTestedAt: record.lastTestedAt,
     });
   }
 

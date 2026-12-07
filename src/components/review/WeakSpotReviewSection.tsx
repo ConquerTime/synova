@@ -18,7 +18,6 @@ import { MermaidDiagram } from '@/components/MermaidDiagram';
 import {
   buildWeakSpotBatches,
   weakSpotIdentityKey,
-  WEAK_SPOT_BATCH_SIZE,
   type WeakSpotCandidate,
 } from '@/lib/kb/weak-spot-slices';
 import { docHref, LAYER_META } from '@/lib/kb/ui-meta';
@@ -66,6 +65,7 @@ export function WeakSpotReviewSection() {
 
   const current = round?.[index] ?? null;
   const roundDone = round !== null && index >= round.length;
+  const roundSize = Math.max(1, round?.length ?? 0);
   const doneCount = Object.values(results).filter((value) => value === 'done').length;
   const skippedCount = Object.values(results).filter(
     (value) => value === 'skipped'
@@ -175,7 +175,7 @@ export function WeakSpotReviewSection() {
           <span>本组弱点补漏完成</span>
         </div>
         <p className="mt-1 text-xs text-[var(--ink-secondary)]">
-          已完成 {doneCount} / {WEAK_SPOT_BATCH_SIZE}，跳过 {skippedCount} 项
+          已完成 {doneCount} / {roundSize}，跳过 {skippedCount} 项
           {batches.length > 0
             ? `；还有 ${batches.flat().length} 个弱点可继续补漏。`
             : '；剩余未消红弱点已清空。'}
@@ -227,7 +227,7 @@ export function WeakSpotReviewSection() {
       ) ?? null)
     : null;
   const isRevealed = revealedKey === currentIdentity;
-  const progress = Math.round((doneCount / WEAK_SPOT_BATCH_SIZE) * 100);
+  const progress = Math.round((doneCount / roundSize) * 100);
   const showDetailLoading = detailLoading || (!detailForCurrent && !detailError);
 
   return (
@@ -250,7 +250,7 @@ export function WeakSpotReviewSection() {
           </div>
           <div className="w-full max-w-[180px]">
             <div className="mb-1 text-right text-[11px] font-medium text-[var(--ink-secondary)]">
-              已完成 {doneCount} / {WEAK_SPOT_BATCH_SIZE}
+              已完成 {doneCount} / {roundSize}
             </div>
             <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
               <div
@@ -451,7 +451,10 @@ export function WeakSpotReviewSection() {
               <AiRecallPanel
                 doc={detailForCurrent}
                 focusWeakSpotKeys={[current.currentKey]}
-                onWeakSpotResolved={() => completeCurrent('done')}
+                onWeakSpotResolved={(storedKey) => {
+                  // 只推进当前卡片；AI 若判定同文档其它弱点，不应跳过眼前这一项。
+                  if (storedKey === current.key) completeCurrent('done');
+                }}
               />
             </div>
           </aside>

@@ -571,6 +571,7 @@ export function AiRecallPanel({
                 const canConfirm =
                   parsed.verdict?.verdict === 'pass' &&
                   Boolean(verdictMatch) &&
+                  effectiveFocusKeys.includes(parsed.verdict.weakSpotKey) &&
                   !confirmedVerdictKeys.has(parsed.verdict.weakSpotKey) &&
                   !isStreaming;
                 const showMissing =

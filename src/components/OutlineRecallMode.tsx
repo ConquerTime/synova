@@ -202,7 +202,12 @@ export function OutlineRecallMode({
                       <Flag className="h-3.5 w-3.5" />
                       <span>{activeMatch ? '已卡壳' : '卡壳'}</span>
                     </button>
-                    <span className="inline-flex items-center gap-1 rounded-md border border-[var(--line-hairline)] bg-white px-2 py-1 text-xs font-medium text-[var(--ink-secondary)]">
+                    <button
+                      type="button"
+                      onClick={() => toggleOne(group.key)}
+                      aria-expanded={isOpen}
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--line-hairline)] bg-white px-2 py-1 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-tint)]"
+                    >
                       {isOpen ? (
                         <>
                           <ChevronDown className="h-3.5 w-3.5" />
@@ -214,7 +219,7 @@ export function OutlineRecallMode({
                           <span>展开核对</span>
                         </>
                       )}
-                    </span>
+                    </button>
                   </div>
                 </div>
 
