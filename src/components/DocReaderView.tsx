@@ -34,15 +34,10 @@ import {
   buildRouteHref,
   computeRouteProgress,
   getRouteProgress,
-  loadReadingRouteState,
   parseRouteId,
-  saveRouteDocCompleted,
-  saveRouteLastDoc,
-  setRouteDocCompleted,
-  setRouteLastDoc,
   validRouteMembers,
 } from '@/lib/kb/reading-route';
-import type { ReadingRouteState } from '@/lib/kb/reading-route';
+import { useRouteProgress } from './doc/useRouteProgress';
 import { ContextDrawer } from './ContextDrawer';
 import { AiRecallPanel } from './AiRecallPanel';
 import { FormatCheckModal } from './FormatCheckModal';
@@ -110,57 +105,32 @@ export function DocReaderView({ docId }: { docId: string }) {
     return routes.find((candidate) => candidate.id === currentDocId) ?? null;
   }, [currentDocId, routes]);
 
-  const [routeState, setRouteState] = useState<ReadingRouteState>(() =>
-    loadReadingRouteState()
-  );
-  const routeStateRef = useRef(routeState);
-  routeStateRef.current = routeState;
+  const {
+    state: routeState,
+    setLastDoc: setRouteLastDoc,
+    markCompleted: markRouteDocCompleted,
+  } = useRouteProgress();
   const [routeOpen, setRouteOpen] = useState(false);
 
   const handleReadingComplete = useCallback(() => {
     if (!activeRoute || !currentDocId) return;
-    const current = routeStateRef.current;
-    const saved = saveRouteDocCompleted(activeRoute.id, currentDocId, true);
-    const next = saved
-      ? { ...current, [activeRoute.id]: saved }
-      : setRouteDocCompleted(current, activeRoute.id, currentDocId, true);
-    if (next === current) return;
-    routeStateRef.current = next;
-    setRouteState(next);
-  }, [activeRoute, currentDocId]);
+    markRouteDocCompleted(activeRoute.id, currentDocId, true);
+  }, [activeRoute, currentDocId, markRouteDocCompleted]);
 
   const handleSetRouteCompleted = useCallback(
     (targetDocId: string, completed: boolean) => {
       if (!activeRoute) return;
-      const current = routeStateRef.current;
-      const saved = saveRouteDocCompleted(
-        activeRoute.id,
-        targetDocId,
-        completed
-      );
-      const next = saved
-        ? { ...current, [activeRoute.id]: saved }
-        : setRouteDocCompleted(current, activeRoute.id, targetDocId, completed);
-      if (next === current) return;
-      routeStateRef.current = next;
-      setRouteState(next);
+      markRouteDocCompleted(activeRoute.id, targetDocId, completed);
     },
-    [activeRoute]
+    [activeRoute, markRouteDocCompleted]
   );
 
   useEffect(() => {
     // Keyed by the route id string, not the route object: a corpus refresh
     // rebuilds the object and must not rewrite another tab's resume point.
     if (!activeRouteId || !currentDocId) return;
-    const current = routeStateRef.current;
-    const saved = saveRouteLastDoc(activeRouteId, currentDocId);
-    const next = saved
-      ? { ...current, [activeRouteId]: saved }
-      : setRouteLastDoc(current, activeRouteId, currentDocId);
-    if (next === current) return;
-    routeStateRef.current = next;
-    setRouteState(next);
-  }, [activeRouteId, currentDocId]);
+    setRouteLastDoc(activeRouteId, currentDocId);
+  }, [activeRouteId, currentDocId, setRouteLastDoc]);
 
   const goToRouteDoc = useCallback(
     (targetDocId: string) => {

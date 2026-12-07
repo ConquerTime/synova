@@ -20,16 +20,11 @@ import {
   buildRouteQueue,
   computeRouteProgress,
   getRouteProgress,
-  READING_ROUTE_STORAGE_KEY,
-  getReadingRouteStorageKey,
   resolveQueueCursor,
   isRouteDocCompleted,
-  loadReadingRouteState,
-  saveRouteDocCompleted,
-  setRouteDocCompleted,
   shouldAdvanceQueue,
 } from '@/lib/kb/reading-route';
-import type { ReadingRouteState } from '@/lib/kb/reading-route';
+import { useRouteProgress } from '@/components/doc/useRouteProgress';
 import type { FsrsRatingKey, KbDocDetail } from '@/lib/kb/types';
 
 type ReviewTab = 'due' | 'sprint' | 'map';
@@ -47,9 +42,8 @@ export default function ReviewPage() {
   // Map route builder
   const [selectedMapId, setSelectedMapId] = useState<string>('none');
   const [activeMapId, setActiveMapId] = useState<string | null>(null);
-  const [routeState, setRouteState] = useState<ReadingRouteState>(() =>
-    loadReadingRouteState()
-  );
+  const { state: routeState, markCompleted: markRouteDocCompleted } =
+    useRouteProgress();
 
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
   const [ratingPending, setRatingPending] = useState(false);
@@ -147,28 +141,8 @@ export default function ReviewPage() {
     if (fallbackId) selectDocId(fallbackId);
   }, [queueIds, selectedDocId, cursor, selectDocId]);
 
-  // Map progress can change in another tab; refresh on storage events/focus.
-  useEffect(() => {
-    if (tab !== 'map') return;
-    const refresh = () => setRouteState(loadReadingRouteState());
-    refresh();
-    const onStorage = (event: StorageEvent) => {
-      const currentKey = getReadingRouteStorageKey();
-      if (
-        event.key === null ||
-        event.key === READING_ROUTE_STORAGE_KEY ||
-        event.key === currentKey
-      ) {
-        refresh();
-      }
-    };
-    window.addEventListener('storage', onStorage);
-    window.addEventListener('focus', refresh);
-    return () => {
-      window.removeEventListener('storage', onStorage);
-      window.removeEventListener('focus', refresh);
-    };
-  }, [tab, corpus?.kbRoot]);
+  // 路线断点的跨标签刷新由 route-progress-store 统一拥有（storage/focus），
+  // 页面不再自接监听。
 
   useEffect(() => {
     if (!activeDocId) {
@@ -254,11 +228,7 @@ export default function ReviewPage() {
 
       if (ratedTab === 'map') {
         if (activeMapRoute) {
-          const saved = saveRouteDocCompleted(activeMapRoute.id, ratedDocId, true);
-          setRouteState((prev) => {
-            if (saved) return { ...prev, [activeMapRoute.id]: saved };
-            return setRouteDocCompleted(prev, activeMapRoute.id, ratedDocId, true);
-          });
+          markRouteDocCompleted(activeMapRoute.id, ratedDocId, true);
         }
         if (
           shouldAdvanceQueue(
