@@ -195,7 +195,12 @@ function writeFileAtomic(targetPath, content, realRoot) {
   const parent = path.dirname(targetPath);
   const tmp = path.join(parent, `.synova-tmp-${process.pid}-${Date.now()}`);
   try {
-    fs.writeFileSync(tmp, content, 'utf8');
+    const fd = fs.openSync(tmp, 'wx', 0o600);
+    try {
+      fs.writeFileSync(fd, content, 'utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
     // Re-validate the parent right before rename to narrow the TOCTOU window.
     const realParent = fs.realpathSync(parent);
     if (!isInside(realParent, realRoot)) {
