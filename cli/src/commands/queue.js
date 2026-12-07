@@ -1,0 +1,262 @@
+import { CliError } from '../lib/errors.js';
+import { describeKbSource, inspectKb, resolveKbRoot } from '../lib/kb.js';
+import { ui as defaultUi } from '../lib/ui.js';
+import * as queueCore from '../lib/revision-queue/core.js';
+
+const SUBCOMMANDS = ['list', 'show', 'add', 'apply', 'ask'];
+
+function itemView(item) {
+  return {
+    ...item,
+    docId: queueCore.docIdFromRelPath(item.relPath),
+    statusLabel: queueCore.STATUS_LABELS[item.status] ?? item.status,
+    channelLabel: queueCore.CHANNEL_LABELS[item.channel] ?? item.channel,
+    intentLabel: item.intent ? queueCore.INTENT_LABELS[item.intent] ?? item.intent : null,
+    anchorLabel: queueCore.anchorSummary(item.anchor),
+    guardrails: queueCore.guardrailsForItem(item),
+  };
+}
+
+function printJson(ui, payload) {
+  ui.print(JSON.stringify(payload, null, 2));
+}
+
+function parseFiles(raw) {
+  if (!raw) return [];
+  return String(raw)
+    .split(',')
+    .map((file) => file.trim())
+    .filter(Boolean);
+}
+
+function resolveKbOrThrow(options, cwd, env) {
+  const resolved = resolveKbRoot({ kbFlag: options.kb, cwd, env });
+  if (!resolved.kbRoot) {
+    throw new CliError('未找到知识库。', {
+      hint: '请用 --kb 指定目录、设置 KB_ROOT、在知识库根目录运行，或先执行 synova init <dir>。',
+    });
+  }
+  const inspected = inspectKb(resolved.kbRoot);
+  if (!inspected.exists || !inspected.ok) {
+    throw new CliError(`不是有效的知识库：${resolved.kbRoot}`);
+  }
+  return { kbRoot: inspected.kbRoot, source: resolved.source };
+}
+
+function runList(kbRoot, options, ui) {
+  const loaded = queueCore.loadQueueFile(kbRoot);
+  const items = queueCore.filterRevisionItems(loaded.queue.items, {
+    status: options.status,
+    relPath: options.path,
+    includeClosed: true,
+  });
+  const counts = queueCore.queueCounts(loaded.queue.items);
+  if (options.json) {
+    printJson(ui, {
+      ok: true,
+      updatedAt: loaded.queue.updatedAt,
+      recovered: loaded.recovered,
+      counts,
+      items: items.map(itemView),
+    });
+    return 0;
+  }
+  ui.print(
+    `修订队列：待处理 ${counts.open}，待补充 ${counts['needs-info']}，待验收 ${counts.applied}，已关闭 ${counts.closed}（共 ${counts.total} 条）`
+  );
+  if (items.length === 0) {
+    ui.print('没有匹配的修订项。');
+    return 0;
+  }
+  for (const item of items) {
+    const label = queueCore.STATUS_LABELS[item.status] ?? item.status;
+    ui.print(
+      `[${label}] ${item.id}  ${item.relPath}  ${queueCore.anchorSummary(item.anchor)}  ${item.note}`
+    );
+  }
+  return 0;
+}
+
+function findItemOrThrow(kbRoot, id) {
+  const loaded = queueCore.loadQueueFile(kbRoot);
+  const item = loaded.queue.items.find((candidate) => candidate.id === id);
+  if (!item) throw new queueCore.RevisionQueueError('not-found', `未找到修订项：${id}`);
+  return { loaded, item };
+}
+
+function runShow(kbRoot, id, options, ui) {
+  if (!id) throw new CliError('用法：synova queue show <id>');
+  const { item } = findItemOrThrow(kbRoot, id);
+  const view = itemView(item);
+  if (options.json) {
+    printJson(ui, { ok: true, item: view });
+    return 0;
+  }
+  ui.print(`修订项：${view.id}`);
+  ui.print(`状态：${view.statusLabel}（${view.status}）`);
+  ui.print(`来源渠道：${view.channelLabel}`);
+  ui.print(`源文档：${view.relPath}（${view.layer} 层）`);
+  ui.print(`锚点：${view.anchorLabel}`);
+  if (item.anchor?.quote) {
+    if (item.anchor.contextBefore) ui.print(`  上文：${item.anchor.contextBefore}`);
+    if (item.anchor.contextAfter) ui.print(`  下文：${item.anchor.contextAfter}`);
+  }
+  if (view.intentLabel) ui.print(`快捷意图：${view.intentLabel}`);
+  ui.print(`备注：${view.note}`);
+  if (view.aiSnapshot) {
+    if (view.aiSnapshot.question) ui.print(`AI 抽测问题：${view.aiSnapshot.question}`);
+    if (view.aiSnapshot.answer) ui.print(`当轮回答：${view.aiSnapshot.answer}`);
+    if (view.aiSnapshot.critique) ui.print(`当轮点评：${view.aiSnapshot.critique}`);
+  }
+  ui.print('四层护栏：');
+  for (const line of queueCore.describeItemGuardrails(item)) {
+    ui.print(`  ${line.replace(/^- /, '')}`);
+  }
+  if (view.changeSummary) ui.print(`变更摘要：${view.changeSummary}`);
+  if (view.changedFiles.length > 0) ui.print(`改动文件：${view.changedFiles.join('、')}`);
+  ui.print('历史：');
+  for (const entry of view.history) {
+    const extra = entry.text ?? entry.summary ?? '';
+    ui.print(`  - ${entry.at} ${entry.type}${extra ? `：${extra}` : ''}`);
+  }
+  return 0;
+}
+
+function buildAnchor(options) {
+  const kind = options.anchor ?? 'document';
+  if (kind === 'section') {
+    return {
+      kind: 'section',
+      heading: options.heading,
+      headingId: options.headingId,
+    };
+  }
+  if (kind === 'selection') {
+    return {
+      kind: 'selection',
+      quote: options.quote,
+      heading: options.heading,
+      headingId: options.headingId,
+    };
+  }
+  if (kind !== 'document') {
+    throw new CliError(`未知锚点类型：${kind}`, {
+      hint: '可用 --anchor document|section|selection。',
+    });
+  }
+  return { kind: 'document' };
+}
+
+function runAdd(kbRoot, docPath, options, ui) {
+  if (!docPath) {
+    throw new CliError('用法：synova queue add <文档相对路径> --note "<一句话备注>"');
+  }
+  const loaded = queueCore.loadQueueFile(kbRoot);
+  const result = queueCore.addRevisionItem(loaded.queue, {
+    channel: options.channel ?? 'cli',
+    relPath: docPath,
+    note: options.note,
+    anchor: buildAnchor(options),
+    targetPath: options.target,
+    intent: options.intent,
+  });
+  if (!result.deduped) {
+    queueCore.saveQueueFile(kbRoot, result.queue);
+  }
+  const view = itemView(result.item);
+  if (options.json) {
+    printJson(ui, {
+      ok: true,
+      deduped: result.deduped,
+      item: view,
+      counts: queueCore.queueCounts(result.queue.items),
+    });
+    return 0;
+  }
+  if (result.deduped) {
+    ui.warn(`该异常已有活跃修订项：${view.id}（未重复入队）`);
+    return 0;
+  }
+  ui.ok(`已加入修订队列：${view.id}`);
+  ui.print(`  源文档：${view.relPath}`);
+  ui.print(`  锚点：${view.anchorLabel}`);
+  ui.print(`  备注：${view.note}`);
+  return 0;
+}
+
+function runApply(kbRoot, id, options, ui) {
+  if (!id) throw new CliError('用法：synova queue apply <id> --summary "<变更摘要>" [--files "a.md,b.md"]');
+  const { loaded } = findItemOrThrow(kbRoot, id);
+  const { queue, item } = queueCore.transitionRevisionItem(loaded.queue, id, 'apply', {
+    summary: options.summary,
+    files: parseFiles(options.files),
+  });
+  queueCore.saveQueueFile(kbRoot, queue);
+  if (options.json) {
+    printJson(ui, { ok: true, item: itemView(item) });
+    return 0;
+  }
+  ui.ok(`已上报完成：${item.id}（待用户在 App 中验收）`);
+  ui.print(`  变更摘要：${item.changeSummary}`);
+  if (item.changedFiles.length > 0) ui.print(`  改动文件：${item.changedFiles.join('、')}`);
+  return 0;
+}
+
+function runAsk(kbRoot, id, options, ui) {
+  if (!id) throw new CliError('用法：synova queue ask <id> --question "<追问>"');
+  const { loaded } = findItemOrThrow(kbRoot, id);
+  const { queue, item } = queueCore.transitionRevisionItem(loaded.queue, id, 'ask', {
+    question: options.question,
+  });
+  queueCore.saveQueueFile(kbRoot, queue);
+  if (options.json) {
+    printJson(ui, { ok: true, item: itemView(item) });
+    return 0;
+  }
+  ui.ok(`已提交追问：${item.id}（待用户补充事实）`);
+  ui.print(`  追问：${options.question}`);
+  return 0;
+}
+
+export async function runQueue(positionals, options, ctx = {}) {
+  const ui = ctx.ui ?? defaultUi;
+  const cwd = ctx.cwd ?? process.cwd();
+  const env = ctx.env ?? process.env;
+
+  const [sub, target] = positionals;
+  if (!SUBCOMMANDS.includes(sub)) {
+    throw new CliError(`未知的 queue 子命令：${sub ?? '(空)'}`, {
+      hint: '可用：synova queue list | show <id> | add <文档> | apply <id> | ask <id>',
+    });
+  }
+  if (sub === 'list' && target) {
+    throw new CliError('queue list 不接受位置参数，请用 --status / --path 过滤');
+  }
+
+  const { kbRoot, source } = resolveKbOrThrow(options, cwd, env);
+  if (!options.json) {
+    ui.info(`KB: ${kbRoot}（来源：${describeKbSource(source)}）`);
+  }
+
+  try {
+    switch (sub) {
+      case 'list':
+        return runList(kbRoot, options, ui);
+      case 'show':
+        return runShow(kbRoot, target, options, ui);
+      case 'add':
+        return runAdd(kbRoot, target, options, ui);
+      case 'apply':
+        return runApply(kbRoot, target, options, ui);
+      case 'ask':
+        return runAsk(kbRoot, target, options, ui);
+      default:
+        throw new CliError(`未知的 queue 子命令：${sub}`);
+    }
+  } catch (err) {
+    if (err instanceof queueCore.RevisionQueueError) {
+      throw new CliError(err.message);
+    }
+    throw err;
+  }
+}

@@ -565,6 +565,11 @@ function guardrailLines(item) {
   return lines;
 }
 
+/** Human-readable four-layer guardrails for CLI `show` output. */
+export function describeItemGuardrails(item) {
+  return guardrailLines(item);
+}
+
 export function renderItemHandoffPrompt(item) {
   const lines = [];
   lines.push(`### 修订项 ${item.id}（${STATUS_LABELS[item.status] ?? item.status}）`);
