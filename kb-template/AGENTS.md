@@ -189,6 +189,18 @@ related:                         # 横向关联 / 个人实战落地（wiki <-> 
 
 ---
 
+## 九、修订队列协作（Read-to-Action Bridge）
+
+Companion App 的阅读页、AI 抽测与健康台账会把修改意图沉淀为**修订项**，汇聚到本机**修订队列**（`.kb/revision-queue.json`，默认 Git 忽略，跨设备不同步）。
+
+- **App 对正文只读**：**修订项**不会直接改写四层 `.md`，也不内置行级 diff；最终改稿由外部 Agent 在 IDE/CLI 完成。
+- **统一经 CLI 交接**：不要手工编辑 `.kb/` 下的队列 JSON，使用 `synova queue` 读写；即使 App 未启动也可离线处理。
+- **批处理纪律**：拉取全部 `open` 后按文档归组，逐条改完立即 `synova queue apply <id>`；遇到 `self/` 缺失事实或意图歧义时 `synova queue ask <id>` 转为 `needs-info`，继续处理其余条目而不阻断整批。
+- **四层护栏**：`sources/` **修订项**只做消化提炼进 `wiki/`，不修改原文（`.html/.htm` 仅整篇）；`self/` **修订项**严禁编造数字、角色与上线结果。
+- **验收权归人**：Agent 不自动执行 `git commit` / `git push`；用户在 App 内对照热刷新成稿后选择「验收关闭」或附追评打回。
+
+---
+
 ## Agent skills
 
 ### Issue tracker

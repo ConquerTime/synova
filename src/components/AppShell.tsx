@@ -8,6 +8,7 @@ import {
   BookOpenCheck,
   Clapperboard,
   Compass,
+  ListChecks,
   Mic,
   Network,
   PanelLeftClose,
@@ -22,6 +23,8 @@ import { BrandLogo } from './BrandLogo';
 import { CommandPalette } from './CommandPalette';
 import { AiSettingsModal } from './AiSettingsModal';
 import { KbRootOnboarding } from './KbRootOnboarding';
+import { RevisionQueueDrawer } from './revision/RevisionQueueDrawer';
+import { queueBadgeCount } from '@/lib/kb/revision-queue/drawer';
 import { OPEN_MODE_META } from '@/lib/kb/ui-meta';
 import {
   persistNavCollapsed,
@@ -61,6 +64,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setSettingsOpen,
     refreshCorpus,
     kbSettings,
+    revisionQueue,
+    openQueueDrawer,
   } = useKb();
 
   const [navCollapsed, setNavCollapsed] = React.useState(false);
@@ -113,6 +118,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const dueCount = corpus?.dueIds.length ?? 0;
   const totalDocs = corpus?.docs.length ?? 0;
+  const queueCount = queueBadgeCount(revisionQueue?.items ?? []);
   const activeProvider =
     aiOverride.provider ?? aiStatus?.activeProvider ?? 'openai-compatible';
   const activeConfigured =
@@ -261,9 +267,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               ⌘K
             </kbd>
           </button>
+
+          <button
+            type="button"
+            onClick={() => openQueueDrawer()}
+            className="mt-2 flex w-full items-center justify-between rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-secondary)] transition hover:border-slate-300 hover:text-[var(--ink-primary)]"
+            title="打开修订队列"
+          >
+            <span className="flex items-center gap-2">
+              <ListChecks className="h-3.5 w-3.5" />
+              <span>修订队列</span>
+            </span>
+            {queueCount > 0 ? (
+              <span className="tabular-nums rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                {queueCount > 99 ? '99+' : queueCount}
+              </span>
+            ) : (
+              <span className="text-[10px] text-slate-400">空</span>
+            )}
+          </button>
         </div>
 
-        <div className="nav-rail-collapsed-only justify-center px-3 py-3">
+        <div className="nav-rail-collapsed-only flex-col items-center gap-2 justify-center px-3 py-3">
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
@@ -272,6 +297,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-2 text-[var(--ink-secondary)] transition hover:border-slate-300 hover:text-[var(--ink-primary)]"
           >
             <Search className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => openQueueDrawer()}
+            title={`修订队列${queueCount > 0 ? `：${queueCount} 条未关闭` : ''}`}
+            aria-label={`修订队列${queueCount > 0 ? `，${queueCount} 条未关闭` : ''}`}
+            className="relative mt-2 rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-2 text-[var(--ink-secondary)] transition hover:border-slate-300 hover:text-[var(--ink-primary)]"
+          >
+            <ListChecks className="h-4 w-4" />
+            {queueCount > 0 && (
+              <span className="absolute -right-1 -top-1 h-4 min-w-4 rounded-full bg-amber-500 px-1 text-center text-[9px] font-semibold leading-4 text-white">
+                {queueCount > 99 ? '99+' : queueCount}
+              </span>
+            )}
           </button>
         </div>
 
@@ -421,6 +460,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <CommandPalette />
       <AiSettingsModal />
       <KbRootOnboarding />
+      <RevisionQueueDrawer />
     </div>
   );
 }
