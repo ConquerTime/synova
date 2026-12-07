@@ -113,6 +113,9 @@ export async function runDoctor(options, ctx = {}) {
   } else {
     warn('运行时', '尚未安装；首次 start 会从 npm registry 下载');
   }
+  if (versions.length > 0) {
+    info('已安装运行时', versions.join(', '));
+  }
 
   const startPort = options.port ?? 3210;
   const freePort = await findAvailablePort(startPort, {
