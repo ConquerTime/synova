@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useKb } from './KbProvider';
 import { formatClientError } from '@/lib/kb/ui-meta';
+import type { RevisionAiSnapshot } from '@/lib/kb/revision-queue/types';
 import { parseAssistantMessage, type SynovaVerdict } from '@/lib/kb/ai-verdict';
 import {
   reconcileWeakSpots,
@@ -44,15 +45,42 @@ const QUIZ_TYPE_LABEL: Record<QuizQuestion['type'], string> = {
   scenario: '场景追问',
 };
 
+type MessageLike = { role: string; parts: Array<{ type: string; text?: string }> };
+
+function messageText(message: MessageLike): string {
+  return message.parts
+    .filter((part) => part.type === 'text' && part.text)
+    .map((part) => part.text)
+    .join('\n')
+    .trim();
+}
+
+function previousUserText(messages: MessageLike[], index: number): string {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (messages[i].role === 'user') return messageText(messages[i]);
+  }
+  return '';
+}
+
+function shorten(text: string, max = 24): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  return clean.length > max ? `${clean.slice(0, max)}…` : clean;
+}
+
 export function AiRecallPanel({
   doc,
   focusWeakSpotKeys,
   onWeakSpotResolved,
+  onCaptureRevision,
 }: {
   doc: KbDocDetail;
   /** `/review` 抽屉传入的定向聚焦 key；为空时按文档未消红弱点自动进入聚焦。 */
   focusWeakSpotKeys?: string[];
   onWeakSpotResolved?: (storedKey: string) => void;
+  onCaptureRevision?: (
+    snapshot: RevisionAiSnapshot,
+    note: string
+  ) => void | Promise<void>;
 }) {
   const {
     corpus,
@@ -66,6 +94,8 @@ export function AiRecallPanel({
   } = useKb();
   const [tab, setTab] = useState<AiTab>('feynman');
   const [draft, setDraft] = useState('');
+  const [captureBusy, setCaptureBusy] = useState(false);
+  const captureLockRef = useRef(false);
 
   // Quick Quiz state
   const [quizLoading, setQuizLoading] = useState(false);
@@ -160,6 +190,20 @@ export function AiRecallPanel({
   });
 
   const isStreaming = status === 'submitted' || status === 'streaming';
+
+  const captureRevision = async (snapshot: RevisionAiSnapshot, note: string) => {
+    if (!onCaptureRevision || captureLockRef.current) return;
+    // Ref-based synchronous lock: a rapid double click cannot create two items
+    // before React commits the busy state.
+    captureLockRef.current = true;
+    setCaptureBusy(true);
+    try {
+      await onCaptureRevision(snapshot, note);
+    } finally {
+      captureLockRef.current = false;
+      setCaptureBusy(false);
+    }
+  };
 
   const handleSend = async (customText?: string) => {
     const text = (customText ?? draft).trim();
@@ -429,24 +473,41 @@ export function AiRecallPanel({
                 key={q.id}
                 className="rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-3 text-xs"
               >
-                <div className="mb-1.5 flex items-center justify-between">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
                   <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-800">
                     Q{idx + 1} · {QUIZ_TYPE_LABEL[q.type]}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRevealedHints((prev) => {
-                        const n = new Set(prev);
-                        if (n.has(q.id)) n.delete(q.id);
-                        else n.add(q.id);
-                        return n;
-                      })
-                    }
-                    className="text-[11px] text-[var(--ink-secondary)] hover:text-blue-700"
-                  >
-                    {showHint ? '收起提示' : '查看提示'}
-                  </button>
+                  <span className="flex items-center gap-2">
+                    {onCaptureRevision ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void captureRevision(
+                            { question: q.question, critique: q.keyPoints.join('\n') },
+                            `沉淀快测题「${shorten(q.question)}」的疑点与补充`
+                          )
+                        }
+                        disabled={captureBusy}
+                        className="text-[11px] font-medium text-violet-700 hover:underline disabled:opacity-50"
+                      >
+                        {captureBusy ? '沉淀中…' : '沉淀为修订项'}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRevealedHints((prev) => {
+                          const n = new Set(prev);
+                          if (n.has(q.id)) n.delete(q.id);
+                          else n.add(q.id);
+                          return n;
+                        })
+                      }
+                      className="text-[11px] text-[var(--ink-secondary)] hover:text-blue-700"
+                    >
+                      {showHint ? '收起提示' : '查看提示'}
+                    </button>
+                  </span>
                 </div>
 
                 {(q.weakSpotTitle || q.weakSpotKey) && (
@@ -538,7 +599,7 @@ export function AiRecallPanel({
                 </button>
               </div>
             ) : (
-              messages.map((m) => {
+              messages.map((m, messageIndex) => {
                 if (m.role === 'user') {
                   return (
                     <div
@@ -624,6 +685,29 @@ export function AiRecallPanel({
                         )}
                       </details>
                     )}
+
+                    {onCaptureRevision ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          // Use parsed visible text so hidden SYNOVA_VERDICT
+                          // protocol markers never enter the revision snapshot.
+                          const answer = parsed.text;
+                          const question = previousUserText(
+                            messages as unknown as MessageLike[],
+                            messageIndex
+                          );
+                          void captureRevision(
+                            { question, answer },
+                            `沉淀「${shorten(question || answer)}」的盲区与补充`
+                          );
+                        }}
+                        disabled={captureBusy}
+                        className="mt-1.5 text-[11px] font-medium text-violet-700 hover:underline disabled:opacity-50"
+                      >
+                        {captureBusy ? '沉淀中…' : '沉淀为修订项'}
+                      </button>
+                    ) : null}
                   </div>
                 );
               })

@@ -1,6 +1,6 @@
 'use client';
 
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
 import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import { Link2Off } from 'lucide-react';
@@ -41,6 +41,16 @@ function resolveClientRelativeDocId(fromRelPath: string, rawHref: string): strin
   return normalized.replace(/\.md$/i, '');
 }
 
+function flattenText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(flattenText).join('');
+  if (node && typeof node === 'object' && 'props' in node) {
+    const props = (node as { props?: { children?: ReactNode } }).props;
+    return flattenText(props?.children);
+  }
+  return '';
+}
+
 function WeakSpotDot() {
   return (
     <span
@@ -63,12 +73,14 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   currentRelPath,
   existingDocIds,
   onNavigateDoc,
+  onCaptureSection,
   weakAnchorIds,
 }: {
   markdown: string;
   currentRelPath: string;
   existingDocIds: Set<string>;
   onNavigateDoc?: (docId: string) => void;
+  onCaptureSection?: (heading: string, headingId?: string) => void;
   /** 原文阅读模式：仅在已标红卡壳的标题旁展示轻量只读红点。 */
   weakAnchorIds?: Set<string>;
 }) {
@@ -79,20 +91,35 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
         rehypePlugins={rehypePlugins}
         components={{
           h2({ node, children, ...props }) {
-            const id = headingNodeId(node);
+            const headingId = headingNodeId(node);
+            const headingText = flattenText(children).trim();
             return (
-              <h2 {...props}>
+              <h2 {...props} id={headingId} className="group/md-h2">
                 {children}
-                {id && weakAnchorIds?.has(id) ? <WeakSpotDot /> : null}
+                {headingId && weakAnchorIds?.has(headingId) ? <WeakSpotDot /> : null}
+                {onCaptureSection ? (
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      onCaptureSection(headingText, headingId);
+                    }}
+                    title="为这个小节记录修订项"
+                    className="ml-2 inline-flex translate-y-[-1px] select-none items-center rounded border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 align-middle text-[10px] font-normal text-[var(--ink-secondary)] opacity-0 transition hover:bg-[var(--bg-tint)] focus:opacity-100 group-hover/md-h2:opacity-100"
+                  >
+                    记录修订项
+                  </button>
+                ) : null}
               </h2>
             );
           },
           h3({ node, children, ...props }) {
-            const id = headingNodeId(node);
+            const headingId = headingNodeId(node);
             return (
               <h3 {...props}>
                 {children}
-                {id && weakAnchorIds?.has(id) ? <WeakSpotDot /> : null}
+                {headingId && weakAnchorIds?.has(headingId) ? <WeakSpotDot /> : null}
               </h3>
             );
           },

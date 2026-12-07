@@ -1,5 +1,6 @@
 import { runDoctor } from './commands/doctor.js';
 import { runInit } from './commands/init.js';
+import { runQueue } from './commands/queue.js';
 import { runStart } from './commands/start.js';
 import { runSync } from './commands/sync.js';
 import { runUpdate } from './commands/update.js';
@@ -33,6 +34,8 @@ export async function main(argv, ctx = {}) {
         return await runSync(parsed.options, commandCtx);
       case 'doctor':
         return await runDoctor(parsed.options, commandCtx);
+      case 'queue':
+        return await runQueue(parsed.positionals, parsed.options, commandCtx);
       default:
         throw new CliError(`未知命令：${parsed.command}`);
     }

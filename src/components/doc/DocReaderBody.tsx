@@ -17,6 +17,7 @@ export function DocReaderBody({
   mode,
   existingDocIds,
   onNavigateDoc,
+  onCaptureSection,
   fullscreen = false,
   weakSpots,
   onMarkWeakSpot,
@@ -28,6 +29,7 @@ export function DocReaderBody({
   mode: StudyMode;
   existingDocIds: Set<string>;
   onNavigateDoc?: (docId: string) => void;
+  onCaptureSection?: (heading: string, headingId?: string) => void;
   /** 全屏阅读原文：卡片去圆角去边框、撑满视口高度，正文保留内边距。 */
   fullscreen?: boolean;
   weakSpots?: Record<string, WeakSpotRecord>;
@@ -121,6 +123,7 @@ export function DocReaderBody({
         currentRelPath={doc.relPath}
         existingDocIds={existingDocIds}
         onNavigateDoc={onNavigateDoc}
+        onCaptureSection={onCaptureSection}
         weakAnchorIds={weakAnchorIds}
       />
     </div>

@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { CliError } from './errors.js';
 import { MIN_NODE_MAJOR } from './node-version.js';
 
-export const COMMANDS = ['init', 'start', 'update', 'sync', 'doctor'];
+export const COMMANDS = ['init', 'start', 'update', 'sync', 'doctor', 'queue'];
 
 const HELP_FLAG = { help: { type: 'boolean', short: 'h' } };
 const VERSION_FLAG = { version: { type: 'boolean', short: 'v' } };
@@ -45,6 +45,25 @@ const OPTION_SPECS = {
     kb: { type: 'string' },
     port: { type: 'string' },
   },
+  queue: {
+    ...HELP_FLAG,
+    ...VERSION_FLAG,
+    kb: { type: 'string' },
+    json: { type: 'boolean' },
+    status: { type: 'string' },
+    path: { type: 'string' },
+    note: { type: 'string' },
+    anchor: { type: 'string' },
+    heading: { type: 'string' },
+    'heading-id': { type: 'string' },
+    quote: { type: 'string' },
+    intent: { type: 'string' },
+    target: { type: 'string' },
+    channel: { type: 'string' },
+    summary: { type: 'string' },
+    files: { type: 'string' },
+    question: { type: 'string' },
+  },
 };
 
 export const HELP_TEXT = `Synova · 星脑 CLI
@@ -55,6 +74,14 @@ export const HELP_TEXT = `Synova · 星脑 CLI
   synova update [options]       更新 App 运行时，不改动 KB
   synova sync [options]         对比并同步 AGENTS.md / skills
   synova doctor [options]       检查 Node、KB、配置、运行时与端口
+  synova queue <子命令>         离线读写修订队列（修订项交接）
+
+queue 子命令:
+  synova queue list             列出修订项（--status / --path 过滤，--json）
+  synova queue show <id>        查看单条修订项详情与四层护栏（--json）
+  synova queue add <文档>       为指定文档新增修订项（--note 必填，--json）
+  synova queue apply <id>       Agent 完成后上报变更摘要与改动文件
+  synova queue ask <id>         Agent 缺少事实或意图歧义时提交追问
 
 通用:
   -h, --help      显示帮助
@@ -86,6 +113,23 @@ sync 选项:
 doctor 选项:
   --kb <path>                  知识库根目录
   --port <port>                检查起始端口（默认 3210）
+
+queue 选项:
+  --kb <path>                  知识库根目录（优先级同其他命令）
+  --json                       输出机器可读 JSON
+  --status <状态>              list 过滤：open / needs-info / applied / resolved / dismissed
+  --path <相对路径>            list 过滤：只显示指定文档的修订项
+  --note <文本>                add 必填：一句话修订备注
+  --anchor <类型>              add 锚点：document（默认）/ section / selection
+  --heading <标题>             section / selection 锚点的小节标题
+  --heading-id <id>            section / selection 锚点的稳定标题 ID
+  --quote <摘录>               selection 锚点的原文摘录
+  --intent <芯片>              可选快捷意图：deepen / verify / distill-wiki / fix-link
+  --target <wiki 路径>         sources 修订项的目标 wiki 文档
+  --channel <渠道>             add 来源渠道（默认 cli）
+  --summary <文本>             apply 必填：变更摘要
+  --files <a.md,b.md>          apply 可选：改动文件列表
+  --question <文本>            ask 必填：追问问题
 
 环境变量:
   KB_ROOT                      KB 根目录（低于 --kb，高于当前目录）
@@ -151,6 +195,26 @@ function normalizeOptions(command, values) {
         kb: values.kb,
         port: values.port === undefined ? undefined : parsePort(values.port, '--port'),
       };
+    case 'queue':
+      return {
+        help: Boolean(values.help),
+        version: Boolean(values.version),
+        kb: values.kb,
+        json: Boolean(values.json),
+        status: values.status,
+        path: values.path,
+        note: values.note,
+        anchor: values.anchor,
+        heading: values.heading,
+        headingId: values['heading-id'],
+        quote: values.quote,
+        intent: values.intent,
+        target: values.target,
+        channel: values.channel,
+        summary: values.summary,
+        files: values.files,
+        question: values.question,
+      };
     default:
       throw new CliError(`未知命令：${command}`);
   }
@@ -198,7 +262,13 @@ export function parseCliArgs(argv) {
   }
 
   const positionals = parsed.positionals;
-  if (command !== 'init' && positionals.length > 0) {
+  if (command === 'queue') {
+    if (positionals.length < 1 || positionals.length > 2) {
+      throw new CliError('queue 需要子命令：list / show / add / apply / ask', {
+        hint: '运行 synova --help 查看 queue 用法。',
+      });
+    }
+  } else if (command !== 'init' && positionals.length > 0) {
     throw new CliError(`命令 ${command} 不接受位置参数：${positionals.join(' ')}`);
   }
   if (command === 'init' && positionals.length > 1) {

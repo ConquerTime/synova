@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -25,10 +26,13 @@ import {
   STATUS_META,
 } from '@/lib/kb/ui-meta';
 import { buildStudyHref } from '@/lib/kb/study-mode';
+import { findActiveRevisionByDedupe } from '@/lib/kb/revision-queue/drawer';
 import type { KbLayer } from '@/lib/kb/types';
 
 export default function HomePage() {
-  const { corpus, loading, error } = useKb();
+  const { corpus, loading, error, revisionQueue, createRevisionItem, openQueueDrawer } = useKb();
+  const [healthBusyKey, setHealthBusyKey] = useState<string | null>(null);
+  const [healthError, setHealthError] = useState('');
 
   if (loading && !corpus) {
     return (
@@ -49,6 +53,31 @@ export default function HomePage() {
   }
 
   const docsMap = new Map(corpus.docs.map((d) => [d.id, d]));
+  const activeRevisionItems = revisionQueue?.items ?? [];
+
+  const enqueueHealthItem = async (input: {
+    relPath: string;
+    dedupeKey: string;
+    note: string;
+  }) => {
+    setHealthBusyKey(input.dedupeKey);
+    setHealthError('');
+    try {
+      await createRevisionItem({
+        channel: 'health-ledger',
+        relPath: input.relPath,
+        anchor: { kind: 'document' },
+        note: input.note,
+        intent: 'fix-link',
+        dedupeKey: input.dedupeKey,
+      });
+      openQueueDrawer({ relPath: input.relPath });
+    } catch (err) {
+      setHealthError(err instanceof Error ? err.message : '加入修订队列失败');
+    } finally {
+      setHealthBusyKey(null);
+    }
+  };
   const recentDocs = corpus.recentIds
     .map((id) => docsMap.get(id))
     .filter((d): d is NonNullable<typeof d> => Boolean(d));
@@ -422,32 +451,100 @@ export default function HomePage() {
                   </p>
                 ) : (
                   <ul className="space-y-1">
-                    {corpus.health.brokenLinks.map((b, idx) => (
-                      <li key={`${b.fromId}-${idx}`}>
-                        <Link
-                          href={docHref(b.fromId)}
-                          className="flex items-start gap-1.5 rounded px-2 py-1 text-red-700 hover:bg-red-50"
-                        >
-                          <Link2Off className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">
-                            {b.fromTitle} → <code className="font-mono">{b.rawTarget}</code>
-                          </span>
-                        </Link>
-                      </li>
-                    ))}
-                    {corpus.health.orphanDocs.map((d) => (
-                      <li key={d.id}>
-                        <Link
-                          href={docHref(d.id)}
-                          className="flex items-center gap-1.5 rounded px-2 py-1 text-amber-700 hover:bg-amber-50"
-                        >
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">孤立：{d.title}</span>
-                        </Link>
-                      </li>
-                    ))}
+                    {corpus.health.brokenLinks.map((b, idx) => {
+                      const fromDoc = docsMap.get(b.fromId);
+                      const relPath = fromDoc?.relPath;
+                      const dedupeKey = `broken:${b.fromId}:${b.rawTarget}`;
+                      const activeItem = relPath
+                        ? findActiveRevisionByDedupe(activeRevisionItems, relPath, dedupeKey)
+                        : null;
+                      return (
+                        <li key={`${b.fromId}-${idx}`} className="flex items-center gap-1">
+                          <Link
+                            href={docHref(b.fromId)}
+                            className="flex min-w-0 flex-1 items-start gap-1.5 rounded px-2 py-1 text-red-700 hover:bg-red-50"
+                          >
+                            <Link2Off className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">
+                              {b.fromTitle} → <code className="font-mono">{b.rawTarget}</code>
+                            </span>
+                          </Link>
+                          {!relPath ? null : activeItem ? (
+                            <button
+                              type="button"
+                              onClick={() => openQueueDrawer({ relPath })}
+                              className="shrink-0 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-800 hover:bg-emerald-100"
+                              title="打开修订队列查看本篇已有修订项"
+                            >
+                              已在队列中（点击查看）
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={healthBusyKey === dedupeKey}
+                              onClick={() =>
+                                void enqueueHealthItem({
+                                  relPath,
+                                  dedupeKey,
+                                  note: `修复断链：${b.fromTitle} → ${b.rawTarget}`,
+                                })
+                              }
+                              className="shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                            >
+                              入队
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                    {corpus.health.orphanDocs.map((d) => {
+                      const dedupeKey = `orphan:${d.id}`;
+                      const activeItem = findActiveRevisionByDedupe(
+                        activeRevisionItems,
+                        d.relPath,
+                        dedupeKey
+                      );
+                      return (
+                        <li key={d.id} className="flex items-center gap-1">
+                          <Link
+                            href={docHref(d.id)}
+                            className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-amber-700 hover:bg-amber-50"
+                          >
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">孤立：{d.title}</span>
+                          </Link>
+                          {activeItem ? (
+                            <button
+                              type="button"
+                              onClick={() => openQueueDrawer({ relPath: d.relPath })}
+                              className="shrink-0 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-800 hover:bg-emerald-100"
+                            >
+                              已在队列中（点击查看）
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={healthBusyKey === dedupeKey}
+                              onClick={() =>
+                                void enqueueHealthItem({
+                                  relPath: d.relPath,
+                                  dedupeKey,
+                                  note: `补全孤立节点「${d.title}」的入链与出处`,
+                                })
+                              }
+                              className="shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                            >
+                              入队
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
+                {healthError ? (
+                  <p className="mt-1 text-[11px] text-red-600">{healthError}</p>
+                ) : null}
               </div>
             </div>
           </div>
