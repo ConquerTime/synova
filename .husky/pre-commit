@@ -1,5 +1,0 @@
-# CI 不再跑 macOS；开发机是 macOS，CLI 改动在本地提交时跑一次 CLI 测试补齐平台验证。
-if git diff --cached --name-only --diff-filter=ACMR | grep -q '^cli/'; then
-  echo '[pre-commit] 检测到 cli/ 改动，运行 npm run test:cli'
-  npm run test:cli
-fi

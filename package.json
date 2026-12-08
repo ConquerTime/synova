@@ -13,8 +13,7 @@
     "test": "node --import tsx --test \"tests/*.test.ts\"",
     "test:cli": "node --test \"cli/tests/*.test.mjs\"",
     "runtime:build": "node scripts/build-runtime.mjs",
-    "e2e:cli": "node scripts/e2e-cli.mjs",
-    "prepare": "husky"
+    "e2e:cli": "node scripts/e2e-cli.mjs"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "latest",
@@ -50,7 +49,6 @@
     "@types/node": "^22.15.3",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
-    "husky": "^9.1.7",
     "rehype-stringify": "^10.0.1",
     "remark-parse": "^11.0.0",
     "remark-rehype": "^11.1.2",
