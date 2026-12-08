@@ -11,21 +11,13 @@ import {
   Route,
 } from 'lucide-react';
 import { LAYER_META } from '@/lib/kb/ui-meta';
-import {
-  computeRouteProgress,
-  isRouteDocCompleted,
-  validRouteMembers,
-} from '@/lib/kb/reading-route';
-import type { ReadingRouteProgress } from '@/lib/kb/reading-route';
-import type { KbRoute } from '@/lib/kb/types';
+import type { RouteView } from '@/lib/kb/reading-route';
 
 const NAV_BUTTON =
   'inline-flex items-center gap-1 rounded-md border border-[var(--line-hairline)] bg-white px-2 py-1 text-[11px] font-medium text-[var(--ink-primary)] transition hover:bg-[var(--bg-tint)] disabled:cursor-not-allowed disabled:opacity-40';
 
 export function DocRouteBar({
-  route,
-  currentDocId,
-  progress,
+  view,
   open,
   onToggleOpen,
   onNavigate,
@@ -33,9 +25,7 @@ export function DocRouteBar({
   onBackToMap,
   compact = false,
 }: {
-  route: KbRoute;
-  currentDocId: string;
-  progress: ReadingRouteProgress;
+  view: RouteView;
   open: boolean;
   onToggleOpen: () => void;
   onNavigate: (docId: string) => void;
@@ -44,19 +34,7 @@ export function DocRouteBar({
   /** 全屏阅读：贴着覆盖层顶部，不额外占页面高度。 */
   compact?: boolean;
 }) {
-  const valid = validRouteMembers(route);
-  const currentIndex = valid.findIndex((member) => member.docId === currentDocId);
-  const prev = currentIndex > 0 ? valid[currentIndex - 1] : null;
-  const next =
-    currentIndex >= 0 && currentIndex < valid.length - 1
-      ? valid[currentIndex + 1]
-      : null;
-  const { completed, total, ratio } = computeRouteProgress(route, progress);
-  let validNumber = 0;
-  const numberedMembers = route.members.map((member) => ({
-    member,
-    number: member.broken || !member.docId ? null : ++validNumber,
-  }));
+  const { members, position, total, completed, ratio, prev, next } = view;
 
   return (
     <div
@@ -87,13 +65,13 @@ export function DocRouteBar({
 
         <span
           className="min-w-0 max-w-[18rem] truncate text-xs font-semibold text-[var(--ink-primary)]"
-          title={route.title}
+          title={view.title}
         >
-          {route.title}
+          {view.title}
         </span>
 
         <span className="shrink-0 font-mono text-[11px] text-[var(--ink-secondary)]">
-          第 {currentIndex >= 0 ? currentIndex + 1 : '?'} / {total} 篇
+          第 {position > 0 ? position : '?'} / {total} 篇
         </span>
 
         <div className="hidden h-1.5 w-24 overflow-hidden rounded-full bg-slate-100 sm:block">
@@ -137,11 +115,9 @@ export function DocRouteBar({
           }`}
         >
           <ol className="max-h-64 divide-y divide-[var(--line-hairline)]/60 overflow-y-auto py-1">
-            {numberedMembers.map(({ member, number }, idx) => {
-              const done = member.docId
-                ? isRouteDocCompleted(progress, member.docId)
-                : false;
-              const isCurrent = member.docId === currentDocId;
+            {members.map((member, idx) => {
+              const done = member.done;
+              const isCurrent = member.current;
               const layerMeta = member.layer ? LAYER_META[member.layer] : null;
 
               return (
@@ -152,7 +128,7 @@ export function DocRouteBar({
                   }`}
                 >
                   <span className="w-5 shrink-0 text-right font-mono text-[10px] text-[var(--ink-secondary)]">
-                    {number ?? '—'}
+                    {member.number ?? '—'}
                   </span>
 
                   {member.docId ? (
