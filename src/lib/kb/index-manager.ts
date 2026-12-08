@@ -7,6 +7,8 @@ import { parseHtmlDoc, parseMarkdownDoc, MAX_HTML_BYTES, stripMarkdownFormatting
 import { ReviewStore } from './review-store';
 import { buildWeakSpotSummary } from './weak-spots';
 import { resolveKbRoot } from './kb-root-resolver';
+import { parseStudyPlans } from './study-plan';
+import { learningCore, reviewDisabledDocIds } from './learning-state';
 import type {
   BrokenLink,
   DomainCoverageRow,
@@ -18,10 +20,14 @@ import type {
   KbLayer,
   KbRoute,
   KbRouteMember,
+  LearningStateFile,
   MasteryLevel,
   ReviewStateFile,
   SearchHit,
+  StudyPlan,
 } from './types';
+
+const LEARNING_STATE_FILE_REL = '.kb/learning-state.json';
 
 const LAYERS: KbLayer[] = ['sources', 'wiki', 'self', 'spaces'];
 const EDGE_PRIORITY: Record<EdgeKind, number> = {
@@ -44,8 +50,16 @@ export interface QueueEventPayload {
   updatedAt: string;
 }
 
+/** Independent event for `.kb/learning-state.json` (no Markdown reindex). */
+export interface LearningEventPayload {
+  type: 'learning-updated';
+  file: string;
+  updatedAt: string;
+}
+
 type Subscriber = (event: KbEventPayload) => void;
 type QueueSubscriber = (event: QueueEventPayload) => void;
+type LearningSubscriber = (event: LearningEventPayload) => void;
 
 interface SearchDocumentRecord {
   id: string;
@@ -97,10 +111,14 @@ export class KbIndexManager {
   private queueWatcher: FSWatcher | null = null;
   private queueTimer: NodeJS.Timeout | null = null;
   private queueSubscribers = new Set<QueueSubscriber>();
+  private learningWatcher: FSWatcher | null = null;
+  private learningTimer: NodeJS.Timeout | null = null;
+  private learningSubscribers = new Set<LearningSubscriber>();
 
   private docsById = new Map<string, KbDocDetail>();
   private edges: KbEdge[] = [];
   private routes: KbRoute[] = [];
+  private plans: StudyPlan[] = [];
   private backlinksById = new Map<string, Set<string>>();
   private brokenLinks: BrokenLink[] = [];
   private searchIndex: MiniSearch<SearchDocumentRecord> | null = null;
@@ -114,6 +132,7 @@ export class KbIndexManager {
     if (this.watchEnabled) {
       this.startWatcher();
       this.startQueueWatcher();
+      this.startLearningWatcher();
     }
   }
 
@@ -303,6 +322,7 @@ export class KbIndexManager {
       });
     }
     this.routes = routes.sort((a, b) => a.id.localeCompare(b.id));
+    this.plans = parseStudyPlans(rawDocs, this.routes);
 
     const mini = new MiniSearch<SearchDocumentRecord>({
       fields: ['title', 'tagsText', 'headingsText', 'bodyText'],
@@ -419,6 +439,54 @@ export class KbIndexManager {
     });
   }
 
+  /**
+   * Watches only `.kb/learning-state.json`; learning progress is a sidecar and
+   * must push `learning-updated` without rebuilding the Markdown index.
+   */
+  private startLearningWatcher(): void {
+    const dir = path.join(/*turbopackIgnore: true*/ this.kbRoot, '.kb');
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+    } catch {
+      return;
+    }
+    const learningFile = path.resolve(
+      path.join(dir, path.basename(LEARNING_STATE_FILE_REL))
+    );
+
+    this.learningWatcher = chokidar.watch(dir, {
+      ignoreInitial: true,
+      depth: 0,
+      awaitWriteFinish: { stabilityThreshold: 120, pollInterval: 40 },
+    });
+
+    const handleChange = (changedPath: string) => {
+      if (path.resolve(changedPath) !== learningFile) return;
+      if (this.learningTimer) clearTimeout(this.learningTimer);
+      this.learningTimer = setTimeout(() => {
+        const event: LearningEventPayload = {
+          type: 'learning-updated',
+          file: LEARNING_STATE_FILE_REL,
+          updatedAt: new Date().toISOString(),
+        };
+        for (const cb of this.learningSubscribers) {
+          try {
+            cb(event);
+          } catch {
+            // Ignore closed subscribers
+          }
+        }
+      }, 50);
+    };
+
+    this.learningWatcher.on('add', handleChange);
+    this.learningWatcher.on('change', handleChange);
+    this.learningWatcher.on('unlink', handleChange);
+    this.learningWatcher.on('error', () => {
+      // A transient watcher error must not crash the App or the index.
+    });
+  }
+
   subscribe(cb: Subscriber): () => void {
     this.subscribers.add(cb);
     return () => {
@@ -433,9 +501,17 @@ export class KbIndexManager {
     };
   }
 
+  subscribeLearning(cb: LearningSubscriber): () => void {
+    this.learningSubscribers.add(cb);
+    return () => {
+      this.learningSubscribers.delete(cb);
+    };
+  }
+
   close(): void {
     if (this.rebuildTimer) clearTimeout(this.rebuildTimer);
     if (this.queueTimer) clearTimeout(this.queueTimer);
+    if (this.learningTimer) clearTimeout(this.learningTimer);
     if (this.watcher) {
       void this.watcher.close();
       this.watcher = null;
@@ -443,6 +519,10 @@ export class KbIndexManager {
     if (this.queueWatcher) {
       void this.queueWatcher.close();
       this.queueWatcher = null;
+    }
+    if (this.learningWatcher) {
+      void this.learningWatcher.close();
+      this.learningWatcher = null;
     }
   }
 
@@ -473,6 +553,8 @@ export class KbIndexManager {
 
   getCorpus(): KbCorpusResponse {
     const reviewState = this.reviewStore.loadState();
+    const learningState = learningCore.loadLearningStateFile(this.kbRoot).state;
+    const disabledReviewDocIds = reviewDisabledDocIds(learningState);
     const docs = Array.from(this.docsById.values())
       .map((d) => this.toSummary(d, reviewState))
       .sort((a, b) => a.id.localeCompare(b.id));
@@ -551,7 +633,7 @@ export class KbIndexManager {
       knowledgeDocs.map((d) => d.id),
       reviewState,
       new Date(),
-      { activeWeakSpotDocIds }
+      { activeWeakSpotDocIds, reviewDisabledDocIds: disabledReviewDocIds }
     );
 
     return {
@@ -574,7 +656,13 @@ export class KbIndexManager {
       recentIds,
       routes: this.routes,
       weakSpots,
+      plans: this.plans,
+      learningState,
     };
+  }
+
+  getPlans(): StudyPlan[] {
+    return this.plans;
   }
 
   getDocContext(docId: string): {

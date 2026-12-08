@@ -10,6 +10,11 @@
       "name": "synova-interview",
       "path": "synova-interview",
       "description": "真实面试复盘、轮次准备、公司情报与周报，附零 LLM 的故事库溯源校验与复盘汇总脚本"
+    },
+    {
+      "name": "synova-study",
+      "path": "synova-study",
+      "description": "阶段学习计划伴学流：study brief 开场、费曼答疑、仓外带练、queue/plan 打卡回写与显式学习阶段契约"
     }
   ]
 }

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createEmptyCard, fsrs, Rating, State, type Card, type Grade } from 'ts-fsrs';
+import { learningModel } from './learning-model';
 import type {
   DocReviewRecord,
   DocStatus,
@@ -165,6 +166,7 @@ export class ReviewStore {
       streak,
       fsrsCard: serializeCard(nextCard),
       logs: nextLogs,
+      ...(prev?.enrolledAt ? { enrolledAt: prev.enrolledAt } : {}),
       ...(prev?.weakSpots ? { weakSpots: prev.weakSpots } : {}),
     };
 
@@ -172,6 +174,63 @@ export class ReviewStore {
     state.updatedAt = now.toISOString();
     this.writeAtomic(state);
     return { record, state };
+  }
+
+  /**
+   * 「标记学完并加入复习」的 FSRS 激活：已有评分或已入队则幂等返回；
+   * 否则写入 enrolledAt，并把首次到期日排到 T + firstDueDays（默认次日）。
+   * 未首测的 enrolled 记录在到期日前不会进入 dueIds。
+   */
+  enrollForReview(
+    docId: string,
+    options: { firstDueDays?: number } = {},
+    now = new Date()
+  ): { record: DocReviewRecord; state: ReviewStateFile; enrolled: boolean } {
+    const state = this.loadState();
+    const prev = state.docs[docId];
+    if (prev && ((prev.reviewCount ?? 0) > 0 || prev.enrolledAt)) {
+      return { record: prev, state, enrolled: false };
+    }
+
+    const firstDueDays = Number.isFinite(options.firstDueDays) ? options.firstDueDays! : 1;
+    const dueAt = new Date(now.getTime() + firstDueDays * 24 * 60 * 60 * 1000);
+    const base = prev ?? createPlaceholderRecord(docId, now);
+    const record: DocReviewRecord = {
+      ...base,
+      docId,
+      mastery: 'untested',
+      reviewCount: prev?.reviewCount ?? 0,
+      streak: prev?.streak ?? 0,
+      dueDate: todayYmd(dueAt),
+      dueAt: dueAt.toISOString(),
+      enrolledAt: now.toISOString(),
+    };
+
+    state.docs[docId] = record;
+    state.updatedAt = now.toISOString();
+    this.writeAtomic(state);
+    return { record, state, enrolled: true };
+  }
+
+  /**
+   * 撤销学完时清除「尚未首测」的入队痕迹。已经产生真实 FSRS 评分的记录不动，
+   * 避免把用户的学习历史误删。
+   */
+  clearEnrollmentIfUntested(
+    docId: string,
+    now = new Date()
+  ): { record: DocReviewRecord | null; state: ReviewStateFile; cleared: boolean } {
+    const state = this.loadState();
+    const prev = state.docs[docId];
+    if (!prev?.enrolledAt || (prev.reviewCount ?? 0) > 0) {
+      return { record: prev ?? null, state, cleared: false };
+    }
+    const record: DocReviewRecord = { ...prev };
+    delete record.enrolledAt;
+    state.docs[docId] = record;
+    state.updatedAt = now.toISOString();
+    this.writeAtomic(state);
+    return { record, state, cleared: true };
   }
 
   setStatusOverride(
@@ -342,10 +401,14 @@ export class ReviewStore {
     allDocIds: string[],
     state: ReviewStateFile,
     now = new Date(),
-    options?: { activeWeakSpotDocIds?: ReadonlySet<string> }
+    options?: {
+      activeWeakSpotDocIds?: ReadonlySet<string>;
+      /** 显式关闭复习的文档不进入到期队列（来源：learning-state）。 */
+      reviewDisabledDocIds?: ReadonlySet<string>;
+    }
   ): string[] {
-    const today = todayYmd(now);
     const weakDocIds = options?.activeWeakSpotDocIds;
+    const disabledDocIds = options?.reviewDisabledDocIds;
     const due: Array<{
       id: string;
       priority: number;
@@ -354,25 +417,24 @@ export class ReviewStore {
     }> = [];
 
     for (const docId of allDocIds) {
+      // 单一到期谓词由 learning-state/model.js 提供，CLI 与 App 口径一致。
+      if (
+        !learningModel.isReviewRecordDue(docId, {
+          reviewState: state,
+          reviewDisabledDocIds: disabledDocIds,
+          now,
+        })
+      ) {
+        continue;
+      }
       const rec = state.docs[docId];
       if (!rec) continue;
-      // 仅因挂载弱点或状态覆盖而建立的占位记录不进入 FSRS 到期队列。
-      if (rec.reviewCount === 0 && rec.mastery === 'untested') continue;
-      if (rec.mastery === 'gap') {
-        due.push({
-          id: docId,
-          priority: 0,
-          dueDate: rec.dueDate,
-          weak: weakDocIds?.has(docId) ? 0 : 1,
-        });
-      } else if (rec.dueDate <= today) {
-        due.push({
-          id: docId,
-          priority: rec.mastery === 'partial' ? 1 : 2,
-          dueDate: rec.dueDate,
-          weak: weakDocIds?.has(docId) ? 0 : 1,
-        });
-      }
+      due.push({
+        id: docId,
+        priority: rec.mastery === 'gap' ? 0 : rec.mastery === 'partial' ? 1 : 2,
+        dueDate: rec.dueDate,
+        weak: weakDocIds?.has(docId) ? 0 : 1,
+      });
     }
 
     due.sort(

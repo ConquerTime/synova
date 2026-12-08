@@ -34,6 +34,9 @@ export async function GET(req: NextRequest) {
       const unsubscribeQueue = manager.subscribeQueue((evt) => {
         safeEnqueue(`data: ${JSON.stringify(evt)}\n\n`);
       });
+      const unsubscribeLearning = manager.subscribeLearning((evt) => {
+        safeEnqueue(`data: ${JSON.stringify(evt)}\n\n`);
+      });
       const unsubscribeRuntime = subscribeKbRuntime(() => {
         safeEnqueue(`data: ${JSON.stringify({ type: 'kb-switched', ts: Date.now() })}\n\n`);
       });
@@ -48,6 +51,7 @@ export async function GET(req: NextRequest) {
         clearInterval(timer);
         unsubscribe();
         unsubscribeQueue();
+        unsubscribeLearning();
         unsubscribeRuntime();
         try {
           controller.close();

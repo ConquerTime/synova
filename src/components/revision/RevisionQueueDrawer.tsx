@@ -60,6 +60,7 @@ function GuardrailChips({ item }: { item: RevisionItemView }) {
 function RevisionCard({
   item,
   docTitle,
+  planTitle,
   missingDoc,
   fileExists,
   selected,
@@ -67,12 +68,14 @@ function RevisionCard({
   onToggleSelect,
   onJump,
   onCopy,
+  onCopyStudy,
   onTransition,
   onOpenFile,
   onOpenDoc,
 }: {
   item: RevisionItemView;
   docTitle: string;
+  planTitle: string | null;
   missingDoc: boolean;
   fileExists: (relPath: string) => boolean;
   selected: boolean;
@@ -80,6 +83,7 @@ function RevisionCard({
   onToggleSelect: (id: string) => void;
   onJump: (item: RevisionItemView) => void;
   onCopy: (ids: string[]) => void;
+  onCopyStudy: (ids: string[]) => void;
   onTransition: (id: string, transition: RevisionTransitionInput) => Promise<boolean>;
   onOpenFile: (relPath: string) => void;
   onOpenDoc: (docId: string) => void;
@@ -109,9 +113,28 @@ function RevisionCard({
             <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${STATUS_STYLE[item.status]}`}>
               {item.statusLabel}
             </span>
+            <span
+              className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                (item.kind ?? 'revision') === 'revision'
+                  ? 'border-slate-200 bg-slate-50 text-slate-700'
+                  : item.kind === 'note'
+                    ? 'border-amber-200 bg-amber-50 text-amber-800'
+                    : 'border-blue-200 bg-blue-50 text-blue-800'
+              }`}
+            >
+              {item.kindLabel}
+            </span>
             <span className="rounded border border-[var(--line-hairline)] bg-white px-1.5 py-0.5 text-[10px] text-[var(--ink-secondary)]">
               {item.layer}
             </span>
+            {planTitle ? (
+              <span
+                className="max-w-[12rem] truncate rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] text-violet-800"
+                title={item.planId ?? planTitle}
+              >
+                计划 · {planTitle}
+              </span>
+            ) : null}
             {item.channelLabel ? (
               <span className="text-[10px] text-[var(--ink-secondary)]">{item.channelLabel}</span>
             ) : null}
@@ -284,14 +307,25 @@ function RevisionCard({
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             {active ? (
               <>
-                <button
-                  type="button"
-                  onClick={() => onCopy([item.id])}
-                  className="inline-flex items-center gap-1 rounded border border-[var(--line-hairline)] bg-white px-2 py-1 text-[11px] text-[var(--ink-primary)] hover:bg-[var(--bg-tint)]"
-                >
-                  <ClipboardCopy className="h-3 w-3" />
-                  复制交接 Prompt
-                </button>
+                {(item.kind ?? 'revision') === 'revision' ? (
+                  <button
+                    type="button"
+                    onClick={() => onCopy([item.id])}
+                    className="inline-flex items-center gap-1 rounded border border-[var(--line-hairline)] bg-white px-2 py-1 text-[11px] text-[var(--ink-primary)] hover:bg-[var(--bg-tint)]"
+                  >
+                    <ClipboardCopy className="h-3 w-3" />
+                    复制交接 Prompt
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onCopyStudy([item.id])}
+                    className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] text-blue-800 hover:bg-blue-100"
+                  >
+                    <ClipboardCopy className="h-3 w-3" />
+                    复制伴学上下文
+                  </button>
+                )}
                 {item.status === 'open' ? (
                   <button
                     type="button"
@@ -354,10 +388,12 @@ export function RevisionQueueDrawer() {
     transitionRevision,
     clearClosedRevisions,
     copyHandoffPrompt,
+    copyStudyContext,
     openLocalFile,
   } = useKb();
   const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [kindFilter, setKindFilter] = useState<'all' | 'study' | 'revision'>('all');
   const [closedOpen, setClosedOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -368,7 +404,19 @@ export function RevisionQueueDrawer() {
     () => (relPathFilter ? items.filter((item) => item.relPath === relPathFilter) : items),
     [items, relPathFilter]
   );
-  const groups = useMemo(() => groupRevisionItems(scoped), [scoped]);
+  const visible = useMemo(() => {
+    if (kindFilter === 'all') return scoped;
+    if (kindFilter === 'study') {
+      return scoped.filter((item) => item.kind === 'question' || item.kind === 'note');
+    }
+    return scoped.filter((item) => (item.kind ?? 'revision') === 'revision');
+  }, [scoped, kindFilter]);
+  const groups = useMemo(() => groupRevisionItems(visible), [visible]);
+
+  const plansById = useMemo(
+    () => new Map((corpus?.plans ?? []).map((plan) => [plan.id, plan])),
+    [corpus]
+  );
 
   const docsById = useMemo(
     () => new Map((corpus?.docs ?? []).map((doc) => [doc.id, doc])),
@@ -377,7 +425,7 @@ export function RevisionQueueDrawer() {
 
   if (!queueDrawerOpen) return null;
 
-  const activeCount = scoped.filter((item) => isActiveRevisionStatus(item.status)).length;
+  const activeCount = visible.filter((item) => isActiveRevisionStatus(item.status)).length;
   const closedCount = groups.closed.length;
   const globalClosedCount = items.filter(
     (item) => item.status === 'resolved' || item.status === 'dismissed'
@@ -424,8 +472,24 @@ export function RevisionQueueDrawer() {
     }
   };
 
-  const copySelected = () => void copy(batchPromptIds(scoped, selected));
-  const copyAllActive = () => void copy(scoped.filter((item) => isActiveRevisionStatus(item.status)).map((item) => item.id));
+  const copySelected = () => void copy(batchPromptIds(visible, selected));
+  const copyAllActive = () => void copy(visible.filter((item) => isActiveRevisionStatus(item.status)).map((item) => item.id));
+  const studyVisibleActiveIds = visible
+    .filter((item) => (item.kind ?? 'revision') !== 'revision' && isActiveRevisionStatus(item.status))
+    .map((item) => item.id);
+  const copyStudy = async (ids: string[]) => {
+    const unique = Array.from(new Set(ids));
+    if (unique.length === 0) {
+      setError('没有可交接的伴学条目');
+      return;
+    }
+    setError('');
+    try {
+      await copyStudyContext(unique);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '复制伴学上下文失败');
+    }
+  };
 
   const clearClosed = async () => {
     if (globalClosedCount === 0) return;
@@ -499,6 +563,32 @@ export function RevisionQueueDrawer() {
           </button>
         </header>
 
+        <div className="flex flex-wrap items-center gap-1 border-b border-[var(--line-hairline)] bg-[var(--bg-surface)] px-4 py-2 text-[11px]">
+          {(
+            [
+              { key: 'all', label: '全部' },
+              { key: 'study', label: '伴学疑问与笔记' },
+              { key: 'revision', label: '文档修订' },
+            ] as const
+          ).map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              onClick={() => {
+                setKindFilter(option.key);
+                setSelected(new Set());
+              }}
+              className={`rounded-full border px-2.5 py-1 transition ${
+                kindFilter === option.key
+                  ? 'border-blue-300 bg-blue-50 font-medium text-blue-800'
+                  : 'border-[var(--line-hairline)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-tint)]'
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+
         <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--line-hairline)] bg-[var(--bg-surface)] px-4 py-2">
           <button
             type="button"
@@ -518,7 +608,17 @@ export function RevisionQueueDrawer() {
           </button>
           <button
             type="button"
-            onClick={() => setSelected(new Set(scoped.filter((item) => isActiveRevisionStatus(item.status)).map((item) => item.id)))}
+            onClick={() => void copyStudy(studyVisibleActiveIds)}
+            disabled={studyVisibleActiveIds.length === 0}
+            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-medium text-blue-800 hover:bg-blue-100 disabled:opacity-50"
+            title="按当前筛选批量复制伴学上下文"
+          >
+            <ClipboardCopy className="h-3.5 w-3.5" />
+            复制伴学上下文（{studyVisibleActiveIds.length}）
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelected(new Set(visible.filter((item) => isActiveRevisionStatus(item.status)).map((item) => item.id)))}
             className="rounded-lg border border-[var(--line-hairline)] bg-white px-2.5 py-1.5 text-[11px] text-[var(--ink-secondary)] hover:bg-[var(--bg-tint)]"
           >
             全选活跃
@@ -543,7 +643,7 @@ export function RevisionQueueDrawer() {
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
           {revisionQueueLoading && !revisionQueue ? (
             <p className="py-8 text-center text-xs text-[var(--ink-secondary)]">正在加载修订队列…</p>
-          ) : scoped.length === 0 ? (
+          ) : visible.length === 0 ? (
             <div className="py-10 text-center text-xs text-[var(--ink-secondary)]">
               <p>这里还没有修订项。</p>
               <p className="mt-1 text-[11px] text-slate-400">
@@ -605,11 +705,15 @@ export function RevisionQueueDrawer() {
                     <div className="space-y-2">
                       {groupItems.map((item) => {
                         const doc = docsById.get(item.docId);
+                        const planTitle = item.planId
+                          ? plansById.get(item.planId)?.title ?? item.planId
+                          : null;
                         return (
                           <RevisionCard
                             key={`${item.id}:${item.status}`}
                             item={item}
                             docTitle={doc?.title ?? item.relPath}
+                            planTitle={planTitle}
                             missingDoc={!doc}
                             fileExists={fileExists}
                             selected={selected.has(item.id)}
@@ -617,6 +721,7 @@ export function RevisionQueueDrawer() {
                             onToggleSelect={toggleSelect}
                             onJump={jumpTo}
                             onCopy={(ids) => void copy(ids)}
+                            onCopyStudy={(ids) => void copyStudy(ids)}
                             onTransition={runTransition}
                             onOpenFile={(relPath) => void openLocalFile(relPath)}
                             onOpenDoc={openDoc}

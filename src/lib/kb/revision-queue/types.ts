@@ -4,7 +4,18 @@ export type RevisionStatus = 'open' | 'needs-info' | 'applied' | 'resolved' | 'd
 
 export type RevisionChannel = 'doc-reader' | 'ai-recall' | 'health-ledger' | 'cli' | 'manual';
 
-export type RevisionIntent = 'deepen' | 'verify' | 'distill-wiki' | 'fix-link';
+export type RevisionKind = 'revision' | 'question' | 'note';
+
+export type RevisionIntent =
+  | 'deepen'
+  | 'verify'
+  | 'distill-wiki'
+  | 'fix-link'
+  | 'explain'
+  | 'analogy'
+  | 'practice'
+  | 'check-understanding'
+  | 'pitfall-note';
 
 export type RevisionAnchorKind = 'document' | 'section' | 'selection';
 
@@ -35,6 +46,9 @@ export interface RevisionHistoryEntry {
 export interface RevisionItem {
   id: string;
   channel: RevisionChannel;
+  /** 旧条目缺省归一为 `revision`；运行时核心总会补齐。 */
+  kind?: RevisionKind;
+  planId?: string | null;
   relPath: string;
   layer: KbLayer;
   docKind: 'md' | 'html';
@@ -65,6 +79,7 @@ export interface RevisionItemView extends RevisionItem {
   docId: string;
   statusLabel: string;
   channelLabel: string;
+  kindLabel: string;
   intentLabel: string | null;
   anchorLabel: string;
   guardrails: RevisionGuardrails;
@@ -89,6 +104,8 @@ export interface RevisionQueueFile {
 
 export interface RevisionCreateInput {
   channel?: RevisionChannel;
+  kind?: RevisionKind;
+  planId?: string | null;
   relPath: string;
   note: string;
   anchor?: RevisionAnchor;

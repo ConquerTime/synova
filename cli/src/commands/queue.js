@@ -2,6 +2,7 @@ import { CliError } from '../lib/errors.js';
 import { describeKbSource, inspectKb, resolveKbRoot } from '../lib/kb.js';
 import { ui as defaultUi } from '../lib/ui.js';
 import * as queueCore from '../lib/revision-queue/core.js';
+import { loadStudyPlans, resolvePlan } from '../lib/study-plan/load.js';
 
 const SUBCOMMANDS = ['list', 'show', 'add', 'apply', 'ask'];
 
@@ -11,6 +12,7 @@ function itemView(item) {
     docId: queueCore.docIdFromRelPath(item.relPath),
     statusLabel: queueCore.STATUS_LABELS[item.status] ?? item.status,
     channelLabel: queueCore.CHANNEL_LABELS[item.channel] ?? item.channel,
+    kindLabel: queueCore.KIND_LABELS[item.kind ?? 'revision'] ?? item.kind ?? 'revision',
     intentLabel: item.intent ? queueCore.INTENT_LABELS[item.intent] ?? item.intent : null,
     anchorLabel: queueCore.anchorSummary(item.anchor),
     guardrails: queueCore.guardrailsForItem(item),
@@ -51,12 +53,42 @@ function resolveKbOrThrow(options, cwd, env) {
   return { kbRoot: inspected.kbRoot, source: resolved.source };
 }
 
+function assertKind(kind) {
+  if (!kind) return;
+  if (!queueCore.REVISION_KINDS.includes(kind)) {
+    throw new CliError(`未知条目类型：${kind}`, {
+      hint: '可用 --kind revision|question|note。',
+    });
+  }
+}
+
+/**
+ * `--plan` accepts a full plan id, a relative path, or a short slug (e.g. `demo`).
+ * Short slugs are normalized through the shared study-plan resolver so the queue
+ * filters and add entries against the canonical `spaces/study-plans/<slug>` id.
+ */
+function normalizePlanFilter(kbRoot, rawPlan) {
+  if (!rawPlan) return undefined;
+  const raw = String(rawPlan).trim();
+  if (!raw) return undefined;
+  const resolved = resolvePlan(loadStudyPlans(kbRoot), raw);
+  if (resolved) return resolved.id;
+  if (raw.includes('/') || raw.endsWith('.md')) return raw;
+  throw new CliError(`未找到学习计划：${raw}`, {
+    hint: '可用计划 id、相对路径或文件名 slug。',
+  });
+}
+
 function runList(kbRoot, options, ui) {
+  assertKind(options.kind);
+  const planId = normalizePlanFilter(kbRoot, options.plan);
   const loaded = queueCore.loadQueueFile(kbRoot);
   warnRecovery(ui, loaded);
   const items = queueCore.filterRevisionItems(loaded.queue.items, {
     status: options.status,
     relPath: options.path,
+    kind: options.kind,
+    planId,
     includeClosed: true,
   });
   const counts = queueCore.queueCounts(loaded.queue.items);
@@ -78,9 +110,10 @@ function runList(kbRoot, options, ui) {
     return 0;
   }
   for (const item of items) {
-    const label = queueCore.STATUS_LABELS[item.status] ?? item.status;
+    const view = itemView(item);
+    const planLabel = view.planId ? `  plan:${view.planId}` : '';
     ui.print(
-      `[${label}] ${item.id}  ${item.relPath}  ${queueCore.anchorSummary(item.anchor)}  ${item.note}`
+      `[${view.statusLabel}] [${view.kindLabel}] ${view.id}  ${view.relPath}${planLabel}  ${view.anchorLabel}  ${view.note}`
     );
   }
   return 0;
@@ -104,6 +137,8 @@ function runShow(kbRoot, id, options, ui) {
   }
   ui.print(`修订项：${view.id}`);
   ui.print(`状态：${view.statusLabel}（${view.status}）`);
+  ui.print(`类型：${view.kindLabel}（${view.kind ?? 'revision'}）`);
+  if (view.planId) ui.print(`学习计划：${view.planId}`);
   ui.print(`来源渠道：${view.channelLabel}`);
   ui.print(`源文档：${view.relPath}（${view.layer} 层）`);
   ui.print(`锚点：${view.anchorLabel}`);
@@ -161,11 +196,15 @@ function runAdd(kbRoot, docPath, options, ui) {
   if (!docPath) {
     throw new CliError('用法：synova queue add <文档相对路径> --note "<一句话备注>"');
   }
+  assertKind(options.kind);
+  const planId = normalizePlanFilter(kbRoot, options.plan) ?? null;
   return queueCore.withQueueFileLock(kbRoot, () => {
     const loaded = queueCore.loadQueueFile(kbRoot);
     warnRecovery(ui, loaded);
     const result = queueCore.addRevisionItem(loaded.queue, {
       channel: options.channel ?? 'cli',
+      kind: options.kind,
+      planId,
       relPath: docPath,
       note: options.note,
       anchor: buildAnchor(options),
@@ -190,7 +229,9 @@ function runAdd(kbRoot, docPath, options, ui) {
       return 0;
     }
     ui.ok(`已加入修订队列：${view.id}`);
+    ui.print(`  类型：${view.kindLabel}`);
     ui.print(`  源文档：${view.relPath}`);
+    if (view.planId) ui.print(`  学习计划：${view.planId}`);
     ui.print(`  锚点：${view.anchorLabel}`);
     ui.print(`  备注：${view.note}`);
     return 0;

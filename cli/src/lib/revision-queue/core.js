@@ -22,8 +22,17 @@ export const REVISION_STATUSES = ['open', 'needs-info', 'applied', 'resolved', '
 export const ACTIVE_STATUSES = ['open', 'needs-info', 'applied'];
 export const CLOSED_STATUSES = ['resolved', 'dismissed'];
 export const REVISION_CHANNELS = ['doc-reader', 'ai-recall', 'health-ledger', 'cli', 'manual'];
-export const INTENT_CHIPS = ['deepen', 'verify', 'distill-wiki', 'fix-link'];
+export const REVISION_KINDS = ['revision', 'question', 'note'];
+export const REVISION_INTENTS = ['deepen', 'verify', 'distill-wiki', 'fix-link'];
+export const STUDY_INTENTS = ['explain', 'analogy', 'practice', 'check-understanding', 'pitfall-note'];
+export const INTENT_CHIPS = [...REVISION_INTENTS, ...STUDY_INTENTS];
 export const ANCHOR_KINDS = ['document', 'section', 'selection'];
+
+export const KIND_LABELS = {
+  revision: '文档修订',
+  question: '伴学疑问',
+  note: '伴学笔记',
+};
 
 export const STATUS_LABELS = {
   open: '待处理',
@@ -46,6 +55,11 @@ export const INTENT_LABELS = {
   verify: '修正核实',
   'distill-wiki': '提炼进 wiki',
   'fix-link': '修复链接',
+  explain: '求通俗解释',
+  analogy: '求类比对比',
+  practice: '求实践题 / 带练',
+  'check-understanding': '核对我的理解',
+  'pitfall-note': '记录笔记 / 踩坑',
 };
 
 /** Transition table keeps illegal jumps out of both the App and the CLI. */
@@ -221,6 +235,8 @@ export function validateRevisionInput(input) {
   const layer = layerForPath(relPath);
   const docKind = docKindForPath(relPath);
   const channel = REVISION_CHANNELS.includes(input.channel) ? input.channel : 'manual';
+  const kind = REVISION_KINDS.includes(input.kind) ? input.kind : 'revision';
+  const planId = cleanText(input.planId, 500) || null;
   const note = cleanText(input.note, 4000);
   if (!note) fail('note-required', '请填写一句话修订备注');
 
@@ -244,6 +260,8 @@ export function validateRevisionInput(input) {
 
   return {
     channel,
+    kind,
+    planId,
     relPath,
     layer,
     docKind,
@@ -454,6 +472,8 @@ function normalizeStoredItem(raw) {
   const history = Array.isArray(raw.history) ? raw.history.filter((entry) => entry && typeof entry === 'object') : [];
   return {
     ...raw,
+    kind: REVISION_KINDS.includes(raw.kind) ? raw.kind : 'revision',
+    planId: typeof raw.planId === 'string' && raw.planId.trim() ? raw.planId.trim() : null,
     layer,
     docKind: raw.docKind === 'html' ? 'html' : docKindForPath(raw.relPath),
     changedFiles: Array.isArray(raw.changedFiles)
@@ -901,10 +921,107 @@ export function renderBatchHandoffPrompt(items) {
   return lines.join('\n').trimEnd();
 }
 
-export function filterRevisionItems(items, filters = {}) {
+const STUDY_HANDOFF_RULES = [
+  '## 伴学交接纪律',
+  '1. 先读 `synova study brief --json` 的开场状态，再按条目所在计划与阶段组织答疑或带练。',
+  '2. 处理完一条伴学条目后执行 `synova queue apply <id> --summary "<已解答 / 已记录>"`；需要用户补充事实时用 `synova queue ask <id> --question "..."`。',
+  '3. 学完一篇核心文档时执行 `synova plan check <planId> --doc <文档相对路径> --status learned`；实践检查点用 `synova plan checkpoint <planId> --key 1.1 --done`。',
+  '4. 不要手工编辑 `.kb/` 下的任何 JSON；所有状态统一经由 `synova` CLI 写入。',
+  '5. 不要自动执行 `git commit` / `git push`；把 Markdown 改动留在工作区供人工验收。',
+];
+
+/**
+ * Renders one companion-tutoring context package. `meta` carries optional plan
+ * context resolved by the caller (App service or CLI):
+ * `{ planTitle, stageTitle, journal, labRef, docTitle }`.
+ */
+export function renderStudyItemContext(item, meta = {}) {
+  const planId = item.planId ?? meta.planId ?? null;
+  const lines = [];
+  lines.push(`### 伴学条目 ${item.id}（${KIND_LABELS[item.kind] ?? '伴学疑问'}）`);
+  lines.push(`- 类型：${item.kind ?? 'revision'}`);
+  if (meta.planTitle) {
+    lines.push(`- 学习计划：${meta.planTitle}${planId ? `（\`${planId}\`）` : ''}`);
+  } else if (planId) {
+    lines.push(`- 学习计划：\`${planId}\``);
+  }
+  if (meta.stageTitle) lines.push(`- 当前阶段：${meta.stageTitle}`);
+  if (meta.journal) lines.push(`- 学习日志：\`${meta.journal}\``);
+  if (meta.labRef) lines.push(`- 实验仓逻辑名：\`${meta.labRef}\``);
+  lines.push(
+    `- 源文档：\`${item.relPath}\`（${item.layer} 层${item.docKind === 'html' ? ' · HTML 原始资料' : ''}${meta.docTitle ? ` · ${meta.docTitle}` : ''}）`
+  );
+  lines.push(`- 锚点：${anchorSummary(item.anchor)}`);
+  if (item.anchor?.quote) {
+    if (item.anchor.contextBefore) lines.push(`- 上文：${item.anchor.contextBefore}`);
+    if (item.anchor.contextAfter) lines.push(`- 下文：${item.anchor.contextAfter}`);
+  }
+  if (item.intent) lines.push(`- 伴学意图：${INTENT_LABELS[item.intent] ?? item.intent}`);
+  lines.push(`- 用户${item.kind === 'note' ? '笔记' : '疑问'}：${item.note}`);
+  if (item.aiSnapshot) {
+    if (item.aiSnapshot.question) lines.push(`- AI 抽测问题：${item.aiSnapshot.question}`);
+    if (item.aiSnapshot.answer) lines.push(`- 当轮回答：${item.aiSnapshot.answer}`);
+    if (item.aiSnapshot.critique) lines.push(`- 当轮点评：${item.aiSnapshot.critique}`);
+  }
+  lines.push(...guardrailLines(item));
+  lines.push(
+    `- 完成后上报：\`synova queue apply ${item.id} --summary "<已解答 / 已记录>"\``
+  );
+  if (planId && item.docKind === 'md') {
+    lines.push(
+      `- 学完打卡：\`synova plan check ${planId} --doc ${item.relPath} --status learned\``
+    );
+  }
+  lines.push(`- 需要补充事实时：\`synova queue ask ${item.id} --question "<追问>"\``);
+  return lines.join('\n');
+}
+
+/** Batch context package grouped by learning plan, then by document. */
+export function renderStudyBatchContext(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return '当前没有可交接的伴学条目。';
+  }
+  const planGroups = new Map();
+  for (const entry of entries) {
+    const key = entry.item?.planId ?? entry.meta?.planId ?? '__none__';
+    if (!planGroups.has(key)) planGroups.set(key, []);
+    planGroups.get(key).push(entry);
+  }
+
+  const lines = [
+    '# Synova 伴学交接 · 学习上下文包',
+    '',
+    `共 ${entries.length} 条伴学条目，分布在 ${planGroups.size} 个计划分组。`,
+  ];
+  for (const [planKey, group] of planGroups) {
+    const planTitle = group.find((entry) => entry.meta?.planTitle)?.meta.planTitle;
+    lines.push('', `## 学习计划 ${planTitle ?? (planKey === '__none__' ? '（未关联计划）' : `\`${planKey}\``)}`, '');
+    const docGroups = new Map();
+    for (const entry of group) {
+      const docKey = entry.item.relPath;
+      if (!docGroups.has(docKey)) docGroups.set(docKey, []);
+      docGroups.get(docKey).push(entry);
+    }
+    for (const [relPath, docEntries] of docGroups) {
+      lines.push(`### 文档 \`${relPath}\``, '');
+      for (const entry of docEntries) {
+        lines.push(renderStudyItemContext(entry.item, entry.meta), '');
+      }
+    }
+  }
+  lines.push(...STUDY_HANDOFF_RULES);
+  return lines.join('\n').trimEnd();
+}
+  export function filterRevisionItems(items, filters = {}) {
   const includeClosed = filters.includeClosed ?? true;
   const statusList = filters.status
     ? String(filters.status)
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean)
+    : null;
+  const kindList = filters.kind
+    ? String(filters.kind)
         .split(',')
         .map((value) => value.trim())
         .filter(Boolean)
@@ -913,6 +1030,8 @@ export function filterRevisionItems(items, filters = {}) {
     if (!includeClosed && !ACTIVE_STATUSES.includes(item.status)) return false;
     if (statusList && !statusList.includes(item.status)) return false;
     if (filters.relPath && item.relPath !== filters.relPath) return false;
+    if (kindList && !kindList.includes(item.kind ?? 'revision')) return false;
+    if (filters.planId && (item.planId ?? null) !== filters.planId) return false;
     return true;
   });
 }

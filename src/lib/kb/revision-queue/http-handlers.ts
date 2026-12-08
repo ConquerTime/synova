@@ -2,11 +2,13 @@ import { NextResponse } from 'next/server';
 import { getIndexManager, type KbIndexManager } from '../index-manager';
 import {
   buildHandoffPrompt,
+  buildStudyContextForItems,
   clearClosedQueueItems,
   createQueueItem,
   getQueueItem,
   listQueue,
   queueCore,
+  readQueue,
   transitionQueueItem,
 } from './service';
 import type {
@@ -80,6 +82,8 @@ export function createQueueCollectionHandlers(deps?: QueueHandlerDeps) {
       const result = listQueue(manager.kbRoot, {
         status: url.searchParams.get('status') ?? undefined,
         relPath: url.searchParams.get('path') ?? undefined,
+        kind: url.searchParams.get('kind') ?? undefined,
+        planId: url.searchParams.get('plan') ?? undefined,
         includeClosed,
       });
       return json({
@@ -195,6 +199,59 @@ export function createQueueClearHandler(deps?: QueueHandlerDeps) {
     try {
       const manager = managerFrom(deps);
       const result = await clearClosedQueueItems(manager.kbRoot);
+      return json({ ok: true, ...result });
+    } catch (err) {
+      return errorResponse(err);
+    }
+  }
+
+  return { POST };
+}
+
+/**
+ * Structured study-context package for one item (`ids`) or the current filter
+ * (`kind` / `plan` / `status`). Mirrors the CLI's `synova study brief` vocabulary
+ * so the copied handoff can be pasted straight into an external tutoring agent.
+ */
+export function createQueueStudyPromptHandler(deps?: QueueHandlerDeps) {
+  async function POST(req: Request): Promise<Response> {
+    try {
+      const manager = managerFrom(deps);
+      const body: Record<string, unknown> = await readJson(req).catch(
+        () => ({}) as Record<string, unknown>
+      );
+      const loaded = readQueue(manager.kbRoot);
+      const ids = Array.isArray(body.ids)
+        ? body.ids.map((id) => String(id)).filter(Boolean)
+        : [];
+      let items;
+      if (ids.length > 0) {
+        const byId = new Map(loaded.queue.items.map((item) => [item.id, item]));
+        items = ids.map((id) => {
+          const item = byId.get(id);
+          if (!item) throw new queueCore.RevisionQueueError('not-found', `未找到修订项：${id}`);
+          return item;
+        });
+      } else {
+        items = queueCore.filterRevisionItems(loaded.queue.items, {
+          status:
+            typeof body.status === 'string' && body.status.trim()
+              ? body.status.trim()
+              : 'open,needs-info,applied',
+          kind:
+            typeof body.kind === 'string' && body.kind.trim()
+              ? body.kind.trim()
+              : 'question,note',
+          planId:
+            typeof body.planId === 'string' && body.planId.trim()
+              ? body.planId.trim()
+              : undefined,
+        });
+      }
+
+      const corpus = manager.getCorpus();
+      const docTitles = new Map(corpus.docs.map((doc) => [doc.id, doc.title]));
+      const result = buildStudyContextForItems(items, corpus.plans, docTitles);
       return json({ ok: true, ...result });
     } catch (err) {
       return errorResponse(err);
