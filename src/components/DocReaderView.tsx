@@ -31,6 +31,7 @@ import { DocRouteStartCard } from './doc/DocRouteStartCard';
 import { HtmlDocPreview } from './doc/HtmlDocPreview';
 import { useDocDetail } from './doc/useDocDetail';
 import { useDocOutline } from './doc/useDocOutline';
+import { resolveDocDetailPhase } from '@/lib/kb/doc-detail-phase';
 import { useReadingProgress } from './doc/useReadingProgress';
 import { normalizeStudyMode, parseStudyMode } from '@/lib/kb/study-mode';
 import {
@@ -256,7 +257,13 @@ export function DocReaderView({ docId }: { docId: string }) {
     corpus?.routes?.map((route) => route.id)
   );
 
-  const { data, loading, error, refresh } = useDocDetail(docId);
+  const { data, error, settled, refresh } = useDocDetail(docId);
+  const phase = resolveDocDetailPhase({
+    docId,
+    hasData: Boolean(data),
+    settled,
+    error,
+  });
 
   const currentDocId = data?.doc.id ?? null;
   const routes = corpus?.routes;
@@ -787,7 +794,7 @@ export function DocReaderView({ docId }: { docId: string }) {
     [data, createRevisionItem, openQueueDrawer]
   );
 
-  if (loading && !data) {
+  if (phase === 'loading' || phase === 'idle') {
     return (
       <div className="p-8 text-sm text-[var(--ink-secondary)]">
         正在加载《{docId}》…
@@ -795,7 +802,7 @@ export function DocReaderView({ docId }: { docId: string }) {
     );
   }
 
-  if (!data) {
+  if (phase === 'error') {
     return (
       <div className="mx-auto max-w-3xl p-8">
         <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">
@@ -812,6 +819,9 @@ export function DocReaderView({ docId }: { docId: string }) {
       </div>
     );
   }
+
+  // ready 阶段必有正文；这里只做类型收窄。
+  if (!data) return null;
 
   const { doc, neighbors, brokenLinks, reviewRecord } = data;
   const activeRevisionCount = countActiveItemsForDoc(revisionQueue?.items ?? [], doc.relPath);
