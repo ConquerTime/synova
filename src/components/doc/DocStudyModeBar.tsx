@@ -1,6 +1,6 @@
 'use client';
 
-import { BookOpen, EyeOff, GitFork, MessageSquareText } from 'lucide-react';
+import { BookOpen, Castle, EyeOff, GitFork, MessageSquareText } from 'lucide-react';
 import { supportsStudyMode } from '@/lib/kb/study-mode';
 import type { KbDocDetail, StudyMode } from '@/lib/kb/types';
 
@@ -62,6 +62,22 @@ export function DocStudyModeBar({
         >
           <GitFork className="h-3.5 w-3.5" />
           <span>图表盲讲</span>
+        </button>
+      )}
+
+      {supportsStudyMode(doc, 'palace') && (
+        <button
+          type="button"
+          aria-pressed={mode === 'palace'}
+          onClick={() => onChange('palace')}
+          className={`${ITEM_BASE} ${
+            mode === 'palace'
+              ? 'bg-indigo-700 text-white shadow-2xs'
+              : ITEM_IDLE
+          }`}
+        >
+          <Castle className="h-3.5 w-3.5" />
+          <span>记忆宫殿</span>
         </button>
       )}
 

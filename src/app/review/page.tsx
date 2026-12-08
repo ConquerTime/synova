@@ -22,7 +22,7 @@ import { MermaidRecallMode } from '@/components/MermaidRecallMode';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { WeakSpotReviewSection } from '@/components/review/WeakSpotReviewSection';
 import { docHref, LAYER_META, MASTERY_META } from '@/lib/kb/ui-meta';
-import { reconcileWeakSpots } from '@/lib/kb/weak-spots';
+import { reconcilePalaceWeakSpots, reconcileWeakSpots } from '@/lib/kb/weak-spots';
 import {
   buildRouteQueue,
   computeRouteProgress,
@@ -214,11 +214,17 @@ export default function ReviewPage() {
     ? corpus.reviewState.docs[currentDetail.id]?.weakSpots
     : undefined;
   const currentWeakMatches = currentDetail
-    ? reconcileWeakSpots(
-        currentDetail.headingGroups,
-        currentDetail.mermaidBlocks,
-        currentWeakSpots
-      ).matched
+    ? [
+        ...reconcileWeakSpots(
+          currentDetail.headingGroups,
+          currentDetail.mermaidBlocks,
+          currentWeakSpots
+        ).matched,
+        ...reconcilePalaceWeakSpots(
+          currentDetail.palaceBlocks,
+          currentWeakSpots
+        ).matched,
+      ]
     : [];
   const currentActiveWeakCount = currentWeakMatches.length;
   const currentH2WeakCount = currentWeakMatches.filter(

@@ -281,6 +281,7 @@ export class ReviewStore {
       };
     } else if (existing.status === 'active') {
       // 幂等重复标红：只刷新快照/指纹，不累计复发次数。
+      // 宫殿房间的「模糊」是逐轮记录，通过 incrementActive 累积 stuckCount。
       weakSpots[input.key] = {
         ...existing,
         kind: input.kind,
@@ -289,6 +290,9 @@ export class ReviewStore {
         ...(input.fingerprint
           ? { fingerprint: input.fingerprint }
           : { fingerprint: existing.fingerprint }),
+        ...(input.incrementActive
+          ? { stuckCount: existing.stuckCount + 1, markedAt: stampedAt }
+          : {}),
       };
     } else {
       weakSpots[input.key] = {

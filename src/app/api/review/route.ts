@@ -22,10 +22,11 @@ const ReviewRequestSchema = z.discriminatedUnion('action', [
     action: z.literal('weak-spot-mark'),
     docId: z.string().min(1),
     key: z.string().min(1).max(400),
-    kind: z.enum(['h2', 'mermaid']),
+    kind: z.enum(['h2', 'mermaid', 'palace-room']),
     anchorId: z.string().min(1).max(400),
     titleSnapshot: z.string().min(1).max(500),
     fingerprint: z.string().regex(/^[0-9a-f]{8}$/).optional(),
+    incrementActive: z.boolean().optional(),
   }),
   z.object({
     action: z.literal('weak-spot-resolve'),
@@ -93,6 +94,7 @@ async function handlePost(req: NextRequest) {
           anchorId: parsed.data.anchorId,
           titleSnapshot: parsed.data.titleSnapshot,
           fingerprint: parsed.data.fingerprint,
+          incrementActive: parsed.data.incrementActive,
         });
       case 'weak-spot-resolve':
         return manager.reviewStore.resolveWeakSpot(

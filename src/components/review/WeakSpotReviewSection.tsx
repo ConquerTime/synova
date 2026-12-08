@@ -21,6 +21,7 @@ import {
   type WeakSpotCandidate,
 } from '@/lib/kb/weak-spot-slices';
 import { docHref, LAYER_META } from '@/lib/kb/ui-meta';
+import { findPalaceRoomByWeakSpotKey } from '@/lib/kb/palace';
 import type { KbDocDetail } from '@/lib/kb/types';
 
 export function WeakSpotReviewSection() {
@@ -226,6 +227,13 @@ export function WeakSpotReviewSection() {
           section.bodyMarkdown.includes(block.code)
       ) ?? null)
     : null;
+  const palaceHit = detailForCurrent
+    ? findPalaceRoomByWeakSpotKey(
+        detailForCurrent.palaceBlocks,
+        current.currentKey
+      ) ??
+      findPalaceRoomByWeakSpotKey(detailForCurrent.palaceBlocks, current.key)
+    : null;
   const isRevealed = revealedKey === currentIdentity;
   const progress = Math.round((doneCount / roundSize) * 100);
   const showDetailLoading = detailLoading || (!detailForCurrent && !detailError);
@@ -278,7 +286,11 @@ export function WeakSpotReviewSection() {
             </Link>
             <span className="text-slate-300">/</span>
             <span className="rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[11px] font-medium text-red-700">
-              {current.kind === 'mermaid' ? 'Mermaid 图块' : 'H2 小节'}
+              {current.kind === 'mermaid'
+                ? 'Mermaid 图块'
+                : current.kind === 'palace-room'
+                  ? '宫殿房间'
+                  : 'H2 小节'}
             </span>
             <span className="font-medium text-[var(--ink-primary)]">
               {current.title}
@@ -318,6 +330,41 @@ export function WeakSpotReviewSection() {
                     />
                   </div>
                 </details>
+              )}
+            </div>
+          ) : palaceHit ? (
+            <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-4">
+              <div className="text-base font-semibold text-[var(--ink-primary)]">
+                {palaceHit.room.locusName}
+              </div>
+              <div className="mt-1 text-xs font-medium text-indigo-800">
+                {palaceHit.room.techTitle}
+              </div>
+              <p className="mt-2 text-xs leading-relaxed text-[var(--ink-secondary)]">
+                {palaceHit.room.story}
+              </p>
+              {palaceHit.room.quizPrompt && (
+                <p className="mt-2 rounded-lg border border-dashed border-indigo-200 bg-indigo-50/50 px-2.5 py-1.5 text-[11px] text-indigo-900">
+                  口述提示：{palaceHit.room.quizPrompt}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => setRevealedKey(isRevealed ? null : currentIdentity)}
+                className="mt-3 rounded-md border border-[var(--line-hairline)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-tint)]"
+              >
+                {isRevealed ? '收起要点' : '展开核对房间要点'}
+              </button>
+              {isRevealed && palaceHit.room.points.length > 0 && (
+                <div className="mt-3 border-t border-[var(--line-hairline)] pt-3">
+                  <MarkdownRenderer
+                    markdown={palaceHit.room.points
+                      .map((point) => `- ${point}`)
+                      .join('\n')}
+                    currentRelPath={detailForCurrent?.relPath ?? ''}
+                    existingDocIds={new Set(corpus.docs.map((doc) => doc.id))}
+                  />
+                </div>
               )}
             </div>
           ) : group ? (

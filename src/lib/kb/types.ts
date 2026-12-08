@@ -55,12 +55,104 @@ export interface MermaidBlock {
   weakSpotKey: string;
 }
 
-export type WeakSpotKind = 'h2' | 'mermaid';
+/** `palace` 与 `palace-json` 围栏共用同一份声明契约（ADR-0007）。 */
+export type PalaceFenceLanguage = 'palace' | 'palace-json';
+
+export type PalaceLayout = 'stack' | 'wings' | 'hub' | 'pipeline';
+
+export type PalaceScene =
+  | 'gate'
+  | 'hall'
+  | 'desk'
+  | 'board'
+  | 'shelf'
+  | 'lamp'
+  | 'clock'
+  | 'plant'
+  | 'window'
+  | 'stairs'
+  | 'table'
+  | 'cabinet'
+  | 'screen'
+  | 'barrel'
+  | 'bridge'
+  | 'tower';
+
+export type PalaceTone = 'cyan' | 'violet' | 'amber' | 'emerald' | 'rose';
+
+export interface PalaceRoom {
+  id: string;
+  locusName: string;
+  scene: PalaceScene;
+  highlight?: boolean;
+  techTitle: string;
+  story: string;
+  points: string[];
+  quizPrompt: string;
+  docRef?: string;
+}
+
+export interface PalaceWing {
+  label: string;
+  tone?: PalaceTone;
+  rooms: string[];
+}
+
+export interface PalaceWingsPlacement {
+  top?: string[];
+  left?: PalaceWing;
+  right?: PalaceWing;
+  bottom?: string[];
+}
+
+export interface PalaceHubPlacement {
+  core: string[];
+  ring: string[];
+}
+
+export interface PalaceLink {
+  from: string;
+  to: string;
+  label?: string;
+  tone?: PalaceTone;
+}
+
+export interface Palace {
+  version: 1;
+  id: string;
+  title: string;
+  layout: PalaceLayout;
+  /** stack：自上而下的楼层，每层若干房间。 */
+  levels?: string[][];
+  /** wings：对称双翼与中轴。 */
+  wings?: PalaceWingsPlacement;
+  /** hub：围合庭院，core 居中、ring 沿周边。 */
+  hub?: PalaceHubPlacement;
+  /** pipeline：蛇形流水线，每个 stage 一排。 */
+  stages?: string[][];
+  links?: PalaceLink[];
+  rooms: PalaceRoom[];
+}
+
+export interface PalaceBlock {
+  /** 文档内稳定顺序 id：palace-1、palace-2… */
+  id: string;
+  index: number;
+  language: PalaceFenceLanguage;
+  raw: string;
+  /** 非法块为 null，诊断文本见 errors。 */
+  palace: Palace | null;
+  errors: string[];
+}
+
+export type PalaceView = 'explore' | 'journey' | 'quiz';
+
+export type WeakSpotKind = 'h2' | 'mermaid' | 'palace-room';
 export type WeakSpotStatus = 'active' | 'resolved';
 export type WeakSpotResolvedBy = 'ai' | 'manual';
 
 export interface WeakSpotRecord {
-  /** 'h2:<anchorId>' | 'mermaid:<parentH2AnchorId>:<localIndex>' */
+  /** 'h2:<anchorId>' | 'mermaid:<parentH2AnchorId>:<localIndex>' | 'palace:<palaceId>:<roomId>' */
   key: string;
   kind: WeakSpotKind;
   anchorId: string;
@@ -80,6 +172,8 @@ export interface WeakSpotMarkInput {
   anchorId: string;
   titleSnapshot: string;
   fingerprint?: string;
+  /** 宫殿房间重复标「模糊」时累计 stuckCount；其它弱点保持幂等。 */
+  incrementActive?: boolean;
 }
 
 export interface ClozeToken {
@@ -156,6 +250,8 @@ export interface KbDocDetail extends KbDocSummary {
   /** H2 分组（含无直属正文但有 H3 子节的父级；无 H2 时以非空 H3 兜底）。 */
   headingGroups: HeadingGroup[];
   mermaidBlocks: MermaidBlock[];
+  /** 文档内所有 ```palace / ```palace-json 围栏；非法块保留诊断。 */
+  palaceBlocks: PalaceBlock[];
   oralSegments: OralSegment[];
   rawLinks: RawLinkRef[];
   /** Ordered members parsed from `## 阅读路线`; empty when the doc has no route section. */
@@ -475,7 +571,7 @@ export interface AiStatusPayload {
   };
 }
 
-export type StudyMode = 'read' | 'outline' | 'mermaid' | 'oral';
+export type StudyMode = 'read' | 'outline' | 'mermaid' | 'oral' | 'palace';
 
 export type DocTab = 'read' | 'meta' | 'context' | 'ai';
 

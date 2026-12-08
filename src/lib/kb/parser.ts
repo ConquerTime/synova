@@ -2,6 +2,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import matter from 'gray-matter';
 import { headingId, slugifyHeading } from './heading-anchors';
+import { extractPalaceBlocks } from './palace';
 import type {
   ClozeToken,
   DocStatus,
@@ -13,6 +14,7 @@ import type {
   KbLayer,
   MermaidBlock,
   OralSegment,
+  PalaceBlock,
   RawLinkRef,
   RouteLinkRef,
 } from './types';
@@ -846,6 +848,7 @@ export function parseMarkdownDoc(
   const sections = extractHeadingSections(bodyMarkdown);
   const headingGroups = extractHeadingGroups(bodyMarkdown);
   const mermaidBlocks = extractMermaidBlocksWithContext(bodyMarkdown);
+  const palaceBlocks: PalaceBlock[] = extractPalaceBlocks(bodyMarkdown);
   const oralSegments = extractOralSegments(bodyMarkdown);
   const routeLinks = extractRouteLinks(bodyMarkdown, relPath);
 
@@ -878,6 +881,7 @@ export function parseMarkdownDoc(
     sections,
     headingGroups,
     mermaidBlocks,
+    palaceBlocks,
     oralSegments,
     rawLinks,
     routeLinks,
@@ -981,6 +985,7 @@ export function parseHtmlDoc(
     sections: [],
     headingGroups: [],
     mermaidBlocks: [],
+    palaceBlocks: [],
     oralSegments: [],
     rawLinks: [],
     routeLinks: [],
