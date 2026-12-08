@@ -1,5 +1,6 @@
 'use client';
 
+import { useMemo } from 'react';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { MermaidRecallMode } from '@/components/MermaidRecallMode';
 import { OralClozeMode } from '@/components/OralClozeMode';
@@ -38,6 +39,18 @@ export function DocReaderBody({
   onCleanupWeakSpots?: (keys: string[]) => void;
   defaultOnlyWeak?: boolean;
 }) {
+  // 按当前文档的锚点内容记住卡壳锚点集合：大纲高亮等阅读页状态重绘时
+  // 不再每次新建一个 Set 而让原文 Markdown 渲染器整体失效。
+  const weakAnchorIds = useMemo(
+    () =>
+      new Set(
+        reconcileWeakSpots(doc.headingGroups, doc.mermaidBlocks, weakSpots)
+          .matched.filter((item) => item.kind === 'h2')
+          .map((item) => item.anchorId)
+      ),
+    [doc.headingGroups, doc.mermaidBlocks, weakSpots]
+  );
+
   if (mode === 'outline') {
     return (
       <OutlineRecallMode
@@ -103,12 +116,6 @@ export function DocReaderBody({
   if (mode === 'oral') {
     return <OralClozeMode segments={doc.oralSegments} />;
   }
-
-  const weakAnchorIds = new Set(
-    reconcileWeakSpots(doc.headingGroups, doc.mermaidBlocks, weakSpots)
-      .matched.filter((item) => item.kind === 'h2')
-      .map((item) => item.anchorId)
-  );
 
   return (
     <div
