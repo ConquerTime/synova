@@ -1,10 +1,12 @@
 import * as learningModelModule from '../../../cli/src/lib/learning-state/model.js';
 import type {
   DocLearningStatus,
+  KbDocSummary,
   LearningStateFile,
   PlanProgressRecord,
   PlanProgressSummary,
   PlanStatus,
+  ReviewStateFile,
   StudyPlan,
 } from './types';
 
@@ -93,9 +95,29 @@ export interface LearningStateModel {
       now?: Date;
     }
   ): PlanProgressSummary;
+  selectStandaloneDocs(input: {
+    docs?: KbDocSummary[] | null;
+    plans?: StudyPlan[] | null;
+    learningState?: LearningStateFile | null;
+    reviewState?: ReviewStateFile | null;
+  }): KbDocSummary[];
 }
 
 export const learningModel = learningModelModule as unknown as LearningStateModel;
+
+/**
+ * App-side typed forwarding of the single shared standalone predicate.
+ * Both the App homepage and `synova study brief` must return the same set for
+ * the same fixture table — no second copy of the filtering rules exists here.
+ */
+export function selectStandaloneDocs(input: {
+  docs?: KbDocSummary[] | null;
+  plans?: StudyPlan[] | null;
+  learningState?: LearningStateFile | null;
+  reviewState?: ReviewStateFile | null;
+}): KbDocSummary[] {
+  return learningModel.selectStandaloneDocs(input);
+}
 
 /** Review-disabled doc ids for `getDueDocIds` (learning-state is the source). */
 export function reviewDisabledDocIds(learningState: LearningStateFile | null | undefined): Set<string> {

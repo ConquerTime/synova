@@ -28,6 +28,9 @@ import { DocOutlineCard } from './doc/DocOutlineCard';
 import { DocFloatingOutline } from './doc/DocFloatingOutline';
 import { DocRouteBar } from './doc/DocRouteBar';
 import { DocPlanBar } from './doc/DocPlanBar';
+import { StandaloneBar } from './doc/StandaloneBar';
+import { resolveDocHeaderMode } from '@/lib/kb/doc-header-mode';
+import { selectStandaloneDocs } from '@/lib/kb/learning-model';
 import { DocRouteStartCard } from './doc/DocRouteStartCard';
 import { HtmlDocPreview } from './doc/HtmlDocPreview';
 import { useDocDetail } from './doc/useDocDetail';
@@ -284,6 +287,17 @@ export function DocReaderView({ docId }: { docId: string }) {
         : null,
     [activePlan, learningState, corpus]
   );
+  const standaloneDocIds = useMemo(() => {
+    if (!corpus?.docs) return new Set<string>();
+    return new Set(
+      selectStandaloneDocs({
+        docs: corpus.docs,
+        plans: corpus.plans ?? [],
+        learningState: learningState ?? corpus.learningState,
+        reviewState: corpus.reviewState,
+      }).map((doc) => doc.id)
+    );
+  }, [corpus, learningState]);
   const routeId = activePlan
     ? null
     : parseRouteId(
@@ -449,6 +463,7 @@ export function DocReaderView({ docId }: { docId: string }) {
   const [copiedUri, setCopiedUri] = useState(false);
   const [ratingBusy, setRatingBusy] = useState(false);
   const [planBusy, setPlanBusy] = useState(false);
+  const [standaloneBusy, setStandaloneBusy] = useState(false);
   const [ratingNotice, setRatingNotice] = useState('');
   const [formatCheckOpen, setFormatCheckOpen] = useState(false);
   const [captureDraft, setCaptureDraft] = useState<{
@@ -878,6 +893,21 @@ export function DocReaderView({ docId }: { docId: string }) {
   if (!data) return null;
 
   const { doc, neighbors, brokenLinks, reviewRecord } = data;
+  const standaloneLearningStatus = learningModel.deriveDocLearningStatus(
+    doc.id,
+    learningState ?? corpus?.learningState,
+    corpus?.reviewState
+  );
+  const isStandaloneEligible =
+    doc.kind === 'md' &&
+    standaloneDocIds.has(doc.id) &&
+    standaloneLearningStatus !== 'learned' &&
+    standaloneLearningStatus !== 'archived';
+  const docHeaderMode = resolveDocHeaderMode({
+    hasActivePlan: Boolean(activePlan && planProgress),
+    hasActiveRoute: Boolean(activeRouteView),
+    isStandaloneEligible,
+  });
   const activeRevisionCount = countActiveItemsForDoc(revisionQueue?.items ?? [], doc.relPath);
   const layerMeta = LAYER_META[doc.layer];
   const mastery = reviewRecord?.mastery ?? 'untested';
@@ -995,6 +1025,46 @@ export function DocReaderView({ docId }: { docId: string }) {
       flashRatingNotice(err instanceof Error ? err.message : '撤销学完失败');
     } finally {
       setPlanBusy(false);
+    }
+  };
+
+  const handleStandaloneMarkLearned = async () => {
+    setStandaloneBusy(true);
+    try {
+      const result = await updateDocLearning({
+        docId: doc.id,
+        status: 'learned',
+        reviewEnabled: true,
+        enrollReview: true,
+      });
+      await refresh();
+      flashRatingNotice(
+        result.enrolled
+          ? '已消化完成并加入定期复习（次日到期）'
+          : '已消化完成（已在复习队列）'
+      );
+    } catch (err) {
+      flashRatingNotice(err instanceof Error ? err.message : '完成孤点消化失败');
+    } finally {
+      setStandaloneBusy(false);
+    }
+  };
+
+  const handleStandaloneArchive = async () => {
+    setStandaloneBusy(true);
+    try {
+      await updateDocLearning({
+        docId: doc.id,
+        status: 'archived',
+        reviewEnabled: false,
+        enrollReview: false,
+      });
+      await refresh();
+      flashRatingNotice('已读完归档，移出孤点队列且不会进入复习');
+    } catch (err) {
+      flashRatingNotice(err instanceof Error ? err.message : '归档孤点文档失败');
+    } finally {
+      setStandaloneBusy(false);
     }
   };
 
@@ -1275,7 +1345,7 @@ export function DocReaderView({ docId }: { docId: string }) {
         </div>
       ) : null}
 
-      {!fullscreenActive && activePlan && planProgress ? (
+      {!fullscreenActive && docHeaderMode === 'plan' && activePlan && planProgress ? (
         <DocPlanBar
           plan={activePlan}
           progress={planProgress}
@@ -1286,7 +1356,7 @@ export function DocReaderView({ docId }: { docId: string }) {
           onUndoLearned={() => void handleUndoPlanLearned()}
           onToggleCheckpoint={(key, done) => void handleTogglePlanCheckpoint(key, done)}
         />
-      ) : !fullscreenActive && activeRouteView ? (
+      ) : !fullscreenActive && docHeaderMode === 'route' && activeRouteView ? (
         <DocRouteBar
           view={activeRouteView}
           open={routeOpen}
@@ -1294,6 +1364,14 @@ export function DocReaderView({ docId }: { docId: string }) {
           onNavigate={goToRouteDoc}
           onSetCompleted={handleSetRouteCompleted}
           onBackToMap={() => router.push(docHref(activeRouteView.mapDocId))}
+        />
+      ) : !fullscreenActive && docHeaderMode === 'standalone' ? (
+        <StandaloneBar
+          doc={doc}
+          status={standaloneLearningStatus}
+          busy={standaloneBusy}
+          onMarkLearned={() => void handleStandaloneMarkLearned()}
+          onArchive={() => void handleStandaloneArchive()}
         />
       ) : null}
 
@@ -1306,7 +1384,7 @@ export function DocReaderView({ docId }: { docId: string }) {
             : 'mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 gap-6 px-6 py-6 lg:grid-cols-12'
         }
       >
-        {fullscreenActive && activePlan && planProgress ? (
+        {fullscreenActive && docHeaderMode === 'plan' && activePlan && planProgress ? (
           <div ref={fullscreenRouteBarRef} className="sticky top-0 z-20">
             <DocPlanBar
               plan={activePlan}
@@ -1320,7 +1398,7 @@ export function DocReaderView({ docId }: { docId: string }) {
               onToggleCheckpoint={(key, done) => void handleTogglePlanCheckpoint(key, done)}
             />
           </div>
-        ) : fullscreenActive && activeRouteView ? (
+        ) : fullscreenActive && docHeaderMode === 'route' && activeRouteView ? (
           <div ref={fullscreenRouteBarRef} className="sticky top-0 z-20">
             <DocRouteBar
               view={activeRouteView}
@@ -1330,6 +1408,17 @@ export function DocReaderView({ docId }: { docId: string }) {
               onSetCompleted={handleSetRouteCompleted}
               onBackToMap={() => router.push(docHref(activeRouteView.mapDocId))}
               compact
+            />
+          </div>
+        ) : fullscreenActive && docHeaderMode === 'standalone' ? (
+          <div ref={fullscreenRouteBarRef} className="sticky top-0 z-20">
+            <StandaloneBar
+              doc={doc}
+              status={standaloneLearningStatus}
+              busy={standaloneBusy}
+              compact
+              onMarkLearned={() => void handleStandaloneMarkLearned()}
+              onArchive={() => void handleStandaloneArchive()}
             />
           </div>
         ) : null}

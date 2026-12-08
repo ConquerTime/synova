@@ -1,9 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { Inbox } from 'lucide-react';
 import { useKb } from '@/components/KbProvider';
 import { PlanCard } from '@/components/plans/PlanCard';
 import { PlanDetailPanel } from '@/components/plans/PlanDetailPanel';
+import { selectStandaloneDocs } from '@/lib/kb/learning-model';
+import { docHref, formatRelativeTime, LAYER_META } from '@/lib/kb/ui-meta';
 import {
   buildPlanEntries,
   filterPlanEntries,
@@ -11,9 +15,12 @@ import {
 } from '@/lib/kb/plan-view';
 import type { PlanStatus } from '@/lib/kb/types';
 
+type PlansView = 'plans' | 'standalone';
+
 export default function PlansPage() {
   const { corpus, learningState, loading, error, updatePlanProgress } = useKb();
   const [tab, setTab] = useState<PlanStatus | 'all'>('active');
+  const [view, setView] = useState<PlansView>('plans');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
@@ -31,6 +38,16 @@ export default function PlansPage() {
   );
 
   const filtered = useMemo(() => filterPlanEntries(entries, tab), [entries, tab]);
+
+  const standaloneDocs = useMemo(() => {
+    if (!corpus) return [];
+    return selectStandaloneDocs({
+      docs: corpus.docs,
+      plans: corpus.plans ?? [],
+      learningState: learningState ?? corpus.learningState,
+      reviewState: corpus.reviewState,
+    });
+  }, [corpus, learningState]);
 
   useEffect(() => {
     if (filtered.length === 0) {
@@ -88,21 +105,38 @@ export default function PlansPage() {
             {activeCount} 个进行中 · 学习推进与复习留存分开看，学完再进入间隔复习。
           </p>
         </div>
-        <div className="inline-flex rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-1 text-xs font-medium">
-          {PLAN_TABS.map((option) => (
-            <button
-              key={option.key}
-              type="button"
-              onClick={() => setTab(option.key)}
-              className={`rounded-md px-2.5 py-1 transition ${
-                tab === option.key
-                  ? 'bg-white text-[var(--ink-primary)] shadow-2xs'
-                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-              }`}
-            >
-              {option.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-1 text-xs font-medium">
+            {PLAN_TABS.map((option) => (
+              <button
+                key={option.key}
+                type="button"
+                onClick={() => {
+                  setView('plans');
+                  setTab(option.key);
+                }}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  view === 'plans' && tab === option.key
+                    ? 'bg-white text-[var(--ink-primary)] shadow-2xs'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setView('standalone')}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+              view === 'standalone'
+                ? 'border-amber-300 bg-amber-50 text-amber-900'
+                : 'border-[var(--line-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+            }`}
+          >
+            <Inbox className="h-3.5 w-3.5" />
+            孤点快学 ({standaloneDocs.length})
+          </button>
         </div>
       </header>
 
@@ -119,6 +153,54 @@ export default function PlansPage() {
 
       {loading && !corpus ? (
         <p className="mt-10 text-center text-sm text-[var(--ink-secondary)]">正在加载学习计划…</p>
+      ) : view === 'standalone' ? (
+        <div className="mt-5 rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line-hairline)] px-4 py-3">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                孤点快学 ({standaloneDocs.length})
+              </h2>
+              <p className="mt-0.5 text-[11px] text-[var(--ink-secondary)]">
+                不在任何活跃计划中、仍未消化的 sources / wiki 单篇文档；点开即可阅读并二选一消化或归档。
+              </p>
+            </div>
+          </div>
+          {standaloneDocs.length === 0 ? (
+            <div className="px-6 py-12 text-center">
+              <Inbox className="mx-auto h-6 w-6 text-[var(--ink-secondary)]" />
+              <p className="mt-2 text-sm font-medium text-[var(--ink-primary)]">暂无待消化孤点</p>
+              <p className="mt-1 text-xs text-[var(--ink-secondary)]">
+                所有单篇资料都已进入活跃计划或完成归档，复习队列不会被孤点污染。
+              </p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-[var(--line-hairline)]">
+              {standaloneDocs.map((doc) => (
+                <li key={doc.id}>
+                  <Link
+                    href={docHref(doc.id)}
+                    className="flex flex-wrap items-center gap-2 px-4 py-3 transition hover:bg-amber-50/60"
+                  >
+                    <span
+                      className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${LAYER_META[doc.layer].badgeClass}`}
+                    >
+                      {LAYER_META[doc.layer].shortLabel}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink-primary)]">
+                      {doc.title}
+                    </span>
+                    <span className="shrink-0 font-mono text-[10px] text-[var(--ink-secondary)]">
+                      {doc.relPath}
+                    </span>
+                    <span className="shrink-0 text-[11px] text-[var(--ink-secondary)]">
+                      {formatRelativeTime(doc.mtimeIso)}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       ) : entries.length === 0 ? (
         <div className="mt-10 rounded-xl border border-dashed border-[var(--line-hairline)] bg-[var(--bg-surface)] px-6 py-12 text-center">
           <h2 className="text-sm font-semibold text-[var(--ink-primary)]">还没有学习计划</h2>

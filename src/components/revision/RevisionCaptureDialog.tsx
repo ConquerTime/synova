@@ -33,6 +33,7 @@ export function RevisionCaptureDialog({
   planId = null,
   defaultNote = '',
   aiSnapshot = null,
+  defaultMode,
   title = '记录修订项',
   onClose,
 }: {
@@ -42,6 +43,8 @@ export function RevisionCaptureDialog({
   planId?: string | null;
   defaultNote?: string;
   aiSnapshot?: RevisionAiSnapshot | null;
+  /** 孤点快学等入口可强制默认进入「伴学疑问 / 笔记」模式。 */
+  defaultMode?: CaptureMode;
   title?: string;
   onClose: () => void;
 }) {
@@ -55,14 +58,14 @@ export function RevisionCaptureDialog({
 
   useEffect(() => {
     if (!open) return;
-    const nextMode = initialCaptureMode(planId, Boolean(aiSnapshot));
+    const nextMode = defaultMode ?? initialCaptureMode(planId, Boolean(aiSnapshot));
     setMode(nextMode);
     setNote(defaultNote);
     setIntent(initialCaptureIntent(nextMode, doc.layer));
     setTargetPath('');
     setError('');
     setBusy(false);
-  }, [open, planId, aiSnapshot, defaultNote, doc.layer, anchor.kind, anchor.quote, anchor.heading]);
+  }, [open, planId, aiSnapshot, defaultMode, defaultNote, doc.layer, anchor.kind, anchor.quote, anchor.heading]);
 
   if (!open) return null;
 
