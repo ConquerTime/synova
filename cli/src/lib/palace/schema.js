@@ -58,6 +58,31 @@ function hasSeparator(value) {
   return typeof value === 'string' && value.includes(WEAK_SPOT_KEY_SEPARATOR);
 }
 
+/**
+ * `docRef` 的路径形状：只接受非空的相对 Markdown 路径（可带 `#锚点`）。
+ * 目标文件是否存在不在这里判断——缺失的相对路径是合法的草稿数据，
+ * 由索引层按断链处理。
+ */
+function docRefShapeError(value) {
+  const raw = value.trim();
+  const hashIndex = raw.indexOf('#');
+  const pathPart = (hashIndex === -1 ? raw : raw.slice(0, hashIndex)).trim();
+  if (!pathPart) {
+    return '必须指向 Markdown 文件，不能只有锚点';
+  }
+  if (
+    pathPart.startsWith('/') ||
+    pathPart.startsWith('\\') ||
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(pathPart)
+  ) {
+    return '必须是相对路径，不能是绝对路径或 URL';
+  }
+  if (!/\.md$/i.test(pathPart)) {
+    return '必须指向 .md Markdown 文件';
+  }
+  return null;
+}
+
 /** `palace:<palaceId>:<roomId>` 的唯一构造器。 */
 export function palaceRoomWeakSpotKey(palaceId, roomId) {
   return `palace:${palaceId}:${roomId}`;
@@ -251,8 +276,13 @@ function validateRooms(input, errors) {
     if (room.highlight !== undefined && typeof room.highlight !== 'boolean') {
       errors.push(`${where}.highlight 必须是布尔值`);
     }
-    if (room.docRef !== undefined && !isNonEmptyString(room.docRef)) {
-      errors.push(`${where}.docRef 必须是非空字符串`);
+    if (room.docRef !== undefined) {
+      if (!isNonEmptyString(room.docRef)) {
+        errors.push(`${where}.docRef 必须是非空字符串`);
+      } else {
+        const shapeError = docRefShapeError(room.docRef);
+        if (shapeError) errors.push(`${where}.docRef ${shapeError}`);
+      }
     }
   });
 
