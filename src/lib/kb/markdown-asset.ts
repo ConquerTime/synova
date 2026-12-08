@@ -1,9 +1,9 @@
-const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp)$/i;
-const ASSET_LAYERS = new Set(['sources', 'wiki', 'self', 'spaces']);
+import { resolveAssetContentType } from './asset-policy';
 
 /**
  * 把 Markdown 图片的相对地址解析成知识库内的 posix 路径。
  * 外链、data URI、非图片扩展名返回 null，调用方保持原 src。
+ * 图片扩展名、四层白名单与越界判定统一由 `asset-policy` 裁决。
  */
 export function resolveMarkdownImageRelPath(
   fromRelPath: string,
@@ -21,9 +21,6 @@ export function resolveMarkdownImageRelPath(
     decoded = decodeURIComponent(noQuery);
   } catch {
     // keep raw
-  }
-  if (!IMAGE_EXT_RE.test(decoded) || decoded.includes('\\') || decoded.includes('\0')) {
-    return null;
   }
 
   const fromParts = fromRelPath.split('/');
@@ -43,9 +40,7 @@ export function resolveMarkdownImageRelPath(
   }
 
   const rel = stack.join('/');
-  const top = rel.split('/')[0];
-  if (!top || !ASSET_LAYERS.has(top)) return null;
-  return rel;
+  return resolveAssetContentType(rel) ? rel : null;
 }
 
 export function markdownImageSrc(
