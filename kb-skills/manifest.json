@@ -5,6 +5,11 @@
       "name": "synova-kb",
       "path": "synova-kb",
       "description": "在 Synova 四层知识库中检索、记录与链接笔记的最小操作规范"
+    },
+    {
+      "name": "synova-interview",
+      "path": "synova-interview",
+      "description": "真实面试复盘、轮次准备、公司情报与周报，附零 LLM 的故事库溯源校验与复盘汇总脚本"
     }
   ]
 }

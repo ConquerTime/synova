@@ -28,10 +28,17 @@
 |---|---|---|---|
 | `sources/` | **外部·原始资料**（文章剪藏、课程/开源笔记、外部面经、PDF/图表资产） | 尽量保留出处（URL / 作者 / 日期）与原貌；AI 可做排版清洗与摘要，**禁止篡改或扭曲原文表述** | 外部参考（只读归档） |
 | `wiki/` | **外部·整理后知识**（常青概念、专题对比、系统设计、`_maps/` 主题地图） | **人 + AI 共建核心区**：提炼多份 `sources/` 的共性与取舍，随认知迭代持续更新，主动链接上游 `sources/` 与下游 `self/` | 个人当前认知 |
-| `self/` | **个人·经历与资产**（工作项目复盘、STAR 故事库、面试复盘、学习日志） | **最高事实口径（Ground Truth）**：**严禁 AI 编造、扩写或推测**项目指标、角色职责、上线数据与作者归属；不确定的数字标明出处或留白 | 个人 Ground Truth |
-| `spaces/` | **场景工作台**（阶段学习计划、面试冲刺包、分享提纲） | **投影层，只引不抄**：通过标准相对路径引用前三层节点完成组装，不把 `wiki/` 或 `self/` 的大段正文再复制一遍 | 派生视图 |
+| `self/` | **个人·经历与资产**（`self/profile.md` 简历口径、工作项目复盘、STAR 故事库、真实面试复盘 `self/interviews/`、学习日志） | **最高事实口径（Ground Truth）**：**严禁 AI 编造、扩写或推测**项目指标、角色职责、上线数据与作者归属；不确定的数字标明出处或留白 | 个人 Ground Truth |
+| `spaces/` | **场景工作台**（阶段学习计划、面试冲刺包、分享提纲） | **投影层，只引不抄**：通过标准相对路径引用前三层节点完成组装，不把 `wiki/` 或 `self/` 的大段正文再复制一遍；面试冲刺场景投影可含轻量轮次映射与倒排时间表 | 派生视图 |
 
 `.kb/` 为 Companion App 侧车目录（存放 `review-state.json` 的 FSRS 复习记录、`ai-sessions/` 抽测记录等），AI **不要手动修改 `.kb/` 内部 JSON**，所有知识内容只写 `.md`。
+
+### 面试闭环目录约定（CRITICAL）
+
+- `self/profile.md`：个人简历事实与指标口径的唯一真相源；与 `self/projects/*.md` 共同构成 Ground Truth。数字、角色与上线结果只能来自这里或用户明确确认。
+- `self/interviews/`：真实面试复盘，按 `YYYY-MM-DD-<company>-<round>.md` 命名；属于个人 Ground Truth，与 App 侧车目录 `.kb/ai-sessions/`（本地抽测记录）严格区分。
+- `spaces/` 的面试冲刺场景投影（如 `spaces/interview-sprints/<company>-<round>.md`）可以包含**轻量轮次映射**与**倒排时间表**，但仍须链接而不复制 `sources/`、`wiki/`、`self/` 的长正文。
+- `self/stories/story-bank.md` 的定量数字应带 `**Provenance:**` 标记（`source: <库内相对路径>`、`user-stated YYYY-MM-DD`、`derived-unverified`、`user-cannot-confirm`）；缺省按 `derived-unverified` 处理，`user-cannot-confirm` 为不可逆的硬覆盖。
 
 ### `sources/` 的 HTML 原始资料例外（CRITICAL）
 
