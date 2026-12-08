@@ -7,6 +7,7 @@ import { useKb } from '@/components/KbProvider';
 import { PlanCard } from '@/components/plans/PlanCard';
 import { PlanDetailPanel } from '@/components/plans/PlanDetailPanel';
 import { selectStandaloneDocs } from '@/lib/kb/learning-model';
+import { buildSprintLinksForPlan } from '@/lib/kb/interview-bridge';
 import { docHref, formatRelativeTime, LAYER_META } from '@/lib/kb/ui-meta';
 import {
   buildPlanEntries,
@@ -64,6 +65,15 @@ export default function PlansPage() {
   const docsById = useMemo(
     () => new Map((corpus?.docs ?? []).map((doc) => [doc.id, doc])),
     [corpus]
+  );
+
+  const selectedSprintLinks = useMemo(
+    () =>
+      buildSprintLinksForPlan(selected?.plan, {
+        docs: corpus?.docs,
+        edges: corpus?.edges,
+      }),
+    [selected, corpus]
   );
 
   const runAction = async (action: () => Promise<void>) => {
@@ -236,6 +246,7 @@ export default function PlansPage() {
             <PlanDetailPanel
               entry={selected}
               docsById={docsById}
+              sprintLinks={selectedSprintLinks}
               busy={busy}
               onToggleCheckpoint={toggleCheckpoint}
               onTogglePin={togglePin}

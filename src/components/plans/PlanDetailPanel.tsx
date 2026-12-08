@@ -9,6 +9,7 @@ import {
   Link2Off,
   Pin,
   PinOff,
+  Sparkles,
   Square,
 } from 'lucide-react';
 import { buildPlanDocHref } from '@/lib/kb/study-plan';
@@ -18,6 +19,7 @@ import {
   resolvePlanLinkedDocId,
   type PlanWithProgress,
 } from '@/lib/kb/plan-view';
+import type { SprintLink } from '@/lib/kb/interview-bridge';
 import { docHref, LAYER_META, MASTERY_META } from '@/lib/kb/ui-meta';
 import type { DocLearningStatus, KbDocSummary } from '@/lib/kb/types';
 import { PlanProgressBars } from './PlanProgressBars';
@@ -39,12 +41,14 @@ const LEARNING_LABEL: Record<DocLearningStatus, string> = {
 export function PlanDetailPanel({
   entry,
   docsById,
+  sprintLinks = [],
   busy,
   onToggleCheckpoint,
   onTogglePin,
 }: {
   entry: PlanWithProgress | null;
   docsById: Map<string, KbDocSummary>;
+  sprintLinks?: SprintLink[];
   busy: boolean;
   onToggleCheckpoint: (key: string, done: boolean) => void;
   onTogglePin: (pinned: boolean) => void;
@@ -127,6 +131,23 @@ export function PlanDetailPanel({
             </span>
           ) : null}
         </div>
+
+        {sprintLinks.length > 0 ? (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-medium text-violet-800">关联面试冲刺：</span>
+            {sprintLinks.map((sprint) => (
+              <Link
+                key={sprint.id}
+                href={docHref(sprint.id)}
+                className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-medium text-violet-800 hover:bg-violet-100"
+                title={`关联 ${sprint.matchedDocCount ?? 0} 篇计划核心文档`}
+              >
+                <Sparkles className="h-3 w-3" />
+                {sprint.title}
+              </Link>
+            ))}
+          </div>
+        ) : null}
 
         {plan.structureMode === 'fallback' ? (
           <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">

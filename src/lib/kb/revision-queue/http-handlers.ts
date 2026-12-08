@@ -37,6 +37,7 @@ function errorStatus(code: string): number {
     case 'invalid-path':
     case 'invalid-target':
     case 'invalid-anchor':
+    case 'invalid-channel':
     case 'invalid-intent':
     case 'invalid-action':
     case 'invalid-file':

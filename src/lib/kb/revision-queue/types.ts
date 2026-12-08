@@ -2,7 +2,13 @@ import type { KbLayer } from '../types';
 
 export type RevisionStatus = 'open' | 'needs-info' | 'applied' | 'resolved' | 'dismissed';
 
-export type RevisionChannel = 'doc-reader' | 'ai-recall' | 'health-ledger' | 'cli' | 'manual';
+export type RevisionChannel =
+  | 'doc-reader'
+  | 'ai-recall'
+  | 'health-ledger'
+  | 'interview-debrief'
+  | 'cli'
+  | 'manual';
 
 export type RevisionKind = 'revision' | 'question' | 'note';
 

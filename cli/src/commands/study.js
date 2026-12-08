@@ -3,10 +3,11 @@ import { describeKbSource, inspectKb, resolveKbRoot } from '../lib/kb.js';
 import { ui as defaultUi } from '../lib/ui.js';
 import * as queueCore from '../lib/revision-queue/core.js';
 import { loadLearningStateFile } from '../lib/learning-state/core.js';
-import { derivePlanProgress } from '../lib/learning-state/model.js';
+import { derivePlanProgress, selectStandaloneDocs } from '../lib/learning-state/model.js';
 import {
   loadStudyPlans,
   loadReviewState,
+  loadKbMarkdownDocs,
   resolvePlan,
 } from '../lib/study-plan/load.js';
 
@@ -148,6 +149,20 @@ export async function runStudy(positionals, options, ctx = {}) {
 
   const weakSpots = collectWeakSpots(reviewState, coreDocIds);
 
+  const standaloneDocs = selectStandaloneDocs({
+    docs: loadKbMarkdownDocs(kbRoot),
+    plans: allPlans,
+    learningState,
+    reviewState,
+  });
+  const interviewGaps = queue.items
+    .filter(
+      (item) =>
+        (item.status === 'open' || item.status === 'needs-info') &&
+        item.channel === 'interview-debrief'
+    )
+    .map(itemSummary);
+
   const payload = {
     ok: true,
     generatedAt: new Date().toISOString(),
@@ -155,6 +170,18 @@ export async function runStudy(positionals, options, ctx = {}) {
     plans: planSummaries,
     pendingStudyItems: pendingItems,
     weakSpots,
+    standalone: {
+      total: standaloneDocs.length,
+      docs: standaloneDocs.map((doc) => ({
+        id: doc.id,
+        title: doc.title,
+        relPath: doc.relPath,
+        layer: doc.layer,
+        status: doc.status,
+        mtimeMs: doc.mtimeMs,
+      })),
+    },
+    interviewGaps,
   };
 
   if (options.json) {
@@ -197,6 +224,16 @@ export async function runStudy(positionals, options, ctx = {}) {
   ui.print(`\n关联卡壳弱点：${weakSpots.length} 处`);
   for (const spot of weakSpots) {
     ui.print(`  ${spot.docId}  ${spot.key}  ${spot.title}（卡壳 ${spot.stuckCount} 次）`);
+  }
+
+  ui.print(`\n待消化孤点：${standaloneDocs.length} 篇`);
+  for (const doc of standaloneDocs) {
+    ui.print(`  ${doc.relPath}  ${doc.title}（${doc.layer} · ${doc.status}）`);
+  }
+
+  ui.print(`\n面试复盘暴露短板：${interviewGaps.length} 条`);
+  for (const item of interviewGaps) {
+    ui.print(`  ${item.id}  ${item.relPath}  ${item.note}`);
   }
 
   if (pendingItems.some((item) => STUDY_INTENTS.has(item.intent))) {

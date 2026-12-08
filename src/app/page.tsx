@@ -44,7 +44,7 @@ function persistInterviewCollapsed(collapsed: boolean): void {
 }
 
 export default function HomePage() {
-  const { corpus, loading, error, revisionQueue, openQueueDrawer } = useKb();
+  const { corpus, learningState, loading, error, revisionQueue, openQueueDrawer } = useKb();
   const [healthOpen, setHealthOpen] = useState(false);
   const [standaloneExpanded, setStandaloneExpanded] = useState(false);
   const [interviewCollapsed, setInterviewCollapsed] = useState(readInterviewCollapsed);
@@ -54,14 +54,14 @@ export default function HomePage() {
     return buildHomeView({
       docs: corpus.docs,
       plans: corpus.plans,
-      learningState: corpus.learningState,
+      learningState: learningState ?? corpus.learningState,
       reviewState: corpus.reviewState,
       dueIds: corpus.dueIds,
       weakSpots: corpus.weakSpots,
       revisionItems: revisionQueue?.items ?? [],
       health: corpus.health,
     });
-  }, [corpus, revisionQueue]);
+  }, [corpus, learningState, revisionQueue]);
 
   if (loading && !corpus) {
     return (

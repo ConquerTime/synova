@@ -62,6 +62,71 @@ function firstHeadingTitle(markdown) {
   return match ? match[1].replace(/\*\*/g, '').trim() : null;
 }
 
+const KB_LAYERS = ['sources', 'wiki', 'self', 'spaces'];
+const DOC_STATUSES = ['inbox', 'digesting', 'evergreen', 'stale'];
+
+function inferDocStatus(layer, rawStatus) {
+  if (typeof rawStatus === 'string' && DOC_STATUSES.includes(rawStatus.trim())) {
+    return rawStatus.trim();
+  }
+  return layer === 'sources' || layer === 'spaces' ? 'digesting' : 'evergreen';
+}
+
+function walkMarkdownFiles(dir, out = []) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkMarkdownFiles(full, out);
+    } else if (entry.isFile() && entry.name.endsWith('.md')) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+/**
+ * Lightweight KB-wide Markdown scan used by `synova study brief` to feed the
+ * shared `selectStandaloneDocs` predicate. Mirrors the App index defaults:
+ * sources/spaces default to `digesting`, wiki/self to `evergreen`.
+ */
+export function loadKbMarkdownDocs(kbRoot) {
+  const docs = [];
+  for (const layer of KB_LAYERS) {
+    const layerDir = safeKbPath(kbRoot, layer);
+    if (!layerDir) continue;
+    for (const filePath of walkMarkdownFiles(layerDir)) {
+      let stat;
+      let content;
+      try {
+        stat = fs.statSync(filePath);
+        content = fs.readFileSync(filePath, 'utf8');
+      } catch {
+        continue;
+      }
+      const relPath = path.relative(kbRoot, filePath).split(path.sep).join('/');
+      const { data } = parseFrontmatter(content);
+      const rawTitle = typeof data.title === 'string' && data.title.trim() ? data.title.trim() : null;
+      docs.push({
+        id: docIdFromRelPath(relPath),
+        relPath,
+        kind: 'md',
+        layer,
+        status: inferDocStatus(layer, data.status),
+        mtimeMs: stat.mtimeMs,
+        title: rawTitle ?? firstHeadingTitle(content) ?? path.posix.basename(relPath, '.md'),
+      });
+    }
+  }
+  return docs.sort((a, b) => a.id.localeCompare(b.id));
+}
+
 function buildResolver(kbRoot) {
   return (fromRelPath, rawTarget) => {
     const relPath = resolveRelativePath(fromRelPath, rawTarget);
