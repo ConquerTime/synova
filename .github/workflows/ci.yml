@@ -9,17 +9,57 @@ on:
   workflow_dispatch:
 
 jobs:
+  scope:
+    name: Determine checks scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      os: ${{ steps.scope.outputs.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decide checks matrix
+        id: scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            scope=all
+          else
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              base="origin/$BASE_REF"
+            else
+              base="$BEFORE_SHA"
+            fi
+            if git cat-file -e "${base}^{commit}" 2>/dev/null; then
+              scope=$(git diff --name-only "$base...HEAD" | node scripts/ci-scope.mjs)
+            else
+              # 基准提交不可用（首次推送、强制推送等）时按全矩阵处理。
+              scope=all
+            fi
+          fi
+          echo "scope=$scope"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          if [ "$scope" = "web" ]; then
+            echo 'os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'os=["ubuntu-latest","macos-latest","windows-latest"]' >> "$GITHUB_OUTPUT"
+          fi
+
   checks:
     name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    needs: scope
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
-          - windows-latest
+        os: ${{ fromJSON(needs.scope.outputs.os) }}
         node:
           - 24
     steps:
