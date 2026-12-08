@@ -82,6 +82,7 @@ export function ReadingLightboxProvider({
 }) {
   const router = useRouter();
   const [session, setSession] = useState<LightboxSession | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
@@ -111,26 +112,87 @@ export function ReadingLightboxProvider({
 
   const controller = useMemo(() => ({ open }), [open]);
 
-  // 会话打开时冻结正文滚动；关闭后把原样式还原，阅读位置保持不动。
+  // 会话打开时冻结正文滚动：正文在普通阅读、全屏覆盖层和侧栏工作台里可能由
+  // 不同的滚动容器承担，逐个锁住 content 的滚动祖先，并记下 scrollTop；
+  // 关闭时还原样式与阅读位置。
   useEffect(() => {
     if (!isOpen) return;
-    const body = document.body;
-    const previousOverflow = body.style.overflow;
-    body.style.overflow = 'hidden';
+    type ScrollLock = {
+      el: HTMLElement;
+      overflowX: string;
+      overflowY: string;
+      scrollLeft: number;
+      scrollTop: number;
+    };
+    const locks: ScrollLock[] = [];
+    const lock = (el: HTMLElement) => {
+      const style = el.style;
+      locks.push({
+        el,
+        overflowX: style.overflowX,
+        overflowY: style.overflowY,
+        scrollLeft: el.scrollLeft,
+        scrollTop: el.scrollTop,
+      });
+      style.overflowY = 'hidden';
+    };
+
+    let ancestor = contentRef.current?.parentElement ?? null;
+    while (ancestor && ancestor !== document.body) {
+      const overflowY = window.getComputedStyle(ancestor).overflowY;
+      if (overflowY === 'auto' || overflowY === 'scroll') lock(ancestor);
+      ancestor = ancestor.parentElement;
+    }
+    lock(document.body);
+
     return () => {
-      body.style.overflow = previousOverflow;
+      for (const saved of locks) {
+        saved.el.style.overflowX = saved.overflowX;
+        saved.el.style.overflowY = saved.overflowY;
+        if (saved.el.scrollLeft !== saved.scrollLeft) {
+          saved.el.scrollLeft = saved.scrollLeft;
+        }
+        if (saved.el.scrollTop !== saved.scrollTop) {
+          saved.el.scrollTop = saved.scrollTop;
+        }
+      }
     };
   }, [isOpen]);
 
   // Escape 优先级：捕获阶段消费，全屏阅读的 window 监听收不到这次关闭信号。
+  // 翻页键同步拦截，避免焦点在弹窗里时把正文滚动带走。
   useEffect(() => {
     if (!isOpen) return;
+    const scrollKeys = new Set([
+      'PageDown',
+      'PageUp',
+      'Home',
+      'End',
+      'ArrowDown',
+      'ArrowUp',
+      'ArrowLeft',
+      'ArrowRight',
+    ]);
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      if (resolveLightboxEscape(session) === 'pass-through') return;
+      if (event.key === 'Escape') {
+        if (resolveLightboxEscape(session) === 'pass-through') return;
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        return;
+      }
+      if (!scrollKeys.has(event.key)) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase();
+      if (
+        target?.isContentEditable ||
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT'
+      ) {
+        return;
+      }
       event.preventDefault();
-      event.stopPropagation();
-      close();
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
@@ -170,15 +232,15 @@ export function ReadingLightboxProvider({
       }
     };
     const handleTouchMove = (event: TouchEvent) => {
+      // 任何触摸滚动都留在弹窗里，不能漏给正文容器。
+      event.preventDefault();
       if (event.touches.length === 2 && pinchRef.current) {
-        event.preventDefault();
         const ratio = touchDistance(event.touches) / pinchRef.current.distance;
         const zoom = pinchRef.current.zoom * ratio;
         setSession((current) => (current ? setLightboxZoom(current, zoom) : current));
         return;
       }
       if (event.touches.length === 1 && touchPanRef.current) {
-        event.preventDefault();
         const touch = event.touches[0];
         const dx = touch.clientX - touchPanRef.current.x;
         const dy = touch.clientY - touchPanRef.current.y;
@@ -244,14 +306,16 @@ export function ReadingLightboxProvider({
 
   return (
     <LightboxContext.Provider value={controller}>
-      {children}
+      <div ref={contentRef} className="contents">
+        {children}
+      </div>
       {session ? (
         <div
           ref={overlayRef}
           role="dialog"
           aria-modal="true"
           aria-label="放大查看"
-          className="fixed inset-0 z-[100] overflow-hidden bg-black/75 text-white"
+          className="fixed inset-0 z-[100] touch-none overscroll-contain overflow-hidden bg-black/75 text-white"
           onClick={(event) => {
             if (event.target === event.currentTarget) close();
           }}
