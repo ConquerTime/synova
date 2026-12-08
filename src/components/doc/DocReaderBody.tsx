@@ -7,7 +7,9 @@ import { OralClozeMode } from '@/components/OralClozeMode';
 import { OutlineRecallMode } from '@/components/OutlineRecallMode';
 import { PalaceMode } from '@/components/palace/PalaceMode';
 import { reconcileWeakSpots } from '@/lib/kb/weak-spots';
+import type { PalaceDrillSource, PalaceTargetStates } from '@/lib/kb/palace-domain';
 import type {
+  DocPalaceEntry,
   FsrsRatingKey,
   KbDocDetail,
   PalaceView,
@@ -34,6 +36,11 @@ export function DocReaderBody({
   onRate,
   ratingBusy = false,
   defaultOnlyWeak = false,
+  palaceEntry = null,
+  palaceTargetStates,
+  palaceBreadcrumb = null,
+  onOpenPalaceDoc,
+  onDrillPalaceDoc,
 }: {
   doc: KbDocDetail;
   mode: StudyMode;
@@ -53,6 +60,11 @@ export function DocReaderBody({
   onRate?: (rating: FsrsRatingKey) => void;
   ratingBusy?: boolean;
   defaultOnlyWeak?: boolean;
+  palaceEntry?: DocPalaceEntry | null;
+  palaceTargetStates?: PalaceTargetStates;
+  palaceBreadcrumb?: { href: string; label: string } | null;
+  onOpenPalaceDoc?: (targetDocId: string) => void;
+  onDrillPalaceDoc?: (targetDocId: string, source: PalaceDrillSource) => void;
 }) {
   // 按当前文档的锚点内容记住卡壳锚点集合：大纲高亮等阅读页状态重绘时
   // 不再每次新建一个 Set 而让原文 Markdown 渲染器整体失效。
@@ -145,6 +157,11 @@ export function DocReaderBody({
         onRate={onRate}
         ratingBusy={ratingBusy}
         initialPalaceId={palaceInitialId}
+        palaceEntry={palaceEntry}
+        palaceTargetStates={palaceTargetStates}
+        palaceBreadcrumb={palaceBreadcrumb}
+        onOpenPalaceDoc={onOpenPalaceDoc}
+        onDrillPalaceDoc={onDrillPalaceDoc}
       />
     );
   }

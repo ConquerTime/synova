@@ -534,6 +534,7 @@ function RoomNode({
   clean,
   dimmed,
   pulse,
+  linkBadge,
   hatchId,
   onSelect,
 }: {
@@ -546,6 +547,7 @@ function RoomNode({
   clean: boolean;
   dimmed: boolean;
   pulse: boolean;
+  linkBadge?: string;
   hatchId: string;
   onSelect: (roomId: string) => void;
 }) {
@@ -698,6 +700,19 @@ function RoomNode({
         {clipText(`${room.icon || '📍'} ${room.locusName}`, locusAvail, locusFont)}
       </text>
 
+      {linkBadge && (
+        <text
+          x={node.x + node.width - 10}
+          y={node.y + 21.5}
+          textAnchor="end"
+          fontSize={9.5}
+          fontWeight={700}
+          fill={tone.c}
+        >
+          {linkBadge}
+        </text>
+      )}
+
       {/* 房间内容区 */}
       {isQuizHidden ? (
         <>
@@ -802,6 +817,7 @@ export function PalaceBlueprint({
   weakRoomIds,
   cleanRoomIds,
   dimmedRoomIds,
+  linkBadges,
   onSelectRoom,
 }: {
   palace: Palace;
@@ -812,6 +828,8 @@ export function PalaceBlueprint({
   weakRoomIds: ReadonlySet<string>;
   cleanRoomIds?: ReadonlySet<string>;
   dimmedRoomIds?: ReadonlySet<string>;
+  /** 房间 docRef 的简短徽标：断链 / 未学 / 在学 · 到期 等。 */
+  linkBadges?: ReadonlyMap<string, string>;
   onSelectRoom: (roomId: string) => void;
 }) {
   const geometry = useMemo(() => computePalaceGeometry(palace), [palace]);
@@ -1011,6 +1029,7 @@ export function PalaceBlueprint({
               clean={Boolean(cleanRoomIds?.has(node.roomId))}
               dimmed={isDimmed}
               pulse={mode === 'journey' && isSelected}
+              linkBadge={linkBadges?.get(node.roomId)}
               hatchId={hatchId}
               onSelect={onSelectRoom}
             />

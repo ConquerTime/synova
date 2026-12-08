@@ -40,6 +40,14 @@ import { useReadingProgress } from './doc/useReadingProgress';
 import { normalizeStudyMode, parseStudyMode } from '@/lib/kb/study-mode';
 import { parsePalaceView } from '@/lib/kb/palace';
 import {
+  buildPalaceDrillHref,
+  buildPalaceReturnHref,
+  buildPalaceTargetStates,
+  parsePalaceBreadcrumb,
+  parsePalaceId,
+  type PalaceDrillSource,
+} from '@/lib/kb/palace-domain';
+import {
   buildRouteHref,
   buildRouteView,
   getRouteProgress,
@@ -263,6 +271,8 @@ export function DocReaderView({ docId }: { docId: string }) {
 
   const urlMode: StudyMode = parseStudyMode(searchParams.get('mode'));
   const urlPalaceView: PalaceView = parsePalaceView(searchParams.get('view'));
+  const urlPalaceId = parsePalaceId(searchParams.get('palace'));
+  const palaceBreadcrumbInfo = parsePalaceBreadcrumb(searchParams);
   const initialPanel: RightPanel =
     searchParams.get('panel') === 'ai' ? 'ai' : 'context';
 
@@ -309,6 +319,34 @@ export function DocReaderView({ docId }: { docId: string }) {
       );
 
   const { data, error, settled, refresh } = useDocDetail(docId);
+
+  const palaceTargetStates = useMemo(
+    () =>
+      buildPalaceTargetStates({
+        docs: corpus?.docs,
+        entries: corpus?.palaces,
+        dueIds: corpus?.dueIds,
+        learningState: learningState ?? corpus?.learningState,
+        reviewState: corpus?.reviewState,
+      }),
+    [corpus, learningState]
+  );
+
+  const currentPalaceEntry = useMemo(
+    () => corpus?.palaces?.find((entry) => entry.docId === docId) ?? null,
+    [corpus, docId]
+  );
+
+  const palaceBreadcrumb = useMemo(() => {
+    if (!palaceBreadcrumbInfo) return null;
+    const sourceTitle = corpus?.docs?.find(
+      (candidate) => candidate.id === palaceBreadcrumbInfo.fromDocId
+    )?.title;
+    return {
+      href: buildPalaceReturnHref(palaceBreadcrumbInfo),
+      label: sourceTitle ?? '领域总宫殿',
+    };
+  }, [palaceBreadcrumbInfo, corpus]);
   const phase = resolveDocDetailPhase({
     docId,
     hasData: Boolean(data),
@@ -442,7 +480,22 @@ export function DocReaderView({ docId }: { docId: string }) {
       const params = new URLSearchParams(window.location.search);
       params.set('mode', 'palace');
       params.set('view', view);
+      params.set('palace', palaceId);
       router.replace(`${window.location.pathname}?${params.toString()}`);
+    },
+    [router]
+  );
+
+  const handleOpenPalaceDoc = useCallback(
+    (targetDocId: string) => {
+      router.push(docHref(targetDocId));
+    },
+    [router]
+  );
+
+  const handleDrillPalaceDoc = useCallback(
+    (targetDocId: string, source: PalaceDrillSource) => {
+      router.push(buildPalaceDrillHref(targetDocId, source));
     },
     [router]
   );
@@ -488,7 +541,9 @@ export function DocReaderView({ docId }: { docId: string }) {
 
   const [studyMode, setStudyMode] = useState<StudyMode>(urlMode);
   const [palaceView, setPalaceView] = useState<PalaceView>(urlPalaceView);
-  const [palaceInitialId, setPalaceInitialId] = useState<string | null>(null);
+  const [palaceInitialId, setPalaceInitialId] = useState<string | null>(
+    urlPalaceId
+  );
   const [rightPanel, setRightPanel] = useState<RightPanel>(initialPanel);
   const [copiedUri, setCopiedUri] = useState(false);
   const [ratingBusy, setRatingBusy] = useState(false);
@@ -732,6 +787,11 @@ export function DocReaderView({ docId }: { docId: string }) {
   useEffect(() => {
     setPalaceView(urlPalaceView);
   }, [urlPalaceView]);
+
+  // 返回地址与深链里的 `?palace=` 恢复同一座总宫殿。
+  useEffect(() => {
+    setPalaceInitialId(urlPalaceId);
+  }, [urlPalaceId]);
 
   useEffect(() => {
     if (!data) return;
@@ -1498,6 +1558,11 @@ export function DocReaderView({ docId }: { docId: string }) {
               onPalaceViewChange={handlePalaceViewChange}
               onRate={(rating) => void handleRate(rating)}
               ratingBusy={ratingBusy}
+              palaceEntry={currentPalaceEntry}
+              palaceTargetStates={palaceTargetStates}
+              palaceBreadcrumb={palaceBreadcrumb}
+              onOpenPalaceDoc={handleOpenPalaceDoc}
+              onDrillPalaceDoc={handleDrillPalaceDoc}
             />
           )}
 
