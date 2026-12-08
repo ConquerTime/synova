@@ -19,6 +19,8 @@ import {
   FileCheck2,
   ListChecks,
   MessageSquarePlus,
+  PanelRightClose,
+  PanelRightOpen,
 } from 'lucide-react';
 import { useKb } from './KbProvider';
 import { DocReaderBody } from './doc/DocReaderBody';
@@ -77,6 +79,13 @@ import {
   loadDocFullscreen,
   persistDocFullscreen,
 } from '@/lib/kb/doc-fullscreen';
+import {
+  loadRightPanelOpen,
+  persistRightPanelOpen,
+  resolveInitialRightPanelOpen,
+  resolveRightPanelModeChange,
+  resolveRightPanelToggle,
+} from '@/lib/kb/doc-right-panel';
 import { reconcilePalaceWeakSpots, reconcileWeakSpots } from '@/lib/kb/weak-spots';
 import {
   buildLocalOpenUri,
@@ -490,6 +499,7 @@ export function DocReaderView({ docId }: { docId: string }) {
   const [palaceView, setPalaceView] = useState<PalaceView>(urlPalaceView);
   const [palaceInitialId, setPalaceInitialId] = useState<string | null>(null);
   const [rightPanel, setRightPanel] = useState<RightPanel>(initialPanel);
+  const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [copiedUri, setCopiedUri] = useState(false);
   const [ratingBusy, setRatingBusy] = useState(false);
   const [planBusy, setPlanBusy] = useState(false);
@@ -523,6 +533,8 @@ export function DocReaderView({ docId }: { docId: string }) {
   const fullscreenRouteBarRef = useRef<HTMLDivElement>(null);
   const outlineButtonRef = useRef<HTMLButtonElement>(null);
   const readerScrollRef = useRef<HTMLDivElement>(null);
+  // 上一次就绪后的学习模式，用于判定进出宫殿的过渡（挂载初值由初始化 effect 处理）。
+  const prevEffectiveModeRef = useRef<StudyMode | null>(null);
 
   const updateFloatingOutlineOpen = useCallback(
     (next: boolean | ((prev: boolean) => boolean)) => {
@@ -588,7 +600,8 @@ export function DocReaderView({ docId }: { docId: string }) {
   });
   const outlineVisible = isOutlinePanelVisible({
     presentation: outlinePresentation,
-    sidebarOpen: outlineOpen,
+    // 右栏收起时大纲随之不可见，展开后恢复原开关状态。
+    sidebarOpen: outlineOpen && rightPanelOpen,
     floatingOpen: floatingOutlineOpen,
   });
   const outline = useDocOutline({
@@ -610,6 +623,13 @@ export function DocReaderView({ docId }: { docId: string }) {
     const initialNarrow = mediaQuery.matches;
 
     setOutlineOpen(loadOutlineOpen());
+    // 宫殿深链/刷新初始收起；其它模式恢复右栏持久化偏好（默认展开）。
+    setRightPanelOpen(
+      resolveInitialRightPanelOpen({
+        mode: effectiveMode,
+        persistedOpen: loadRightPanelOpen(),
+      })
+    );
     setFullscreen(initialFullscreen);
     setIsNarrow(initialNarrow);
     if (initialFullscreen || initialNarrow) {
@@ -738,6 +758,20 @@ export function DocReaderView({ docId }: { docId: string }) {
     const normalized = normalizeStudyMode(data.doc, studyMode);
     if (normalized !== studyMode) setStudyMode(normalized);
   }, [data, studyMode]);
+
+  // 进出宫殿的显隐过渡：进入强制收起；离开还原进入前的持久化状态。
+  // 殿内手动操作不回写持久化，所以持久化值始终是进入前的状态。
+  useEffect(() => {
+    const previous = prevEffectiveModeRef.current;
+    prevEffectiveModeRef.current = effectiveMode;
+    if (!data || previous === null) return;
+    const decision = resolveRightPanelModeChange({
+      prevMode: previous,
+      nextMode: effectiveMode,
+      persistedOpen: loadRightPanelOpen(),
+    });
+    if (decision) setRightPanelOpen(decision.open);
+  }, [data, effectiveMode]);
 
   const existingDocIds = useMemo(
     () => new Set((corpus?.docs ?? []).map((doc) => doc.id)),
@@ -953,6 +987,23 @@ export function DocReaderView({ docId }: { docId: string }) {
     view: 'tree',
     doc: doc.id,
   }).toString()}`;
+
+  // 右栏手动收起/展开：非宫殿模式写入持久化，宫殿内只改会话态。
+  const applyRightPanelOpen = (open: boolean) => {
+    const decision = resolveRightPanelToggle({ mode: effectiveMode, nextOpen: open });
+    setRightPanelOpen(decision.open);
+    if (decision.persist) persistRightPanelOpen(decision.open);
+  };
+
+  const handleToggleRightPanel = () => {
+    applyRightPanelOpen(!rightPanelOpen);
+  };
+
+  // 右栏收起时切换「脉络 / AI 抽测」自动展开并切换面板。
+  const handleSelectRightPanel = (panel: RightPanel) => {
+    setRightPanel(panel);
+    if (!rightPanelOpen) applyRightPanelOpen(true);
+  };
 
   const handleCopyUri = async () => {
     try {
@@ -1255,7 +1306,7 @@ export function DocReaderView({ docId }: { docId: string }) {
                 <div className="inline-flex rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-1 text-xs font-medium">
                   <button
                     type="button"
-                    onClick={() => setRightPanel('context')}
+                    onClick={() => handleSelectRightPanel('context')}
                     className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 ${
                       rightPanel === 'context'
                         ? 'bg-white text-[var(--ink-primary)] shadow-2xs'
@@ -1267,7 +1318,7 @@ export function DocReaderView({ docId }: { docId: string }) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setRightPanel('ai')}
+                    onClick={() => handleSelectRightPanel('ai')}
                     className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 ${
                       rightPanel === 'ai'
                         ? 'bg-violet-700 text-white shadow-2xs'
@@ -1280,6 +1331,23 @@ export function DocReaderView({ docId }: { docId: string }) {
                 </div>
               )}
 
+              {/* 右栏显隐开关：HTML 资料页无模式栏/切换器时单独出现在同一位置 */}
+              <button
+                type="button"
+                onClick={handleToggleRightPanel}
+                aria-label={rightPanelOpen ? '收起右栏' : '展开右栏'}
+                aria-expanded={rightPanelOpen}
+                aria-controls="doc-right-panel"
+                title={rightPanelOpen ? '收起右栏' : '展开右栏'}
+                className="inline-flex items-center justify-center rounded-lg border border-[var(--line-hairline)] bg-white px-2.5 py-1.5 text-[var(--ink-primary)] transition hover:bg-[var(--bg-tint)]"
+              >
+                {rightPanelOpen ? (
+                  <PanelRightClose className="h-3.5 w-3.5" />
+                ) : (
+                  <PanelRightOpen className="h-3.5 w-3.5" />
+                )}
+              </button>
+
               {!isHtml && effectiveMode === 'read' && (
                 <button
                   ref={outlineButtonRef}
@@ -1287,11 +1355,18 @@ export function DocReaderView({ docId }: { docId: string }) {
                   onClick={() => {
                     if (floatingMode) {
                       toggleFloatingOutline();
-                    } else {
-                      const next = !outlineOpen;
-                      setOutlineOpen(next);
-                      persistOutlineOpen(next);
+                      return;
                     }
+                    // 右栏收起时先展开（写回偏好），再确保大纲可见。
+                    if (!rightPanelOpen) {
+                      applyRightPanelOpen(true);
+                      setOutlineOpen(true);
+                      persistOutlineOpen(true);
+                      return;
+                    }
+                    const next = !outlineOpen;
+                    setOutlineOpen(next);
+                    persistOutlineOpen(next);
                   }}
                   disabled={!hasOutline}
                   aria-pressed={outlineVisible}
@@ -1468,7 +1543,9 @@ export function DocReaderView({ docId }: { docId: string }) {
               ? isHtml
                 ? 'min-w-0 flex-1'
                 : 'flex min-w-0 grow shrink-0 flex-col pb-20'
-              : 'min-w-0 lg:col-span-8'
+              : rightPanelOpen
+              ? 'min-w-0 lg:col-span-8'
+              : 'min-w-0 lg:col-span-12'
           }
         >
           {!isHtml && mapRoute && !activePlan && (
@@ -1528,7 +1605,14 @@ export function DocReaderView({ docId }: { docId: string }) {
           )}
         </article>
 
-        <aside className={fullscreenActive ? 'hidden' : 'min-w-0 lg:col-span-4'}>
+        <aside
+          id="doc-right-panel"
+          className={
+            fullscreenActive || !rightPanelOpen
+              ? 'hidden'
+              : 'min-w-0 lg:col-span-4'
+          }
+        >
           <div className="sticky top-28 min-w-0 overflow-hidden rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-4 lg:max-h-[calc(100vh-12.5rem)] lg:overflow-y-auto">
             {outlinePresentation === 'sidebar' && outlineVisible && (
               <DocOutlineCard
