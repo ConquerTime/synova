@@ -395,7 +395,7 @@ export function ReadingLightboxProvider({
             }}
           >
             <div
-              className="flex max-h-full max-w-full select-none items-center justify-center"
+              className="flex max-h-full max-w-full select-none items-center justify-center rounded-lg bg-white p-2"
               style={{
                 transform: `translate(${session.pan.x}px, ${session.pan.y}px) scale(${session.zoom})`,
                 transformOrigin: 'center center',
@@ -421,11 +421,11 @@ export function ReadingLightboxProvider({
                   src={session.source.src}
                   alt={session.source.alt ?? ''}
                   draggable={false}
-                  className="max-h-[calc(100vh-8rem)] max-w-[92vw] object-contain"
+                  className="max-h-[calc(100vh-9rem)] max-w-[92vw] object-contain"
                 />
               ) : (
                 <div
-                  className="reading-lightbox-svg max-h-[calc(100vh-8rem)] w-[min(92vw,1100px)] overflow-hidden [&>svg]:h-auto [&>svg]:max-h-[calc(100vh-8rem)] [&>svg]:w-full"
+                  className="reading-lightbox-svg max-h-[calc(100vh-9rem)] w-[min(92vw,1100px)] overflow-hidden [&>svg]:h-auto [&>svg]:max-h-[calc(100vh-9rem)] [&>svg]:w-full"
                   dangerouslySetInnerHTML={{ __html: session.source.svg }}
                 />
               )}
