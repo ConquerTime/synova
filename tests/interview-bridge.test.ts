@@ -268,3 +268,18 @@ test('反向复盘：payload 带场次与 gaps，dedupeKey 幂等；旧数据缺
   assert.ok(legacy.queueInput.note.includes('短板摘要'));
   assert.equal(buildInterviewDebriefBridgeAction(null, docsById), null);
 });
+
+test('正向：反斜杠 relPath 的冲刺包仍参与关联匹配（POSIX 归一）', () => {
+  const docs = [
+    ...DOCS,
+    doc({
+      id: 'spaces/interview-sprints/company-c',
+      relPath: 'spaces\\interview-sprints\\company-c.md',
+      layer: 'spaces',
+      title: '示例公司 C 一面',
+    }),
+  ];
+  const edges = [...EDGES, edge('spaces/interview-sprints/company-c', 'wiki/demo/one')];
+  const links = buildSprintLinksForDoc('wiki/demo/one', { docs, edges });
+  assert.ok(links.some((link) => link.id === 'spaces/interview-sprints/company-c'));
+});

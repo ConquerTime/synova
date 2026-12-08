@@ -214,12 +214,10 @@ export function buildHomeView(input: HomeViewInput = {}): HomeView {
   }).map(toStandaloneItem);
   const previewLimit = input.standalonePreviewLimit ?? 3;
 
-  const sprintDocs = docs.filter(
-    (doc) =>
-      doc.kind === 'md' &&
-      typeof doc.relPath === 'string' &&
-      doc.relPath.startsWith(SPRINT_DIR_PREFIX)
-  );
+  const sprintDocs = docs.filter((doc) => {
+    if (doc.kind !== 'md' || typeof doc.relPath !== 'string') return false;
+    return doc.relPath.replace(/\\/g, '/').startsWith(SPRINT_DIR_PREFIX);
+  });
   const gapCount = (input.revisionItems ?? []).filter((item) => isActiveInterviewGap(item)).length;
 
   const health: HomeHealthView = {

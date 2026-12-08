@@ -59,7 +59,7 @@ function sprintDocs(docs: KbDocSummary[] | null | undefined): KbDocSummary[] {
     (doc) =>
       doc.kind === 'md' &&
       typeof doc.relPath === 'string' &&
-      doc.relPath.startsWith(INTERVIEW_SPRINT_PREFIX)
+      doc.relPath.replace(/\\/g, '/').startsWith(INTERVIEW_SPRINT_PREFIX)
   );
 }
 

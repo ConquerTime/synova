@@ -515,6 +515,17 @@ export function DocReaderView({ docId }: { docId: string }) {
 
   const isHtml = data?.doc.kind === 'html';
 
+  // 顶栏互斥模式在数据就绪前即可确定：孤点集合本身已排除已学完/已归档，
+  // 全屏栏高度测量与渲染共用同一份裁决，避免计划栏/孤点栏被漏测。
+  const isStandaloneEligible = Boolean(
+    !isHtml && currentDocId && standaloneDocIds.has(currentDocId)
+  );
+  const docHeaderMode = resolveDocHeaderMode({
+    hasActivePlan: Boolean(activePlan && planProgress),
+    hasActiveRoute: Boolean(activeRouteView),
+    isStandaloneEligible,
+  });
+
   // Render from the mode the document can actually show, so an unsupported
   // deep link never flashes the empty state before the sync effect runs.
   // HTML raw materials only support the sandboxed preview.
@@ -625,12 +636,12 @@ export function DocReaderView({ docId }: { docId: string }) {
     };
   }, [outlinePresentation, fullscreenActive]);
 
-  // 全屏下测量顶部紧凑路线栏高度，避免悬浮大纲展开后遮挡路线栏。
+  // 全屏下测量顶部紧凑栏高度（计划 / 路线 / 孤点），避免悬浮大纲遮挡。
   useEffect(() => {
     if (
       outlinePresentation !== 'floating' ||
       !fullscreenActive ||
-      !activeRoute
+      docHeaderMode === 'none'
     ) {
       setFullscreenRouteBarHeight(0);
       return;
@@ -654,7 +665,7 @@ export function DocReaderView({ docId }: { docId: string }) {
       observer?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [outlinePresentation, fullscreenActive, activeRoute]);
+  }, [outlinePresentation, fullscreenActive, docHeaderMode]);
 
   useEffect(() => {
     const action = resolveDocEscapeAction({
@@ -898,16 +909,6 @@ export function DocReaderView({ docId }: { docId: string }) {
     learningState ?? corpus?.learningState,
     corpus?.reviewState
   );
-  const isStandaloneEligible =
-    doc.kind === 'md' &&
-    standaloneDocIds.has(doc.id) &&
-    standaloneLearningStatus !== 'learned' &&
-    standaloneLearningStatus !== 'archived';
-  const docHeaderMode = resolveDocHeaderMode({
-    hasActivePlan: Boolean(activePlan && planProgress),
-    hasActiveRoute: Boolean(activeRouteView),
-    isStandaloneEligible,
-  });
   const activeRevisionCount = countActiveItemsForDoc(revisionQueue?.items ?? [], doc.relPath);
   const layerMeta = LAYER_META[doc.layer];
   const mastery = reviewRecord?.mastery ?? 'untested';

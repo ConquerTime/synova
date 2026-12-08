@@ -248,3 +248,25 @@ test('standaloneBarCopy 随派生学习态返回按钮文案；已学完/归档�
   assert.equal(standaloneBarCopy('learned'), null);
   assert.equal(standaloneBarCopy('archived'), null);
 });
+
+test('buildHomeView：反斜杠 relPath 的面试冲刺包仍被识别', () => {
+  const view = buildHomeView({
+    docs: [
+      doc({
+        id: 'spaces/interview-sprints/company-c',
+        relPath: 'spaces\\interview-sprints\\company-c.md',
+        layer: 'spaces',
+        status: 'digesting',
+      }),
+    ],
+    plans: [],
+    reviewState: { version: 1, updatedAt: '', docs: {} },
+    dueIds: [],
+    weakSpots: EMPTY_WEAK,
+    revisionItems: [],
+  });
+  assert.deepEqual(
+    view.interview.sprints.map((sprint) => sprint.id),
+    ['spaces/interview-sprints/company-c']
+  );
+});

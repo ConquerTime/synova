@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -47,7 +47,12 @@ export default function HomePage() {
   const { corpus, learningState, loading, error, revisionQueue, openQueueDrawer } = useKb();
   const [healthOpen, setHealthOpen] = useState(false);
   const [standaloneExpanded, setStandaloneExpanded] = useState(false);
-  const [interviewCollapsed, setInterviewCollapsed] = useState(readInterviewCollapsed);
+  const [interviewCollapsed, setInterviewCollapsed] = useState(false);
+
+  // 首屏固定 false 与服务端一致，挂载后再同步 localStorage，避免水合 mismatch。
+  useEffect(() => {
+    setInterviewCollapsed(readInterviewCollapsed());
+  }, []);
 
   const view = useMemo(() => {
     if (!corpus) return null;
@@ -401,7 +406,7 @@ export default function HomePage() {
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     <button
                       type="button"
-                      onClick={() => openQueueDrawer()}
+                      onClick={() => openQueueDrawer({ kindFilter: 'study' })}
                       className="inline-flex items-center gap-1 rounded-md border border-violet-300 bg-white px-2.5 py-1 text-[11px] font-medium text-violet-800 hover:bg-violet-50"
                     >
                       <ListChecks className="h-3.5 w-3.5" />
