@@ -1,5 +1,7 @@
+import { palaceRoomWeakSpotKey } from '../../../cli/src/lib/palace/schema.js';
 import { docHref } from './ui-meta';
 import { parsePalaceView } from './palace';
+import { buildStudyHref } from './study-mode';
 import type {
   DocLearningStatus,
   DocPalaceEntry,
@@ -242,4 +244,175 @@ export function buildPalaceReturnHref(breadcrumb: PalaceBreadcrumb): string {
   params.set('view', breadcrumb.fromView);
   if (breadcrumb.fromPalaceId) params.set('palace', breadcrumb.fromPalaceId);
   return `${docHref(breadcrumb.fromDocId)}?${params.toString()}`;
+}
+
+export type PalaceHallFilter = 'all' | 'fuzzy' | 'due';
+
+export interface PalaceHallDomainCard {
+  docId: string;
+  title: string;
+  domain: string;
+  href: string;
+  palaceId: string;
+  palaceTitle: string;
+  roomCount: number;
+  totals: PalaceDomainTotals;
+}
+
+export interface PalaceHallSingleCard {
+  docId: string;
+  title: string;
+  domain: string;
+  href: string;
+  palaceId: string;
+  palaceTitle: string;
+  roomCount: number;
+  fuzzyRoomCount: number;
+  due: boolean;
+  activeWeakCount: number;
+}
+
+export interface PalaceHallGroup {
+  domain: string;
+  notes: PalaceHallSingleCard[];
+}
+
+export interface PalaceHallView {
+  domains: PalaceHallDomainCard[];
+  singleGroups: PalaceHallGroup[];
+  counts: {
+    domains: number;
+    /** 当前筛选下的单篇卡片数。 */
+    singles: number;
+    allSingles: number;
+    fuzzySingles: number;
+    dueSingles: number;
+  };
+  /** 一篇宫殿都没有时为 true，页面据此显示说明而不是空白报错。 */
+  empty: boolean;
+}
+
+export interface BuildPalaceHallInput {
+  entries?: ReadonlyArray<DocPalaceEntry> | null;
+  states?: PalaceTargetStates | null;
+  reviewDocs?: Record<
+    string,
+    { weakSpots?: Record<string, WeakSpotRecord> } | undefined
+  > | null;
+  filter?: PalaceHallFilter;
+}
+
+function countFuzzyPalaceRooms(
+  palace: PalaceBrief,
+  weakSpots: Record<string, WeakSpotRecord> | undefined
+): number {
+  if (!weakSpots) return 0;
+  const roomKeys = new Set(
+    palace.rooms.map((room) => palaceRoomWeakSpotKey(palace.id, room.id))
+  );
+  let count = 0;
+  for (const record of Object.values(weakSpots)) {
+    if (
+      record.kind === 'palace-room' &&
+      record.status === 'active' &&
+      roomKeys.has(record.key)
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * 内化台「记忆宫殿」大厅：领域总宫殿与单篇精读宫殿分区，
+ * 一篇笔记只出一张卡；筛选与合计都消费房间徽标同一套状态。
+ */
+export function buildPalaceHall(input: BuildPalaceHallInput): PalaceHallView {
+  const states = input.states ?? {};
+  const reviewDocs = input.reviewDocs ?? {};
+  const filter = input.filter ?? 'all';
+
+  const domains: PalaceHallDomainCard[] = [];
+  const singles: PalaceHallSingleCard[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of input.entries ?? []) {
+    if (seen.has(entry.docId)) continue;
+    const palace = entry.palaces[0];
+    if (!palace) continue;
+    seen.add(entry.docId);
+
+    const hasDocRef = palace.rooms.some((room) => Boolean(room.docRef));
+    if (hasDocRef) {
+      domains.push({
+        docId: entry.docId,
+        title: entry.title,
+        domain: entry.domain,
+        href: buildStudyHref(entry.docId, 'palace', { view: 'explore' }),
+        palaceId: palace.id,
+        palaceTitle: palace.title,
+        roomCount: palace.rooms.length,
+        totals: palaceDomainTotals(palace, states),
+      });
+      continue;
+    }
+
+    const state = states[entry.docId] ?? DEFAULT_TARGET_STATE;
+    singles.push({
+      docId: entry.docId,
+      title: entry.title,
+      domain: entry.domain,
+      href: buildStudyHref(entry.docId, 'palace', { view: 'quiz' }),
+      palaceId: palace.id,
+      palaceTitle: palace.title,
+      roomCount: palace.rooms.length,
+      fuzzyRoomCount: countFuzzyPalaceRooms(
+        palace,
+        reviewDocs[entry.docId]?.weakSpots
+      ),
+      due: state.due,
+      activeWeakCount: state.activeWeakCount,
+    });
+  }
+
+  domains.sort(
+    (a, b) => a.domain.localeCompare(b.domain) || a.title.localeCompare(b.title)
+  );
+
+  const allSingles = singles.length;
+  const fuzzySingles = singles.filter((note) => note.fuzzyRoomCount > 0).length;
+  const dueSingles = singles.filter(
+    (note) => note.due || note.activeWeakCount > 0
+  ).length;
+  const filtered = singles.filter((note) => {
+    if (filter === 'fuzzy') return note.fuzzyRoomCount > 0;
+    if (filter === 'due') return note.due || note.activeWeakCount > 0;
+    return true;
+  });
+
+  const groupsByDomain = new Map<string, PalaceHallSingleCard[]>();
+  for (const note of filtered) {
+    const group = groupsByDomain.get(note.domain) ?? [];
+    group.push(note);
+    groupsByDomain.set(note.domain, group);
+  }
+  const singleGroups: PalaceHallGroup[] = [...groupsByDomain.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([domain, notes]) => ({
+      domain,
+      notes: notes.sort((a, b) => a.title.localeCompare(b.title)),
+    }));
+
+  return {
+    domains,
+    singleGroups,
+    counts: {
+      domains: domains.length,
+      singles: filtered.length,
+      allSingles,
+      fuzzySingles,
+      dueSingles,
+    },
+    empty: domains.length === 0 && allSingles === 0,
+  };
 }
