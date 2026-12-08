@@ -7,40 +7,15 @@ import { Link2Off } from 'lucide-react';
 import { rehypePlugins, remarkPlugins } from '@/lib/markdown-plugins';
 import { MermaidDiagram } from './MermaidDiagram';
 import { markdownImageSrc } from '@/lib/kb/markdown-asset';
+import { resolveClientRelativeDocId } from '@/lib/kb/markdown-link';
 import { docHref } from '@/lib/kb/ui-meta';
-
-function resolveClientRelativeDocId(fromRelPath: string, rawHref: string): string | null {
-  let clean = rawHref.trim();
-  if (!clean) return null;
-  if (/^(https?:|mailto:|tel:|data:|file:)/i.test(clean) || clean.startsWith('#')) {
-    return null;
-  }
-  const hashIdx = clean.indexOf('#');
-  if (hashIdx !== -1) clean = clean.slice(0, hashIdx);
-  if (!clean) return null;
-  try {
-    clean = decodeURIComponent(clean);
-  } catch {
-    // keep raw
-  }
-
-  const fromParts = fromRelPath.split('/');
-  fromParts.pop(); // remove filename
-
-  const segs = clean.startsWith('/') ? clean.slice(1).split('/') : [...fromParts, ...clean.split('/')];
-  const stack: string[] = [];
-  for (const s of segs) {
-    if (!s || s === '.') continue;
-    if (s === '..') {
-      if (stack.length === 0) return null;
-      stack.pop();
-    } else {
-      stack.push(s);
-    }
-  }
-  const normalized = stack.join('/');
-  return normalized.replace(/\.md$/i, '');
-}
+import {
+  ImageLinkProvider,
+  ImageZoomButton,
+  ReadingLightboxProvider,
+  useImageLinkHref,
+  useReadingLightbox,
+} from './doc/ReadingLightbox';
 
 function flattenText(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -82,11 +57,95 @@ function MermaidFenceCode({
   className?: string;
   children?: ReactNode;
 }) {
+  const lightbox = useReadingLightbox();
   const match = /language-(\w+)/.exec(className || '');
   if (match?.[1]?.toLowerCase() === 'mermaid') {
-    return <MermaidDiagram code={String(children).replace(/\n$/, '')} />;
+    return (
+      <MermaidDiagram
+        code={String(children).replace(/\n$/, '')}
+        onEnlarge={
+          lightbox
+            ? (svg) => lightbox.open({ kind: 'mermaid', svg })
+            : undefined
+        }
+      />
+    );
   }
   return <code className={className}>{children}</code>;
+}
+
+/** 图片独占链接时，把原始 href 传给图片，供放大弹窗里的“打开链接”使用。 */
+function isImageOnlyLink(node: unknown): boolean {
+  const children = (node as { children?: Array<{ type?: string; tagName?: string; value?: string }> })
+    ?.children;
+  if (!Array.isArray(children)) return false;
+  const meaningful = children.filter(
+    (child) => !(child.type === 'text' && (child.value ?? '').trim() === '')
+  );
+  return (
+    meaningful.length === 1 &&
+    meaningful[0].type === 'element' &&
+    meaningful[0].tagName === 'img'
+  );
+}
+
+function MarkdownImage({
+  src,
+  alt,
+  title,
+  currentRelPath,
+}: {
+  src?: string | Blob;
+  alt?: string;
+  title?: string;
+  currentRelPath: string;
+}) {
+  const lightbox = useReadingLightbox();
+  const linkHref = useImageLinkHref();
+  const resolvedSrc = markdownImageSrc(
+    currentRelPath,
+    typeof src === 'string' ? src : undefined
+  );
+  const altText = typeof alt === 'string' ? alt : '';
+  const titleText = typeof title === 'string' ? title : '';
+
+  if (!lightbox || !resolvedSrc) {
+    return (
+      // 本地配图走知识库只读接口；外链与 data URI 保持原样。
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={resolvedSrc}
+        alt={altText}
+        className="my-3 h-auto max-w-full rounded-md border border-[var(--line-hairline)]"
+      />
+    );
+  }
+
+  const open = (event: { preventDefault: () => void; stopPropagation: () => void }) => {
+    event.preventDefault();
+    event.stopPropagation();
+    lightbox.open({
+      kind: 'image',
+      src: resolvedSrc,
+      alt: altText,
+      title: titleText,
+      linkHref,
+    });
+  };
+
+  return (
+    <span className="group relative my-3 inline-block max-w-full align-top">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={resolvedSrc}
+        alt={altText}
+        title={titleText || undefined}
+        onClick={open}
+        className="block h-auto max-w-full cursor-zoom-in rounded-md border border-[var(--line-hairline)]"
+      />
+      <ImageZoomButton onClick={open} />
+    </span>
+  );
 }
 
 export interface MarkdownComponentOptions {
@@ -95,6 +154,8 @@ export interface MarkdownComponentOptions {
   onNavigateDoc?: (docId: string) => void;
   onCaptureSection?: (heading: string, headingId?: string) => void;
   weakAnchorIds?: Set<string>;
+  /** 原文阅读专用：图片与已渲染 Mermaid 图可点击放大。 */
+  enableReadingLightbox?: boolean;
 }
 
 export function buildMarkdownComponents({
@@ -103,6 +164,7 @@ export function buildMarkdownComponents({
   onNavigateDoc,
   onCaptureSection,
   weakAnchorIds,
+  enableReadingLightbox = false,
 }: MarkdownComponentOptions): Components {
   return {
     h2({ node, children, ...props }) {
@@ -138,8 +200,11 @@ export function buildMarkdownComponents({
         </h3>
       );
     },
-    a({ href, children }) {
+    a({ href, children, node }) {
       const raw = href ?? '';
+      if (enableReadingLightbox && isImageOnlyLink(node)) {
+        return <ImageLinkProvider href={raw}>{children}</ImageLinkProvider>;
+      }
       if (/^(https?:|mailto:|tel:)/i.test(raw)) {
         return (
           <a
@@ -205,14 +270,13 @@ export function buildMarkdownComponents({
         </span>
       );
     },
-    img({ src, alt }) {
+    img({ src, alt, title }) {
       return (
-        // 本地配图走知识库只读接口；外链与 data URI 保持原样。
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={markdownImageSrc(currentRelPath, src)}
-          alt={typeof alt === 'string' ? alt : ''}
-          className="my-3 h-auto max-w-full rounded-md border border-[var(--line-hairline)]"
+        <MarkdownImage
+          src={src}
+          alt={alt}
+          title={title}
+          currentRelPath={currentRelPath}
         />
       );
     },
@@ -227,24 +291,38 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   onNavigateDoc,
   onCaptureSection,
   weakAnchorIds,
+  enableReadingLightbox = false,
 }: {
   markdown: string;
 } & MarkdownComponentOptions) {
+  const body = (
+    <ReactMarkdown
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={rehypePlugins}
+      components={buildMarkdownComponents({
+        currentRelPath,
+        existingDocIds,
+        onNavigateDoc,
+        onCaptureSection,
+        weakAnchorIds,
+        enableReadingLightbox,
+      })}
+    >
+      {markdown}
+    </ReactMarkdown>
+  );
+
+  if (!enableReadingLightbox) {
+    return <div className="md-prose">{body}</div>;
+  }
+
   return (
-    <div className="md-prose">
-      <ReactMarkdown
-        remarkPlugins={remarkPlugins}
-        rehypePlugins={rehypePlugins}
-        components={buildMarkdownComponents({
-          currentRelPath,
-          existingDocIds,
-          onNavigateDoc,
-          onCaptureSection,
-          weakAnchorIds,
-        })}
-      >
-        {markdown}
-      </ReactMarkdown>
-    </div>
+    <ReadingLightboxProvider
+      currentRelPath={currentRelPath}
+      existingDocIds={existingDocIds}
+      onNavigateDoc={onNavigateDoc}
+    >
+      <div className="md-prose">{body}</div>
+    </ReadingLightboxProvider>
   );
 });

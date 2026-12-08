@@ -132,6 +132,7 @@ export function DocReaderBody({
         onNavigateDoc={onNavigateDoc}
         onCaptureSection={onCaptureSection}
         weakAnchorIds={weakAnchorIds}
+        enableReadingLightbox
       />
     </div>
   );

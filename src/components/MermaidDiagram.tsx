@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import mermaid from 'mermaid';
+import { Maximize2 } from 'lucide-react';
 import {
   deriveMermaidHostId,
   deriveMermaidRenderId,
@@ -23,7 +24,14 @@ function ensureMermaidInitialized() {
   mermaidInitialized = true;
 }
 
-export function MermaidDiagram({ code }: { code: string }) {
+export function MermaidDiagram({
+  code,
+  onEnlarge,
+}: {
+  code: string;
+  /** 已绘制完成时把同一份 SVG 交给放大弹窗；渲染中与失败兜底不提供入口。 */
+  onEnlarge?: (svg: string) => void;
+}) {
   const reactId = useId();
   // 渲染 id 只由组件实例的稳定 id 推导，不带随机后缀：同一次挂载重复渲染时
   // 库会替换已有宿主而不是再追加一个。
@@ -97,9 +105,39 @@ export function MermaidDiagram({ code }: { code: string }) {
         </div>
       ) : (
         <div
-          className="my-4 overflow-x-auto rounded-xl border border-[var(--line-hairline)] bg-white p-4 shadow-2xs"
-          dangerouslySetInnerHTML={{ __html: svg }}
-        />
+          className={`my-4 rounded-xl border border-[var(--line-hairline)] bg-white p-4 shadow-2xs ${
+            onEnlarge ? 'group relative cursor-zoom-in' : ''
+          }`}
+          onClick={
+            onEnlarge
+              ? (event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onEnlarge(svg);
+                }
+              : undefined
+          }
+        >
+          {onEnlarge ? (
+            <button
+              type="button"
+              aria-label="放大查看"
+              title="放大查看"
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onEnlarge(svg);
+              }}
+              className="absolute right-2 top-2 z-10 inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--line-hairline)] bg-white/90 text-[var(--ink-secondary)] shadow-sm transition hover:bg-white hover:text-[var(--ink-primary)]"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+          <div
+            className="overflow-x-auto"
+            dangerouslySetInnerHTML={{ __html: svg }}
+          />
+        </div>
       )}
     </>
   );
