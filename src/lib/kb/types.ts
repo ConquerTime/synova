@@ -219,8 +219,135 @@ export interface DocReviewRecord {
   streak: number;
   fsrsCard: SerializedFsrsCard;
   logs: ReviewLogEntry[];
+  /** 标记「学完并加入复习」时写入；尚未评分但已排入次日到期。 */
+  enrolledAt?: string;
   /** 附着在文档复习记录上的 H2 / Mermaid 卡壳弱点，不独立拥有 FSRS 卡片。 */
   weakSpots?: Record<string, WeakSpotRecord>;
+}
+
+export type DocLearningStatus = 'not_started' | 'in_progress' | 'learned' | 'archived';
+
+export type PlanStatus = 'active' | 'paused' | 'completed';
+
+export interface DocLearningRecord {
+  status: DocLearningStatus;
+  startedAt?: string;
+  learnedAt?: string;
+  reviewEnabled: boolean;
+  lastPlanId: string | null;
+  updatedAt: string;
+}
+
+export interface PlanProgressRecord {
+  pinned: boolean;
+  lastDocId: string | null;
+  completedCheckpoints: string[];
+  statusOverride: PlanStatus | null;
+  updatedAt: string;
+}
+
+export interface LearningStateFile {
+  version: number;
+  updatedAt: string;
+  docs: Record<string, DocLearningRecord>;
+  plans: Record<string, PlanProgressRecord>;
+}
+
+export type PlanStructureMode = 'explicit' | 'fallback';
+
+export interface StudyPlanLinkRef {
+  label: string;
+  rawTarget: string;
+  relPath: string;
+  docId: string | null;
+  kind: 'md' | 'html';
+  layer: string | null;
+  broken: boolean;
+}
+
+export interface StudyPlanCoreDoc extends StudyPlanLinkRef {
+  orderNumber: number | null;
+}
+
+export interface StudyPlanCheckpoint {
+  /** `<stageIndex>.<checkpointIndex>`，例如 `1.2`；持久化到 learning-state。 */
+  key: string;
+  label: string;
+}
+
+export interface StudyPlanStage {
+  index: number;
+  title: string;
+  upstream: StudyPlanLinkRef[];
+  coreDocs: StudyPlanCoreDoc[];
+  checkpoints: StudyPlanCheckpoint[];
+}
+
+export interface StudyPlan {
+  id: string;
+  relPath: string;
+  title: string;
+  domain: string;
+  status: PlanStatus;
+  statusSource: 'plan_status' | 'status' | 'default';
+  structureMode: PlanStructureMode;
+  journal: string | null;
+  labRef: string | null;
+  map: string | null;
+  related: string[];
+  stages: StudyPlanStage[];
+}
+
+export interface PlanDocProgressView {
+  docId: string;
+  title: string;
+  relPath: string;
+  stageIndex: number;
+  stageTitle: string;
+  orderNumber: number | null;
+  status: DocLearningStatus;
+  mastery: MasteryLevel;
+  due: boolean;
+  weakCount: number;
+}
+
+export interface PlanCheckpointProgressView extends StudyPlanCheckpoint {
+  stageIndex: number;
+  stageTitle: string;
+  done: boolean;
+}
+
+export interface PlanProgressSummary {
+  planId: string;
+  status: PlanStatus;
+  pinned: boolean;
+  learning: {
+    learned: number;
+    total: number;
+    ratio: number;
+    checkpointsDone: number;
+    checkpointsTotal: number;
+    currentStage: { index: number; title: string } | null;
+    nextDoc: {
+      docId: string;
+      title: string;
+      relPath: string;
+      stageIndex: number;
+      stageTitle: string;
+    } | null;
+    allLearned: boolean;
+  };
+  review: {
+    learnedTotal: number;
+    strong: number;
+    partial: number;
+    gap: number;
+    enrolledPending: number;
+    dueCount: number;
+    weakCount: number;
+  };
+  checkpoints: PlanCheckpointProgressView[];
+  docs: Record<string, PlanDocProgressView>;
 }
 
 export interface ReviewStateFile {
@@ -254,6 +381,10 @@ export interface KbCorpusResponse {
   routes: KbRoute[];
   /** 派生轻量弱点汇总，避免首页与复习中心逐文档请求。 */
   weakSpots: WeakSpotSummary;
+  /** `spaces/study-plans/*.md` 解析出的阶段性学习计划。 */
+  plans: StudyPlan[];
+  /** `.kb/learning-state.json` 的跨端学习状态侧车。 */
+  learningState: LearningStateFile;
 }
 
 export interface WeakSpotSummaryItem {
