@@ -116,7 +116,10 @@ export function palaceRoomBadge(
   const rawTarget = room.docRef?.trim();
   if (!rawTarget) return null;
 
-  const brief = entry?.palaces
+  // 索引还没加载到宫殿摘要时不猜断链，避免首屏闪一下就变绿。
+  if (!entry) return null;
+
+  const brief = entry.palaces
     .find((palace) => palace.id === palaceId)
     ?.rooms.find((candidate) => candidate.id === room.id);
   const targetId = brief?.docRefTargetId ?? null;
