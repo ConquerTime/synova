@@ -64,7 +64,7 @@ export function PalaceEntryCard({ raw }: { raw: string }) {
   const summary = palaceEntrySummary(palace, weakSpots);
 
   return (
-    <div className="my-5 rounded-xl border border-indigo-200 bg-gradient-to-br from-indigo-50/80 to-violet-50/60 p-4">
+    <div className="my-5 rounded-xl border border-indigo-200 border-l-4 border-l-indigo-600 bg-[var(--bg-surface)] p-4">
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-900">
           <Landmark className="h-4 w-4" />
