@@ -201,7 +201,8 @@ export interface StarStory {
   action: string;
   result: string;
   reflection: string;
-  followUpPrompts: string[];
+  /** 「适用追问」原始 Markdown，保留加粗、行内代码、链接、列表与表格标记。 */
+  followUpMarkdown: string;
   scenes: string[];
   provenanceTier: ProvenanceTier;
   /** 原始 `**Provenance:**` 文本；缺省时为空串。 */

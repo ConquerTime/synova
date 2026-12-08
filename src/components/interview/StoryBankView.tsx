@@ -3,7 +3,23 @@
 import { BookMarked, HelpCircle } from 'lucide-react';
 import type { ProvenanceEntry, StarStory } from '@/lib/interview/types';
 import { STORY_PROVENANCE_META } from '@/lib/interview/story-provenance';
+import { InterviewMarkdown } from './InterviewMarkdown';
 import { ProvenanceBadge } from './ProvenanceBadge';
+
+const FOLLOW_UP_MARKDOWN_CLASS =
+  'mt-1 text-xs leading-relaxed text-[var(--ink-primary)] ' +
+  '[&_p]:my-0 [&_p+p]:mt-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 ' +
+  '[&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5 [&_code]:rounded ' +
+  '[&_code]:bg-[var(--bg-surface)] [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono ' +
+  '[&_a]:text-[var(--accent-primary)] [&_a]:underline [&_table]:my-2 [&_table]:w-full ' +
+  '[&_table]:border-collapse [&_th]:border [&_th]:border-[var(--line-hairline)] ' +
+  '[&_th]:px-1.5 [&_th]:py-1 [&_th]:text-left [&_td]:border ' +
+  '[&_td]:border-[var(--line-hairline)] [&_td]:px-1.5 [&_td]:py-1 ' +
+  '[&_h1]:my-1 [&_h1]:text-sm [&_h2]:my-1 [&_h2]:text-sm [&_h3]:my-1 [&_h3]:text-xs ' +
+  '[&_blockquote]:my-1 [&_blockquote]:border-l-2 [&_blockquote]:border-[var(--accent-primary)] ' +
+  '[&_blockquote]:pl-2 [&_pre]:my-1 [&_pre]:overflow-x-auto [&_pre]:rounded ' +
+  '[&_pre]:bg-[#171c26] [&_pre]:p-2 [&_pre]:text-[11px] [&_pre_code]:bg-transparent ' +
+  '[&_pre_code]:p-0';
 
 const STORY_FIELDS: Array<{
   key: 'situational' | 'task' | 'action' | 'result' | 'reflection';
@@ -99,17 +115,16 @@ export function StoryBankView({ stories }: { stories: StarStory[] }) {
               })}
             </dl>
 
-            {story.followUpPrompts.length > 0 && (
+            {story.followUpMarkdown.trim() && (
               <div className="mt-3 rounded-lg bg-[var(--bg-canvas)] p-3">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
                   <HelpCircle className="h-3.5 w-3.5" />
                   <span>适用追问</span>
                 </div>
-                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs leading-relaxed text-[var(--ink-primary)]">
-                  {story.followUpPrompts.map((prompt) => (
-                    <li key={prompt}>{prompt}</li>
-                  ))}
-                </ul>
+                <InterviewMarkdown
+                  content={story.followUpMarkdown}
+                  className={FOLLOW_UP_MARKDOWN_CLASS}
+                />
               </div>
             )}
           </article>

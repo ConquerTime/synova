@@ -37,7 +37,13 @@ const STORY_BANK = `# STAR+R 故事库
 
 **Reflection（反思）**：先对齐失败边界，再讨论排期。
 
-**适用追问**：如果对方拒绝灰度怎么办？如果窗口继续压缩怎么办？
+**适用追问**：
+- 如果对方拒绝 **灰度** 怎么办？先对齐 \`回滚清单\`。
+- 如果窗口继续压缩，如何用 [降级清单](https://example.com/checklist) 排优先级？
+
+| 追问 | 意图 |
+|---|---|
+| 为什么先谈失败边界？ | 验证取舍 |
 
 **Provenance:** source: self/projects/demo-project.md
 
@@ -172,10 +178,21 @@ test('stories-parser parses STAR blocks, scene index and 4-tier provenance mappi
     assert.ok(first.action.includes('验证清单'));
     assert.equal(first.result, '发布窗口由三周缩短到两周。');
     assert.equal(first.reflection, '先对齐失败边界，再讨论排期。');
-    assert.deepEqual(first.followUpPrompts, [
-      '如果对方拒绝灰度怎么办？',
-      '如果窗口继续压缩怎么办？',
-    ]);
+    assert.equal(
+      first.followUpMarkdown,
+      [
+        '- 如果对方拒绝 **灰度** 怎么办？先对齐 `回滚清单`。',
+        '- 如果窗口继续压缩，如何用 [降级清单](https://example.com/checklist) 排优先级？',
+        '',
+        '| 追问 | 意图 |',
+        '|---|---|',
+        '| 为什么先谈失败边界？ | 验证取舍 |',
+      ].join('\n')
+    );
+    assert.ok(first.followUpMarkdown.includes('**灰度**'));
+    assert.ok(first.followUpMarkdown.includes('`回滚清单`'));
+    assert.ok(first.followUpMarkdown.includes('[降级清单](https://example.com/checklist)'));
+    assert.ok(first.followUpMarkdown.includes('| 追问 | 意图 |'));
     assert.deepEqual(first.scenes, ['冲突处理', '协作']);
     assert.equal(first.provenanceTier, 'A');
     assert.ok(first.provenanceRaw.includes('source: self/projects/demo-project.md'));

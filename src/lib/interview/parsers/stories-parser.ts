@@ -87,21 +87,6 @@ function parseSceneIndex(md: string): StorySceneRow[] {
   return [];
 }
 
-function splitFollowUpPrompts(text: string): string[] {
-  const prompts: string[] = [];
-  for (const line of text.split(/\n+/)) {
-    const cleaned = line.replace(/^\s*(?:[-*+]|\d+\.)\s+/, '').trim();
-    if (!cleaned) continue;
-    for (const part of cleaned.split(/[；;]/)) {
-      for (const piece of part.split(/(?<=[？?])/)) {
-        const prompt = piece.trim();
-        if (prompt) prompts.push(prompt);
-      }
-    }
-  }
-  return prompts;
-}
-
 function extractFields(body: string): Partial<Record<StoryField, string[]>> {
   const values: Partial<Record<StoryField, string[]>> = {};
   let current: StoryField | null = null;
@@ -126,7 +111,8 @@ function extractFields(body: string): Partial<Record<StoryField, string[]>> {
     if (field) {
       current = field;
       (values[field] ??= []).push(rest);
-    } else if (current && line.trim()) {
+    } else if (current) {
+      // 保留空行与原始 Markdown（列表、表格、加粗、链接）供只读渲染。
       values[current]!.push(line);
     }
   }
@@ -167,7 +153,7 @@ export function parseStoryBank(kbRoot: string): StoryBankCorpus {
       action: read('action'),
       result: read('result'),
       reflection: read('reflection'),
-      followUpPrompts: splitFollowUpPrompts(read('followUp')),
+      followUpMarkdown: read('followUp'),
       scenes: sceneByTitle.get(normalizeTitle(title)) ?? [],
       provenanceTier: classifyStoryProvenance(provenanceRaw),
       provenanceRaw,
