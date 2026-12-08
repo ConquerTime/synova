@@ -30,7 +30,7 @@ const ROOMS = [
   {
     id: 'overview',
     locusName: '门厅总览台',
-    scene: 'hall',
+    scene: 'scale',
     highlight: true,
     techTitle: '核心架构权衡',
     story: '下班回家先在门厅挂好外套，顺手看一眼今天的任务清单。',
@@ -49,7 +49,7 @@ const ROOMS = [
   {
     id: 'index',
     locusName: '档案库房',
-    scene: 'shelf',
+    scene: 'bookshelf',
     techTitle: '索引构建',
     story: '库房管理员按标签把档案放上货架，再誊写一张目录卡。',
     points: ['**增量索引**：只重建变更片段'],
@@ -58,7 +58,7 @@ const ROOMS = [
   {
     id: 'retrieve',
     locusName: '检索前台',
-    scene: 'desk',
+    scene: 'radar',
     techTitle: '召回通道',
     story: '读者到前台报关键词，值班员先从目录卡里翻出候选。',
     points: ['**召回优先**：先保证不漏，再交给重排'],
@@ -67,7 +67,7 @@ const ROOMS = [
   {
     id: 'rerank',
     locusName: '复核岗亭',
-    scene: 'screen',
+    scene: 'magnifier',
     techTitle: '重排策略',
     story: '岗亭里的复核员逐份检查候选，把最相关的放到最上面。',
     points: ['**重排成本**：只对少量候选精排'],
@@ -76,7 +76,7 @@ const ROOMS = [
   {
     id: 'eval',
     locusName: '验收庭院',
-    scene: 'board',
+    scene: 'ledger',
     techTitle: '离线评测',
     story: '庭院里的验收清单每天跑一遍，记录哪些环节退步了。',
     points: ['**离线回归**：固定样本防止指标漂移'],
@@ -86,7 +86,12 @@ const ROOMS = [
 
 const PLACEMENTS: Record<FixtureLayout, Record<string, unknown>> = {
   stack: {
-    levels: [['overview'], ['ingest', 'index'], ['retrieve', 'rerank'], ['eval']],
+    floors: [
+      { badge: '5F', rooms: ['overview'] },
+      { badge: '4F', rooms: ['ingest', 'index'] },
+      { badge: '3F', rooms: ['retrieve', 'rerank'] },
+      { badge: '2F', rooms: ['eval'] },
+    ],
   },
   wings: {
     wings: {
@@ -97,14 +102,15 @@ const PLACEMENTS: Record<FixtureLayout, Record<string, unknown>> = {
     },
   },
   hub: {
-    hub: { core: ['overview'], ring: ['ingest', 'index', 'retrieve', 'rerank', 'eval'] },
+    hub: {
+      center: 'overview',
+      satellites: ['ingest', 'index', 'retrieve', 'rerank', 'eval'],
+    },
   },
   pipeline: {
-    stages: [
-      ['overview', 'ingest'],
-      ['index', 'retrieve'],
-      ['rerank', 'eval'],
-    ],
+    pipeline: {
+      order: ['overview', 'ingest', 'index', 'retrieve', 'rerank', 'eval'],
+    },
   },
 };
 

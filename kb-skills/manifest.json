@@ -15,6 +15,11 @@
       "name": "synova-study",
       "path": "synova-study",
       "description": "阶段学习计划伴学流：study brief 开场、费曼答疑、仓外带练、queue/plan 打卡回写与显式学习阶段契约"
+    },
+    {
+      "name": "memory-palace",
+      "path": "memory-palace",
+      "description": "把长文或领域笔记编译为可探索、可故事动线、可遮挡盲讲的 2D 空间记忆宫殿（ADR-0007）"
     }
   ]
 }

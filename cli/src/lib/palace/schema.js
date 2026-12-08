@@ -15,22 +15,22 @@ export const PALACE_LAYOUTS = Object.freeze([
 ]);
 
 export const PALACE_SCENES = Object.freeze([
+  'scale',
+  'elevator',
+  'buckets',
+  'compressor',
+  'disk',
+  'factory',
+  'vault',
   'gate',
-  'hall',
-  'desk',
-  'board',
-  'shelf',
-  'lamp',
-  'clock',
-  'plant',
-  'window',
-  'stairs',
-  'table',
-  'cabinet',
-  'screen',
-  'barrel',
-  'bridge',
-  'tower',
+  'bookshelf',
+  'glassroom',
+  'conveyor',
+  'radar',
+  'magnifier',
+  'lab',
+  'ledger',
+  'shield',
 ]);
 
 export const PALACE_TONES = Object.freeze([
@@ -39,18 +39,12 @@ export const PALACE_TONES = Object.freeze([
   'amber',
   'emerald',
   'rose',
+  'blue',
 ]);
 
 export const PALACE_FENCE_LANGUAGES = Object.freeze(['palace', 'palace-json']);
 
 export const WEAK_SPOT_KEY_SEPARATOR = ':';
-
-const PLACEMENT_KEYS = Object.freeze({
-  stack: 'levels',
-  wings: 'wings',
-  hub: 'hub',
-  pipeline: 'stages',
-});
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -106,18 +100,43 @@ function pushRoomIdArray(ids, value, where, errors, { optional = false } = {}) {
   });
 }
 
-function collectPlacementRoomIds(layout, input, errors) {
+function collectPlacementRoomIds(layout, input, roomIds, errors) {
   const ids = [];
-  if (layout === 'stack' || layout === 'pipeline') {
-    const key = PLACEMENT_KEYS[layout];
-    const rows = input[key];
-    if (!Array.isArray(rows) || rows.length === 0) {
-      errors.push(`${layout} 布局需要非空 ${key} 放置字段`);
+  if (layout === 'stack') {
+    const floors = input.floors;
+    if (!Array.isArray(floors) || floors.length === 0) {
+      errors.push('stack 布局需要非空 floors 楼层数组');
       return ids;
     }
-    rows.forEach((row, index) => {
-      pushRoomIdArray(ids, row, `${key}[${index}]`, errors);
+    floors.forEach((floor, index) => {
+      const where = `floors[${index}]`;
+      if (!isPlainObject(floor)) {
+        errors.push(`${where} 必须是对象`);
+        return;
+      }
+      if (!Array.isArray(floor.rooms) || floor.rooms.length === 0) {
+        errors.push(`${where}.rooms 必须是非空房间 id 数组`);
+        return;
+      }
+      if (floor.rooms.length > 3) {
+        errors.push(`${where} 最多放置 3 个房间`);
+      }
+      floor.rooms.forEach((roomId, roomIndex) => {
+        pushRoomId(ids, roomId, `${where}.rooms[${roomIndex}]`, errors);
+      });
     });
+    return ids;
+  }
+
+  if (layout === 'pipeline') {
+    const pipeline = input.pipeline;
+    if (pipeline === undefined) return [...roomIds];
+    if (!isPlainObject(pipeline)) {
+      errors.push('pipeline 布局需要 pipeline 放置对象');
+      return ids;
+    }
+    if (pipeline.order === undefined) return [...roomIds];
+    pushRoomIdArray(ids, pipeline.order, 'pipeline.order', errors);
     return ids;
   }
 
@@ -158,8 +177,8 @@ function collectPlacementRoomIds(layout, input, errors) {
     errors.push('hub 布局需要 hub 放置对象');
     return ids;
   }
-  pushRoomIdArray(ids, hub.core, 'hub.core', errors);
-  pushRoomIdArray(ids, hub.ring, 'hub.ring', errors);
+  pushRoomId(ids, hub.center, 'hub.center', errors);
+  pushRoomIdArray(ids, hub.satellites, 'hub.satellites', errors);
   if (ids.length === 0) {
     errors.push('hub 布局至少需要一个房间');
   }
@@ -171,6 +190,9 @@ function validateRooms(input, errors) {
   if (!Array.isArray(rooms) || rooms.length === 0) {
     errors.push('rooms 必须是非空数组');
     return [];
+  }
+  if (rooms.length < 2) {
+    errors.push('rooms 至少需要 2 个房间');
   }
 
   const ids = new Set();
@@ -196,8 +218,11 @@ function validateRooms(input, errors) {
     if (!isNonEmptyString(room.locusName)) {
       errors.push(`${where}.locusName 不能为空`);
     }
-    if (!PALACE_SCENES.includes(room.scene)) {
+    if (room.scene !== undefined && !PALACE_SCENES.includes(room.scene)) {
       errors.push(`未知场景：${String(room.scene)}`);
+    }
+    if (room.tone !== undefined && !PALACE_TONES.includes(room.tone)) {
+      errors.push(`${where}.tone 未知：${String(room.tone)}`);
     }
     if (!isNonEmptyString(room.techTitle)) {
       errors.push(`${where}.techTitle 不能为空`);
@@ -207,8 +232,18 @@ function validateRooms(input, errors) {
     }
     if (!Array.isArray(room.points)) {
       errors.push(`${where}.points 必须是字符串数组`);
+    } else if (room.points.length === 0) {
+      errors.push(`${where}.points 至少需要一条要点`);
     } else if (room.points.some((point) => typeof point !== 'string')) {
       errors.push(`${where}.points 只能包含字符串`);
+    }
+    if (room.chips !== undefined) {
+      if (
+        !Array.isArray(room.chips) ||
+        room.chips.some((chip) => typeof chip !== 'string')
+      ) {
+        errors.push(`${where}.chips 必须是字符串数组`);
+      }
     }
     if (typeof room.quizPrompt !== 'string') {
       errors.push(`${where}.quizPrompt 必须是字符串`);
@@ -268,7 +303,7 @@ export function validatePalace(input) {
     return { ok: false, palace: null, errors: ['宫殿必须是一个 JSON 对象'] };
   }
 
-  if (input.version !== PALACE_VERSION) {
+  if (input.version !== undefined && input.version !== PALACE_VERSION) {
     errors.push(`version 必须为 ${PALACE_VERSION}`);
   }
   if (!isNonEmptyString(input.id)) {
@@ -287,7 +322,7 @@ export function validatePalace(input) {
   const roomIds = validateRooms(input, errors);
 
   if (PALACE_LAYOUTS.includes(layout)) {
-    const placementIds = collectPlacementRoomIds(layout, input, errors);
+    const placementIds = collectPlacementRoomIds(layout, input, roomIds, errors);
     const known = new Set(roomIds);
     const seen = new Set();
     for (const roomId of placementIds) {
@@ -299,6 +334,10 @@ export function validatePalace(input) {
         errors.push(`放置字段引用不存在的房间：${roomId}`);
       }
     }
+    const unplaced = roomIds.filter((roomId) => !seen.has(roomId));
+    if (unplaced.length > 0) {
+      errors.push(`以下房间未被放置：${unplaced.join('、')}`);
+    }
   }
 
   validateLinks(input, roomIds, errors);
@@ -306,7 +345,14 @@ export function validatePalace(input) {
   if (errors.length > 0) {
     return { ok: false, palace: null, errors };
   }
-  return { ok: true, palace: input, errors: [] };
+  return {
+    ok: true,
+    palace:
+      input.version === undefined
+        ? { ...input, version: PALACE_VERSION }
+        : input,
+    errors: [],
+  };
 }
 
 /** 解析一个围栏块的原始内容；JSON 错误与契约错误都变成可读诊断。 */

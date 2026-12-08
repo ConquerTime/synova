@@ -61,53 +61,111 @@ export type PalaceFenceLanguage = 'palace' | 'palace-json';
 export type PalaceLayout = 'stack' | 'wings' | 'hub' | 'pipeline';
 
 export type PalaceScene =
+  | 'scale'
+  | 'elevator'
+  | 'buckets'
+  | 'compressor'
+  | 'disk'
+  | 'factory'
+  | 'vault'
   | 'gate'
-  | 'hall'
-  | 'desk'
-  | 'board'
-  | 'shelf'
-  | 'lamp'
-  | 'clock'
-  | 'plant'
-  | 'window'
-  | 'stairs'
-  | 'table'
-  | 'cabinet'
-  | 'screen'
-  | 'barrel'
-  | 'bridge'
-  | 'tower';
+  | 'bookshelf'
+  | 'glassroom'
+  | 'conveyor'
+  | 'radar'
+  | 'magnifier'
+  | 'lab'
+  | 'ledger'
+  | 'shield';
 
-export type PalaceTone = 'cyan' | 'violet' | 'amber' | 'emerald' | 'rose';
+export type PalaceTone =
+  | 'cyan'
+  | 'violet'
+  | 'amber'
+  | 'emerald'
+  | 'rose'
+  | 'blue';
 
 export interface PalaceRoom {
   id: string;
   locusName: string;
-  scene: PalaceScene;
+  icon?: string;
+  scene?: PalaceScene;
   highlight?: boolean;
+  zone?: string;
+  tone?: PalaceTone;
   techTitle: string;
+  svgTitle?: string;
+  shortCue?: string;
+  badge?: string;
   story: string;
   points: string[];
+  code?: string;
+  chips?: string[];
+  calloutLabel?: string;
+  callout?: string;
   quizPrompt: string;
   docRef?: string;
 }
 
 export interface PalaceWing {
   label: string;
+  shortLabel?: string;
   tone?: PalaceTone;
   rooms: string[];
 }
 
 export interface PalaceWingsPlacement {
+  topLabel?: string;
+  topTone?: PalaceTone;
   top?: string[];
   left?: PalaceWing;
   right?: PalaceWing;
+  bridgeLabel?: string;
+  bottomLabel?: string;
+  bottomTone?: PalaceTone;
   bottom?: string[];
 }
 
+export interface PalaceStackFloor {
+  badge?: string;
+  title?: string;
+  subtitle?: string;
+  tone?: PalaceTone;
+  height?: number;
+  rooms: string[];
+}
+
+export interface PalaceStackPipe {
+  afterFloor: number;
+  tone?: PalaceTone;
+  label?: string;
+}
+
 export interface PalaceHubPlacement {
-  core: string[];
-  ring: string[];
+  center: string;
+  centerLabel?: string;
+  centerTone?: PalaceTone;
+  westHallLabel?: string;
+  eastHallLabel?: string;
+  satellites: string[];
+}
+
+export interface PalacePipelinePlacement {
+  /** 省略时按 rooms[] 顺序蛇形铺开。 */
+  order?: string[];
+}
+
+export interface PalaceCheatStripItem {
+  title: string;
+  tag?: string;
+  tone?: PalaceTone;
+  body: string;
+}
+
+export interface PalaceCheatStrip {
+  title: string;
+  items: PalaceCheatStripItem[];
 }
 
 export interface PalaceLink {
@@ -115,22 +173,35 @@ export interface PalaceLink {
   to: string;
   label?: string;
   tone?: PalaceTone;
+  dashed?: boolean;
 }
 
 export interface Palace {
   version: 1;
   id: string;
   title: string;
+  icon?: string;
+  subtitle?: string;
+  storyBadge?: string;
+  roofLabel?: string;
+  roofTone?: PalaceTone;
+  spatialMnemonic?: string;
+  journeyLabel?: string;
+  journeyHint?: string;
+  defaultRoomId?: string;
   layout: PalaceLayout;
   /** stack：自上而下的楼层，每层若干房间。 */
-  levels?: string[][];
+  floors?: PalaceStackFloor[];
+  /** stack：楼层之间的跨层管道标注。 */
+  pipes?: PalaceStackPipe[];
   /** wings：对称双翼与中轴。 */
   wings?: PalaceWingsPlacement;
-  /** hub：围合庭院，core 居中、ring 沿周边。 */
+  /** hub：围合庭院，center 居中、satellites 沿周边。 */
   hub?: PalaceHubPlacement;
-  /** pipeline：蛇形流水线，每个 stage 一排。 */
-  stages?: string[][];
+  /** pipeline：蛇形流水线，按 order 每排 3 个。 */
+  pipeline?: PalacePipelinePlacement;
   links?: PalaceLink[];
+  cheatStrip?: PalaceCheatStrip;
   rooms: PalaceRoom[];
 }
 

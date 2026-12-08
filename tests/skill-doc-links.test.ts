@@ -41,6 +41,9 @@ const SKILL_FENCE_BASE: Record<string, string> = {
   'kb-skills/synova-interview/references/company-intel.md': 'spaces/interview-sprints',
   'kb-skills/synova-interview/references/debrief.md': 'self/interviews',
   'kb-skills/synova-interview/references/plan.md': 'spaces/interview-sprints',
+  // 领域总宫殿位于 wiki/_maps/，示例 docRef ../demo/01-first.md 按该落点解析。
+  'kb-skills/memory-palace/SKILL.md': 'wiki/_maps',
+  'kb-skills/memory-palace/SCHEMA.md': 'wiki/_maps',
 };
 
 export interface LinkIssue {

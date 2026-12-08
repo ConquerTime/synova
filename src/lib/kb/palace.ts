@@ -43,25 +43,26 @@ export function palaceLayoutLabel(layout: PalaceLayout): string {
 }
 
 const SCENE_LABELS: Record<PalaceScene, string> = {
+  scale: '天平',
+  elevator: '升降机',
+  buckets: '吊桶',
+  compressor: '压缩机',
+  disk: '磁盘',
+  factory: '工厂',
+  vault: '金库',
   gate: '闸门',
-  hall: '门厅',
-  desk: '书桌',
-  board: '看板',
-  shelf: '货架',
-  lamp: '台灯',
-  clock: '时钟',
-  plant: '绿植',
-  window: '窗户',
-  stairs: '楼梯',
-  table: '长桌',
-  cabinet: '柜子',
-  screen: '屏幕',
-  barrel: '货桶',
-  bridge: '栈桥',
-  tower: '塔楼',
+  bookshelf: '书架',
+  glassroom: '玻璃房',
+  conveyor: '传送带',
+  radar: '雷达',
+  magnifier: '放大镜',
+  lab: '实验室',
+  ledger: '账本',
+  shield: '盾牌',
 };
 
-export function palaceSceneLabel(scene: PalaceScene | string): string {
+export function palaceSceneLabel(scene: PalaceScene | string | undefined): string {
+  if (!scene) return '';
   return SCENE_LABELS[scene as PalaceScene] ?? String(scene);
 }
 

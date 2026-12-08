@@ -15,6 +15,11 @@ import {
 } from 'lucide-react';
 import { PalaceBlueprint } from './PalaceBlueprint';
 import {
+  computePalaceGeometry,
+  getPalaceToneStyle,
+  type PalaceRoomLayout,
+} from '@/lib/kb/palace-geometry';
+import {
   activePalaceRoomIds,
   defaultPalaceBlock,
   palaceRoomWeakSpotInput,
@@ -50,13 +55,18 @@ const GRADE_BUTTONS: ReadonlyArray<{
   { key: 'easy', label: 'Easy', hint: '拉长间隔', className: 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100' },
 ];
 
-function PointText({ text }: { text: string }) {
-  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+function CodeInline({ text }: { text: string }) {
+  const parts = text.split(/(`[^`]+`)/g);
   return (
     <>
       {parts.map((part, index) =>
-        part.startsWith('**') && part.endsWith('**') ? (
-          <strong key={index}>{part.slice(2, -2)}</strong>
+        part.startsWith('`') && part.endsWith('`') && part.length > 2 ? (
+          <code
+            key={index}
+            className="mx-0.5 rounded border border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-1.5 py-px font-mono text-[11px] font-medium text-[var(--ink-primary)]"
+          >
+            {part.slice(1, -1)}
+          </code>
         ) : (
           <span key={index}>{part}</span>
         )
@@ -65,37 +75,178 @@ function PointText({ text }: { text: string }) {
   );
 }
 
-function RoomContent({ room }: { room: PalaceRoom }) {
+function PointText({ text }: { text: string }) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm font-semibold text-[var(--ink-primary)]">
-          {room.locusName}
-        </span>
-        <span className="rounded border border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--ink-secondary)]">
-          {palaceSceneLabel(room.scene)}
+    <>
+      {parts.map((part, index) =>
+        part.startsWith('**') && part.endsWith('**') && part.length > 4 ? (
+          <strong key={index} className="font-semibold text-[var(--ink-primary)]">
+            <CodeInline text={part.slice(2, -2)} />
+          </strong>
+        ) : (
+          <CodeInline key={index} text={part} />
+        )
+      )}
+    </>
+  );
+}
+
+function RoomHeaderTags({
+  room,
+  node,
+}: {
+  room: PalaceRoom;
+  node: PalaceRoomLayout | null;
+}) {
+  const tone = getPalaceToneStyle(room.tone ?? node?.tone);
+  const zoneText = room.zone || node?.zoneLabel || '';
+  const roomNum = node ? node.index + 1 : 1;
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span
+          className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold"
+          style={{
+            backgroundColor: tone.bg,
+            color: tone.c,
+            borderColor: tone.bd,
+          }}
+        >
+          房间 #{roomNum}
+          {zoneText ? ` · ${zoneText}` : ''}
         </span>
         {room.highlight && (
-          <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+          <span className="rounded-md border border-rose-300 bg-rose-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-rose-700">
             重点房间
           </span>
         )}
+        {room.badge && (
+          <span
+            className="rounded-md px-1.5 py-0.5 text-[10.5px] font-bold text-white"
+            style={{ backgroundColor: tone.c }}
+          >
+            {room.badge}
+          </span>
+        )}
       </div>
-      <div className="text-xs font-medium text-indigo-800">{room.techTitle}</div>
-      <p className="text-xs leading-relaxed text-[var(--ink-secondary)]">{room.story}</p>
-      {room.points.length > 0 && (
-        <ul className="list-disc space-y-0.5 pl-5 text-xs text-[var(--ink-primary)]">
-          {room.points.map((point, index) => (
-            <li key={`${room.id}-point-${index}`}>
-              <PointText text={point} />
-            </li>
-          ))}
-        </ul>
+      <span className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--ink-secondary)]">
+        <span>
+          {room.icon || '📍'} {room.locusName}
+        </span>
+        {room.scene && (
+          <span className="rounded border border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px]">
+            {palaceSceneLabel(room.scene)}
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+function RoomContent({
+  room,
+  node,
+  mode = 'explore',
+  totalRooms = 0,
+}: {
+  room: PalaceRoom;
+  node: PalaceRoomLayout | null;
+  mode?: PalaceView;
+  totalRooms?: number;
+}) {
+  const tone = getPalaceToneStyle(room.tone ?? node?.tone);
+  const roomNum = node ? node.index + 1 : 1;
+
+  return (
+    <div className="space-y-3">
+      <RoomHeaderTags room={room} node={node} />
+
+      <div>
+        <h2 className="text-[15px] font-bold leading-snug text-[var(--ink-primary)]">
+          {room.techTitle}
+        </h2>
+        {room.shortCue && (
+          <p className="mt-0.5 text-[11.5px] text-[var(--ink-secondary)]">
+            {room.shortCue}
+          </p>
+        )}
+      </div>
+
+      {room.story && (
+        <div
+          className="rounded-lg bg-[var(--bg-canvas)] px-3 py-2.5 text-xs leading-relaxed text-[var(--ink-primary)]"
+          style={{ borderLeft: `3px solid ${tone.c}` }}
+        >
+          <div className="mb-1 text-[10.5px] font-bold uppercase tracking-wider text-[var(--ink-secondary)]">
+            {mode === 'journey' && totalRooms > 0
+              ? `📖 故事推进（第 ${roomNum}/${totalRooms} 站）`
+              : '📖 空间记忆画面（Locus 隐喻）'}
+          </div>
+          <PointText text={room.story} />
+        </div>
       )}
-      {room.quizPrompt && (
-        <p className="rounded-lg border border-dashed border-indigo-200 bg-indigo-50/50 px-2.5 py-1.5 text-[11px] text-indigo-900">
-          口述提示：{room.quizPrompt}
-        </p>
+
+      {room.points.length > 0 && (
+        <div>
+          <div className="mb-1 text-[10.5px] font-bold uppercase tracking-wider text-[var(--ink-secondary)]">
+            核心记忆锚点
+          </div>
+          <ul className="list-disc space-y-1.5 pl-4 text-xs leading-relaxed text-[var(--ink-primary)]">
+            {room.points.map((point, index) => (
+              <li key={`${room.id}-point-${index}`}>
+                <PointText text={point} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {room.docRef && (
+        <div className="flex flex-wrap gap-1.5">
+          <span
+            className="inline-flex items-center rounded-md border border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--ink-primary)]"
+            title="关联文档路径"
+          >
+            📄 关联笔记: {room.docRef}
+          </span>
+        </div>
+      )}
+
+      {room.code && (
+        <pre className="overflow-x-auto rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[11.5px] leading-relaxed text-[var(--ink-primary)]">
+          <code>{room.code}</code>
+        </pre>
+      )}
+
+      {room.chips && room.chips.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {room.chips.map((chip, index) => (
+            <span
+              key={`${room.id}-chip-${index}`}
+              className="rounded-md border border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--ink-primary)]"
+            >
+              {chip}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {room.callout && (
+        <div className="rounded-lg border border-rose-300/70 bg-rose-50/75 px-3 py-2 text-xs leading-relaxed text-rose-950">
+          <strong className="font-bold text-rose-600">
+            ⚠️ {room.calloutLabel || '易错红线 / 追问防线'}：
+          </strong>
+          <PointText text={room.callout} />
+        </div>
+      )}
+
+      {room.quizPrompt && mode !== 'quiz' && (
+        <div className="rounded-lg border border-dashed border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-[11.5px] text-[var(--ink-secondary)]">
+          <span className="font-semibold text-[var(--ink-primary)]">🧠 口述自测题：</span>
+          <PointText text={room.quizPrompt} />
+        </div>
       )}
     </div>
   );
@@ -204,7 +355,13 @@ export function PalaceMode({
   const palaceId = palace?.id ?? null;
 
   useEffect(() => {
-    setSelectedRoomId(null);
+    const defaultRoomId =
+      palace &&
+      palace.defaultRoomId &&
+      palace.rooms.some((room) => room.id === palace.defaultRoomId)
+        ? palace.defaultRoomId
+        : (palace?.rooms[0]?.id ?? null);
+    setSelectedRoomId(defaultRoomId);
     setJourneyIndex(0);
     setRevealed(new Set());
     setMarks({});
@@ -212,11 +369,27 @@ export function PalaceMode({
     setRoundEnded(false);
     setGradeNotice('');
     setMarkNotice('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [palaceId]);
+
+  const geometry = useMemo(
+    () => (palace ? computePalaceGeometry(palace) : null),
+    [palace]
+  );
 
   const weakRoomIds = useMemo(
     () => (palace ? new Set(activePalaceRoomIds(palace, weakSpots)) : new Set<string>()),
     [palace, weakSpots]
+  );
+
+  const cleanRoomIds = useMemo(
+    () =>
+      new Set(
+        Object.entries(marks)
+          .filter(([, value]) => value === 'clean')
+          .map(([roomId]) => roomId)
+      ),
+    [marks]
   );
 
   const allRoomIds = useMemo(
@@ -225,6 +398,12 @@ export function PalaceMode({
   );
 
   const quizRoomIds = onlyWeakSnapshot ?? allRoomIds;
+
+  const dimmedRoomIds = useMemo(() => {
+    if (palaceView !== 'quiz' || onlyWeakSnapshot === null) return undefined;
+    const allowed = new Set(onlyWeakSnapshot);
+    return new Set(allRoomIds.filter((id) => !allowed.has(id)));
+  }, [palaceView, onlyWeakSnapshot, allRoomIds]);
 
   // 切到 journey / quiz 时落到可操作的第一个房间；切宫殿由上面的 effect 重置。
   useEffect(() => {
@@ -323,7 +502,15 @@ export function PalaceMode({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/60 px-4 py-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Landmark className="h-4 w-4 text-indigo-700" />
-          <span className="text-sm font-semibold text-indigo-900">{palace.title}</span>
+          <span className="text-sm font-semibold text-indigo-900">
+            {palace.icon ? `${palace.icon} ` : ''}
+            {palace.title}
+          </span>
+          {palace.storyBadge && (
+            <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800">
+              {palace.storyBadge}
+            </span>
+          )}
           <span className="rounded border border-indigo-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
             {palace.rooms.length} 个房间
           </span>
@@ -336,6 +523,11 @@ export function PalaceMode({
           >
             模糊 {weakRoomIds.size}
           </span>
+          {palace.subtitle && (
+            <span className="w-full text-[11px] text-[var(--ink-secondary)]">
+              {palace.subtitle}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -396,6 +588,21 @@ export function PalaceMode({
         </div>
       </div>
 
+      {palaceView === 'explore' && palace.spatialMnemonic && (
+        <p className="rounded-xl border border-dashed border-indigo-200 bg-indigo-50/40 px-3 py-2 text-[11px] text-indigo-900">
+          {palace.spatialMnemonic}
+        </p>
+      )}
+
+      {palaceView === 'journey' && (palace.journeyLabel || palace.journeyHint) && (
+        <p className="rounded-xl border border-dashed border-indigo-200 bg-indigo-50/40 px-3 py-2 text-[11px] text-indigo-900">
+          {palace.journeyLabel && (
+            <strong className="font-semibold">{palace.journeyLabel}：</strong>
+          )}
+          {palace.journeyHint}
+        </p>
+      )}
+
       {palaceView === 'quiz' && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs">
           <button
@@ -440,148 +647,249 @@ export function PalaceMode({
         </div>
       ) : (
         <>
-          <PalaceBlueprint
-            palace={palace}
-            selectedRoomId={
-              palaceView === 'journey' ? journeyRoom?.id ?? null : selectedRoomId
-            }
-            revealedRoomIds={revealed}
-            occluded={palaceView === 'quiz'}
-            weakRoomIds={weakRoomIds}
-            onSelectRoom={handleSelectRoom}
-          />
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,1.38fr)_minmax(305px,1fr)] xl:items-start">
+            <PalaceBlueprint
+              palace={palace}
+              mode={palaceView}
+              selectedRoomId={
+                palaceView === 'journey' ? journeyRoom?.id ?? null : selectedRoomId
+              }
+              revealedRoomIds={revealed}
+              occluded={palaceView === 'quiz'}
+              weakRoomIds={weakRoomIds}
+              cleanRoomIds={palaceView === 'quiz' ? cleanRoomIds : undefined}
+              dimmedRoomIds={dimmedRoomIds}
+              onSelectRoom={handleSelectRoom}
+            />
 
-          {palaceView === 'explore' && (
-            <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-4">
-              {selectedRoom ? (
-                <RoomContent room={selectedRoom} />
-              ) : (
-                <p className="text-xs text-[var(--ink-secondary)]">
-                  点击蓝图上的任意房间，查看它的地点线索、故事、要点与口述提示。
-                </p>
+            <div className="space-y-4">
+              {palaceView === 'explore' && (
+                <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-4">
+                  {selectedRoom ? (
+                    <RoomContent
+                      room={selectedRoom}
+                      node={geometry?.roomsById[selectedRoom.id] ?? null}
+                      mode="explore"
+                      totalRooms={palace.rooms.length}
+                    />
+                  ) : (
+                    <p className="text-xs text-[var(--ink-secondary)]">
+                      点击蓝图上的任意房间，查看它的地点线索、故事、要点与口述提示。
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {palaceView === 'journey' && journeyRoom && (
+                <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-4">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line-hairline)] pb-2.5 text-[11px] text-[var(--ink-secondary)]">
+                    <span className="font-semibold">
+                      动线 {journeyIndex + 1} / {palace.rooms.length}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={journeyIndex === 0}
+                        onClick={() => {
+                          const next = Math.max(0, journeyIndex - 1);
+                          setJourneyIndex(next);
+                          setSelectedRoomId(palace.rooms[next]?.id ?? null);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--line-hairline)] bg-white px-2 py-1 font-medium text-[var(--ink-primary)] disabled:opacity-40"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                        上一站
+                      </button>
+                      <button
+                        type="button"
+                        disabled={journeyIndex >= palace.rooms.length - 1}
+                        onClick={() => {
+                          const next = Math.min(palace.rooms.length - 1, journeyIndex + 1);
+                          setJourneyIndex(next);
+                          setSelectedRoomId(palace.rooms[next]?.id ?? null);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--line-hairline)] bg-white px-2 py-1 font-medium text-[var(--ink-primary)] disabled:opacity-40"
+                      >
+                        下一站
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onPalaceViewChange('quiz')}
+                        className="inline-flex items-center gap-1 rounded-md border border-indigo-300 bg-indigo-50 px-2 py-1 font-medium text-indigo-800 hover:bg-indigo-100"
+                      >
+                        <EyeOff className="h-3.5 w-3.5" />
+                        进入遮挡盲讲
+                      </button>
+                    </div>
+                  </div>
+                  <RoomContent
+                    room={journeyRoom}
+                    node={geometry?.roomsById[journeyRoom.id] ?? null}
+                    mode="journey"
+                    totalRooms={palace.rooms.length}
+                  />
+                </div>
+              )}
+
+              {palaceView === 'quiz' && (
+                <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-4">
+                  {!selectedRoom ? (
+                    <p className="text-xs text-[var(--ink-secondary)]">
+                      点击蓝图上的房间开始遮挡盲讲。
+                    </p>
+                  ) : revealed.has(selectedRoom.id) ? (
+                    <div className="space-y-3">
+                      <RoomContent
+                        room={selectedRoom}
+                        node={geometry?.roomsById[selectedRoom.id] ?? null}
+                        mode="quiz"
+                        totalRooms={palace.rooms.length}
+                      />
+                      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line-hairline)] pt-3">
+                        <button
+                          type="button"
+                          onClick={handleMarkFuzzy}
+                          className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium ${
+                            marks[selectedRoom.id] === 'fuzzy'
+                              ? 'border-amber-300 bg-amber-50 text-amber-800'
+                              : 'border-[var(--line-hairline)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-tint)]'
+                          }`}
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          模糊
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleMarkClean}
+                          className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium ${
+                            marks[selectedRoom.id] === 'clean'
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                              : 'border-[var(--line-hairline)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-tint)]'
+                          }`}
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          秒记
+                        </button>
+                        {markNotice && (
+                          <span className="text-[11px] font-medium text-indigo-700">
+                            {markNotice}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    (() => {
+                      const roomNode = geometry?.roomsById[selectedRoom.id] ?? null;
+                      const roomTone = getPalaceToneStyle(selectedRoom.tone ?? roomNode?.tone);
+                      return (
+                        <div className="space-y-3">
+                          <RoomHeaderTags room={selectedRoom} node={roomNode} />
+                          <h2 className="text-[15px] font-bold leading-snug text-[var(--ink-primary)]">
+                            🔒 遮挡盲讲：{selectedRoom.icon ? `${selectedRoom.icon} ` : ''}
+                            {selectedRoom.locusName}
+                          </h2>
+                          {selectedRoom.story && (
+                            <div
+                              className="rounded-lg bg-[var(--bg-canvas)] px-3 py-2.5 text-xs leading-relaxed text-[var(--ink-primary)]"
+                              style={{ borderLeft: `3px solid ${roomTone.c}` }}
+                            >
+                              <div className="mb-1 text-[10.5px] font-bold uppercase tracking-wider text-[var(--ink-secondary)]">
+                                空间故事线索（结合房间道具线稿在脑中回忆）
+                              </div>
+                              <PointText text={selectedRoom.story} />
+                            </div>
+                          )}
+                          <div className="space-y-2.5 rounded-lg border border-dashed border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-3">
+                            <div className="text-xs font-semibold leading-relaxed text-[var(--ink-primary)]">
+                              🧠 请口述回答：
+                              <PointText
+                                text={
+                                  selectedRoom.quizPrompt ||
+                                  '复述这个房间的核心原理、关键参数与易错点。'
+                                }
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={handleReveal}
+                              className="inline-flex items-center gap-1 rounded-md border border-indigo-300 bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              揭开核对
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()
+                  )}
+                </div>
+              )}
+
+              {showGrade && (
+                <GradeBar
+                  clean={cleanCount}
+                  fuzzy={fuzzyCount}
+                  busy={ratingBusy}
+                  notice={gradeNotice}
+                  onGrade={handleGrade}
+                />
               )}
             </div>
-          )}
+          </div>
 
-          {palaceView === 'journey' && journeyRoom && (
-            <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-4">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ink-secondary)]">
-                <span>
-                  动线 {journeyIndex + 1} / {palace.rooms.length}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={journeyIndex === 0}
-                    onClick={() => {
-                      const next = Math.max(0, journeyIndex - 1);
-                      setJourneyIndex(next);
-                      setSelectedRoomId(palace.rooms[next]?.id ?? null);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--line-hairline)] bg-white px-2 py-1 font-medium text-[var(--ink-primary)] disabled:opacity-40"
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                    上一站
-                  </button>
-                  <button
-                    type="button"
-                    disabled={journeyIndex >= palace.rooms.length - 1}
-                    onClick={() => {
-                      const next = Math.min(palace.rooms.length - 1, journeyIndex + 1);
-                      setJourneyIndex(next);
-                      setSelectedRoomId(palace.rooms[next]?.id ?? null);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--line-hairline)] bg-white px-2 py-1 font-medium text-[var(--ink-primary)] disabled:opacity-40"
-                  >
-                    下一站
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onPalaceViewChange('quiz')}
-                    className="inline-flex items-center gap-1 rounded-md border border-indigo-300 bg-indigo-50 px-2 py-1 font-medium text-indigo-800 hover:bg-indigo-100"
-                  >
-                    <EyeOff className="h-3.5 w-3.5" />
-                    进入遮挡盲讲
-                  </button>
+          {palaceView !== 'quiz' &&
+            palace.cheatStrip &&
+            palace.cheatStrip.items.length > 0 && (
+              <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-4">
+                <div className="mb-2.5 text-[11px] font-bold uppercase tracking-wider text-[var(--ink-secondary)]">
+                  {palace.cheatStrip.title || '🧭 高频防混速查'}
+                </div>
+                <div
+                  className={`grid gap-2.5 sm:grid-cols-2 ${
+                    palace.cheatStrip.items.length >= 4
+                      ? 'lg:grid-cols-4'
+                      : palace.cheatStrip.items.length === 3
+                        ? 'lg:grid-cols-3'
+                        : 'lg:grid-cols-2'
+                  }`}
+                >
+                  {palace.cheatStrip.items.map((item, index) => {
+                    const tone = getPalaceToneStyle(item.tone);
+                    return (
+                      <div
+                        key={`${item.title}-${index}`}
+                        className="rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-3"
+                      >
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <span
+                            className="text-xs font-bold"
+                            style={{ color: tone.c }}
+                          >
+                            {item.title}
+                          </span>
+                          {item.tag && (
+                            <span
+                              className="shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold"
+                              style={{
+                                backgroundColor: tone.bg,
+                                color: tone.c,
+                                borderColor: tone.bd,
+                              }}
+                            >
+                              {item.tag}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs leading-relaxed text-[var(--ink-primary)]">
+                          <PointText text={item.body} />
+                        </p>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
-              <RoomContent room={journeyRoom} />
-            </div>
-          )}
-
-          {palaceView === 'quiz' && (
-            <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-4">
-              {!selectedRoom ? (
-                <p className="text-xs text-[var(--ink-secondary)]">
-                  点击蓝图上的房间开始遮挡盲讲。
-                </p>
-              ) : revealed.has(selectedRoom.id) ? (
-                <div className="space-y-3">
-                  <RoomContent room={selectedRoom} />
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleMarkFuzzy}
-                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium ${
-                        marks[selectedRoom.id] === 'fuzzy'
-                          ? 'border-amber-300 bg-amber-50 text-amber-800'
-                          : 'border-[var(--line-hairline)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-tint)]'
-                      }`}
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      模糊
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleMarkClean}
-                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium ${
-                        marks[selectedRoom.id] === 'clean'
-                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                          : 'border-[var(--line-hairline)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-tint)]'
-                      }`}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      秒记
-                    </button>
-                    {markNotice && (
-                      <span className="text-[11px] font-medium text-indigo-700">
-                        {markNotice}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs text-[var(--ink-secondary)]">
-                    <span className="font-semibold text-[var(--ink-primary)]">
-                      {selectedRoom.locusName}
-                    </span>
-                    <span className="ml-2">{palaceSceneLabel(selectedRoom.scene)}</span>
-                    <span className="ml-2">内容遮挡中，先口述再揭开。</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleReveal}
-                    className="inline-flex items-center gap-1 rounded-md border border-indigo-300 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-800 hover:bg-indigo-100"
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                    揭开核对
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {showGrade && (
-            <GradeBar
-              clean={cleanCount}
-              fuzzy={fuzzyCount}
-              busy={ratingBusy}
-              notice={gradeNotice}
-              onGrade={handleGrade}
-            />
-          )}
+            )}
         </>
       )}
     </div>

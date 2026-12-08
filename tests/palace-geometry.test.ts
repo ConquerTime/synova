@@ -49,7 +49,11 @@ test('the four layouts produce visibly different room placement maps', () => {
 
 test('unplaced rooms are still placed deterministically', () => {
   const palace = asPalace('stack');
-  palace.levels = [['overview'], ['ingest', 'index'], ['retrieve', 'rerank']];
+  palace.floors = [
+    { rooms: ['overview'] },
+    { rooms: ['ingest', 'index'] },
+    { rooms: ['retrieve', 'rerank'] },
+  ];
   const geometry = computePalaceGeometry(palace);
   assert.ok(geometry.roomsById.eval);
   assert.deepEqual(geometry, computePalaceGeometry(palace));
@@ -91,4 +95,51 @@ test('highlight rooms and scene props are carried into the geometry', () => {
   }
   const labels = (PALACE_SCENES as string[]).map((scene) => palaceSceneLabel(scene));
   assert.equal(new Set(labels).size, 16);
+});
+
+test('rooms never overlap each other across all four architectural layouts', () => {
+  for (const layout of ['stack', 'wings', 'hub', 'pipeline'] as const) {
+    const geometry = computePalaceGeometry(asPalace(layout));
+    for (let i = 0; i < geometry.nodes.length; i += 1) {
+      for (let j = i + 1; j < geometry.nodes.length; j += 1) {
+        const a = geometry.nodes[i];
+        const b = geometry.nodes[j];
+        const overlap =
+          a.x < b.x + b.width &&
+          b.x < a.x + a.width &&
+          a.y < b.y + b.height &&
+          b.y < a.y + a.height;
+        assert.equal(
+          overlap,
+          false,
+          `${layout}: 房间 ${a.roomId} 与 ${b.roomId} 重叠`
+        );
+      }
+    }
+  }
+});
+
+test('each layout emits its architectural layers and orthogonal link paths', () => {
+  const stackPalace = asPalace('stack');
+  stackPalace.pipes = [{ afterFloor: 0, tone: 'rose', label: '跨层因果管道 →' }];
+  const stackGeom = computePalaceGeometry(stackPalace);
+  assert.ok(stackGeom.archLayers.some((l) => l.type === 'rail'));
+  assert.ok(stackGeom.archLayers.some((l) => l.type === 'slab' && l.label === '跨层因果管道 →'));
+  assert.ok(stackGeom.archLayers.some((l) => l.type === 'stairwell'));
+
+  const wingsGeom = computePalaceGeometry(asPalace('wings'));
+  assert.equal(wingsGeom.archLayers.filter((l) => l.type === 'wingHeader').length, 2);
+  assert.ok(wingsGeom.archLayers.some((l) => l.type === 'corridorShaft'));
+  assert.ok(wingsGeom.connectors.length >= 3);
+
+  const hubGeom = computePalaceGeometry(asPalace('hub'));
+  assert.ok(hubGeom.archLayers.some((l) => l.type === 'courtyard'));
+  assert.equal(hubGeom.roomsById.overview.isCenter, true);
+  for (const edge of hubGeom.edges) {
+    assert.ok(edge.path.startsWith('M '), 'hub 连线必须输出正交 SVG path');
+  }
+
+  const pipeGeom = computePalaceGeometry(asPalace('pipeline'));
+  assert.ok(pipeGeom.archLayers.some((l) => l.type === 'track'));
+  assert.equal(pipeGeom.connectors.length, 5);
 });

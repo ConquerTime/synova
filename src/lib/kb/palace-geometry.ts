@@ -1,40 +1,180 @@
 import type {
   Palace,
   PalaceLayout,
+  PalaceLink,
+  PalaceRoom,
   PalaceScene,
+  PalaceTone,
 } from './types';
 
 /**
- * 宫殿蓝图几何：纯函数、无 DOM、无随机。
- * 同一份 Palace 永远得到同样的房间坐标与连线标签位置，
+ * 宫殿蓝图几何（v2 建筑蓝图引擎）：纯函数、无 DOM、无随机。
+ * 同一份 Palace 永远得到同样的房间坐标、建筑结构层与正交连线/避让标签位置，
  * 因此 Node 测试可以直接断言坐标而不用浏览器。
  */
 
+export interface PalaceToneStyle {
+  name: PalaceTone;
+  c: string;
+  bg: string;
+  bd: string;
+  soft: string;
+}
+
+export const PALACE_TONE_STYLES: Record<PalaceTone, PalaceToneStyle> = {
+  amber: {
+    name: 'amber',
+    c: '#d97706',
+    bg: 'rgba(217, 119, 6, 0.09)',
+    bd: 'rgba(217, 119, 6, 0.50)',
+    soft: 'rgba(217, 119, 6, 0.16)',
+  },
+  blue: {
+    name: 'blue',
+    c: '#2563eb',
+    bg: 'rgba(37, 99, 235, 0.09)',
+    bd: 'rgba(37, 99, 235, 0.48)',
+    soft: 'rgba(37, 99, 235, 0.15)',
+  },
+  cyan: {
+    name: 'cyan',
+    c: '#0284c7',
+    bg: 'rgba(2, 132, 199, 0.09)',
+    bd: 'rgba(2, 132, 199, 0.48)',
+    soft: 'rgba(2, 132, 199, 0.15)',
+  },
+  rose: {
+    name: 'rose',
+    c: '#e11d48',
+    bg: 'rgba(225, 29, 72, 0.09)',
+    bd: 'rgba(225, 29, 72, 0.52)',
+    soft: 'rgba(225, 29, 72, 0.16)',
+  },
+  emerald: {
+    name: 'emerald',
+    c: '#059669',
+    bg: 'rgba(5, 150, 105, 0.09)',
+    bd: 'rgba(5, 150, 105, 0.48)',
+    soft: 'rgba(5, 150, 105, 0.15)',
+  },
+  violet: {
+    name: 'violet',
+    c: '#7c3aed',
+    bg: 'rgba(124, 58, 237, 0.09)',
+    bd: 'rgba(124, 58, 237, 0.48)',
+    soft: 'rgba(124, 58, 237, 0.15)',
+  },
+};
+
+export function getPalaceToneStyle(name?: string): PalaceToneStyle {
+  if (name && name in PALACE_TONE_STYLES) {
+    return PALACE_TONE_STYLES[name as PalaceTone];
+  }
+  return PALACE_TONE_STYLES.blue;
+}
+
+export type PalaceDoorSide = 'top' | 'bottom' | 'left' | 'right';
+
 export interface PalaceRoomLayout {
   roomId: string;
+  index: number;
   x: number;
   y: number;
   width: number;
   height: number;
   cx: number;
   cy: number;
-  scene: PalaceScene;
+  tone: PalaceTone;
+  zoneLabel: string;
+  doorSide?: PalaceDoorSide;
+  isCenter?: boolean;
+  scene?: PalaceScene;
   highlight: boolean;
+}
+
+export type PalaceArchLayer =
+  | {
+      type: 'rail';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      tone: PalaceTone;
+      badge: string;
+      title: string;
+      subtitle: string;
+    }
+  | {
+      type: 'slab';
+      x: number;
+      y: number;
+      w: number;
+      tone?: PalaceTone;
+      label: string;
+    }
+  | {
+      type: 'stairwell';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+    }
+  | {
+      type: 'wingHeader';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      tone: PalaceTone;
+      label: string;
+    }
+  | {
+      type: 'corridorShaft';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      label: string;
+    }
+  | {
+      type: 'courtyard';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      cx: number;
+      cy: number;
+      cw: number;
+      ch: number;
+      tone: PalaceTone;
+      westLabel: string;
+      eastLabel: string;
+    }
+  | {
+      type: 'track';
+      points: Array<{ x: number; y: number }>;
+    };
+
+export interface PalaceStructuralConnector {
+  path: string;
+  tone: PalaceTone;
+  dashed: boolean;
 }
 
 export interface PalaceEdgeLayout {
   from: string;
   to: string;
   label?: string;
-  tone?: string;
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
+  tone?: PalaceTone;
+  dashed: boolean;
+  path: string;
+  anchorX: number;
+  anchorY: number;
   labelX: number;
   labelY: number;
   labelWidth: number;
   labelHeight: number;
+  needsLeader: boolean;
 }
 
 export interface PalaceGeometry {
@@ -43,316 +183,706 @@ export interface PalaceGeometry {
   layout: PalaceLayout;
   nodes: PalaceRoomLayout[];
   roomsById: Record<string, PalaceRoomLayout>;
+  archLayers: PalaceArchLayer[];
+  connectors: PalaceStructuralConnector[];
   edges: PalaceEdgeLayout[];
 }
 
-export const PALACE_CANVAS_WIDTH = 960;
-export const PALACE_CANVAS_HEIGHT = 640;
+export const PALACE_CANVAS_WIDTH = 680;
+const ROOF_BOTTOM = 40;
+const PILL_HEIGHT = 18;
 
-const PAD = 48;
-const NODE_W = 128;
-const NODE_H = 64;
-const FALLBACK_ROW_H = 96;
-const LABEL_H = 20;
-const LABEL_GAP = 8;
+const CJK_RE = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/;
 
-interface Point {
+export function measureTextPx(str: string, fontSize: number): number {
+  let width = 0;
+  for (const ch of String(str || '')) {
+    width += CJK_RE.test(ch) ? fontSize * 1.02 : fontSize * 0.58;
+  }
+  return width;
+}
+
+export function clipText(str: string, maxPx: number, fontSize: number): string {
+  const s = String(str || '');
+  let width = 0;
+  let out = '';
+  for (const ch of s) {
+    const cw = CJK_RE.test(ch) ? fontSize * 1.02 : fontSize * 0.58;
+    if (width + cw > maxPx) {
+      return `${out.slice(0, Math.max(1, out.length - 1))}…`;
+    }
+    width += cw;
+    out += ch;
+  }
+  return out;
+}
+
+interface RawBox {
   x: number;
   y: number;
+  w: number;
+  h: number;
+  tone: PalaceTone;
+  zoneLabel: string;
+  doorSide?: PalaceDoorSide;
+  isCenter?: boolean;
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
+interface PillRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
-function placeRow(
-  row: string[],
-  cy: number,
-  place: (roomId: string, cx: number, cy: number) => void
-) {
-  if (row.length === 0) return;
-  const usable = PALACE_CANVAS_WIDTH - PAD * 2;
-  const cellW = usable / row.length;
-  row.forEach((roomId, index) => {
-    place(roomId, PAD + cellW * (index + 0.5), cy);
-  });
+function resolveTone(name: string | undefined, fallback: PalaceTone = 'blue'): PalaceTone {
+  if (name && name in PALACE_TONE_STYLES) return name as PalaceTone;
+  return fallback;
 }
 
-function placeColumn(
-  column: string[],
-  cx: number,
-  top: number,
-  bottom: number,
-  place: (roomId: string, cx: number, cy: number) => void
-) {
-  if (column.length === 0) return;
-  column.forEach((roomId, index) => {
-    const ratio = column.length === 1 ? 0.5 : index / (column.length - 1);
-    place(roomId, cx, top + (bottom - top) * ratio);
-  });
-}
-
-function pointOnRect(t: number, left: number, top: number, right: number, bottom: number): Point {
-  const width = right - left;
-  const height = bottom - top;
-  const perimeter = 2 * (width + height);
-  let distance = ((t % 1) + 1) % 1 * perimeter;
-  if (distance <= width) return { x: left + distance, y: top };
-  distance -= width;
-  if (distance <= height) return { x: right, y: top + distance };
-  distance -= height;
-  if (distance <= width) return { x: right - distance, y: bottom };
-  distance -= width;
-  return { x: left, y: bottom - distance };
-}
-
-function collectCenters(
-  palace: Palace
-): Map<string, Point> {
-  const centers = new Map<string, Point>();
-  const roomIds = new Set(palace.rooms.map((room) => room.id));
-  const place = (roomId: string, cx: number, cy: number) => {
-    if (!roomIds.has(roomId) || centers.has(roomId)) return;
-    centers.set(roomId, { x: cx, y: cy });
-  };
-
-  const groups =
-    palace.layout === 'stack'
-      ? palace.levels ?? []
-      : palace.layout === 'pipeline'
-        ? palace.stages ?? []
-        : [];
-
-  const placedIds = new Set<string>();
-  if (palace.layout === 'stack' || palace.layout === 'pipeline') {
-    groups.forEach((row) => row.forEach((roomId) => placedIds.add(roomId)));
-  }
-  if (palace.layout === 'wings') {
-    const wings = palace.wings ?? {};
-    for (const roomId of wings.top ?? []) placedIds.add(roomId);
-    for (const roomId of wings.bottom ?? []) placedIds.add(roomId);
-    for (const side of [wings.left, wings.right]) {
-      for (const roomId of side?.rooms ?? []) placedIds.add(roomId);
-    }
-  }
-  if (palace.layout === 'hub') {
-    for (const roomId of palace.hub?.core ?? []) placedIds.add(roomId);
-    for (const roomId of palace.hub?.ring ?? []) placedIds.add(roomId);
-  }
-
-  const fallback = palace.rooms
-    .filter((room) => !placedIds.has(room.id))
-    .map((room) => room.id);
-  const mainBottom =
-    PALACE_CANVAS_HEIGHT - PAD - (fallback.length > 0 ? FALLBACK_ROW_H : 0);
-
-  if (palace.layout === 'stack' && groups.length > 0) {
-    const rowH = (mainBottom - PAD) / groups.length;
-    groups.forEach((row, index) => {
-      placeRow(row, PAD + rowH * (index + 0.5), place);
-    });
-  } else if (palace.layout === 'pipeline' && groups.length > 0) {
-    const rowH = (mainBottom - PAD) / groups.length;
-    groups.forEach((row, index) => {
-      // 蛇形：奇数排反向，视觉上首尾相接。
-      const ordered = index % 2 === 1 ? [...row].reverse() : row;
-      placeRow(ordered, PAD + rowH * (index + 0.5), place);
-    });
-  } else if (palace.layout === 'wings') {
-    const wings = palace.wings ?? {};
-    const top = wings.top ?? [];
-    const bottom = wings.bottom ?? [];
-    const left = wings.left?.rooms ?? [];
-    const right = wings.right?.rooms ?? [];
-    const topCy = PAD + NODE_H / 2 + 10;
-    const bottomCy = mainBottom - NODE_H / 2 - 10;
-    placeRow(top, topCy, place);
-    placeRow(bottom, bottomCy, place);
-    const columnTop = top.length > 0 ? topCy + NODE_H + 16 : PAD + NODE_H / 2 + 10;
-    const columnBottom =
-      bottom.length > 0 ? bottomCy - NODE_H - 16 : mainBottom - NODE_H / 2 - 10;
-    placeColumn(left, PAD + NODE_W / 2 + 8, columnTop, columnBottom, place);
-    placeColumn(
-      right,
-      PALACE_CANVAS_WIDTH - PAD - NODE_W / 2 - 8,
-      columnTop,
-      columnBottom,
-      place
-    );
-  } else if (palace.layout === 'hub') {
-    const core = palace.hub?.core ?? [];
-    const ring = palace.hub?.ring ?? [];
-    const centerY = (PAD + mainBottom) / 2;
-    if (core.length > 0) {
-      const cellW = Math.min(190, (PALACE_CANVAS_WIDTH - PAD * 2) / core.length);
-      const startX = PALACE_CANVAS_WIDTH / 2 - (cellW * core.length) / 2;
-      core.forEach((roomId, index) => {
-        place(roomId, startX + cellW * (index + 0.5), centerY);
-      });
-    }
-    const inset = NODE_W / 2 + 24;
-    const left = PAD + 8;
-    const top = PAD + 8;
-    const right = PALACE_CANVAS_WIDTH - PAD - 8;
-    const bottom = mainBottom - 8;
-    ring.forEach((roomId, index) => {
-      const point = pointOnRect(
-        (index + 0.5) / Math.max(1, ring.length),
-        left + inset,
-        top + inset,
-        right - inset,
-        bottom - inset
-      );
-      place(roomId, point.x, point.y);
-    });
-  }
-
-  if (fallback.length > 0) {
-    placeRow(
-      fallback,
-      PALACE_CANVAS_HEIGHT - PAD - NODE_H / 2,
-      place
-    );
-  }
-
-  return centers;
-}
-
-function borderPoint(from: PalaceRoomLayout, to: PalaceRoomLayout): Point {
-  const dx = to.cx - from.cx;
-  const dy = to.cy - from.cy;
-  if (dx === 0 && dy === 0) return { x: from.cx, y: from.cy };
-  const halfW = from.width / 2 + 2;
-  const halfH = from.height / 2 + 2;
-  const tx = dx === 0 ? Number.POSITIVE_INFINITY : halfW / Math.abs(dx);
-  const ty = dy === 0 ? Number.POSITIVE_INFINITY : halfH / Math.abs(dy);
-  const t = Math.min(tx, ty);
-  return { x: from.cx + dx * t, y: from.cy + dy * t };
-}
-
-interface LabelBox {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-}
-
-function boxesOverlap(a: LabelBox, b: LabelBox): boolean {
-  return (
-    a.left < b.right &&
-    b.left < a.right &&
-    a.top < b.bottom &&
-    b.top < a.bottom
+function rectsOverlap(r1: PillRect, r2: PillRect, padX: number, padY: number): boolean {
+  return !(
+    r1.x + r1.w + padX <= r2.x ||
+    r2.x + r2.w + padX <= r1.x ||
+    r1.y + r1.h + padY <= r2.y ||
+    r2.y + r2.h + padY <= r1.y
   );
 }
 
-function placeLabel(
-  midX: number,
-  midY: number,
-  width: number,
-  placed: LabelBox[]
-): { x: number; y: number; box: LabelBox } {
-  const halfW = width / 2;
-  const halfH = LABEL_H / 2;
-  const clampedX = clamp(midX, halfW + 2, PALACE_CANVAS_WIDTH - halfW - 2);
-  const baseY = clamp(midY, halfH + 2, PALACE_CANVAS_HEIGHT - halfH - 2);
+function routeLink(
+  palace: Palace,
+  link: PalaceLink,
+  boxes: Map<string, RawBox>,
+  canvasW: number,
+  canvasH: number,
+  laneOffsetY = 0
+): { path: string; lx: number; ly: number } | null {
+  const fromId = String(link.from);
+  const toId = String(link.to);
+  const a = boxes.get(fromId);
+  const b = boxes.get(toId);
+  if (!a || !b) return null;
 
-  for (let step = 0; step < 60; step += 1) {
-    const direction = step % 2 === 1 ? 1 : -1;
-    const distance = Math.ceil(step / 2) * (LABEL_H + LABEL_GAP);
-    const xOffset = Math.floor(step / 8) * 24 * direction;
-    const x = clamp(
-      clampedX + xOffset,
-      halfW + 2,
-      PALACE_CANVAS_WIDTH - halfW - 2
-    );
-    const y = clamp(baseY + distance * direction, halfH + 2, PALACE_CANVAS_HEIGHT - halfH - 2);
-    const box: LabelBox = {
-      left: x - halfW,
-      right: x + halfW,
-      top: y - halfH,
-      bottom: y + halfH,
-    };
-    if (!placed.some((other) => boxesOverlap(box, other))) {
-      return { x, y, box };
-    }
+  const acx = a.x + a.w / 2;
+  const acy = a.y + a.h / 2;
+  const bcx = b.x + b.w / 2;
+  const bcy = b.y + b.h / 2;
+  const dx = bcx - acx;
+  const dy = bcy - acy;
+
+  if (Math.abs(dy) < 28) {
+    // 同一水平行：绕进相邻走廊，避免连线与胶囊遮挡房间正文
+    const goDown = acy < canvasH / 2;
+    const sideOff = Math.min(28, a.w * 0.25);
+    const x1 = dx > 0 ? a.x + a.w - sideOff : a.x + sideOff;
+    const x2 = dx > 0 ? b.x + sideOff : b.x + b.w - sideOff;
+    const y1 = goDown ? a.y + a.h : a.y;
+    const y2 = goDown ? b.y + b.h : b.y;
+    const bendY = (goDown ? y1 + 19 : y1 - 19) + laneOffsetY;
+    const path = `M ${x1} ${y1} L ${x1} ${bendY} L ${x2} ${bendY} L ${x2} ${y2 + (goDown ? 2 : -2)}`;
+    return { path, lx: (x1 + x2) / 2, ly: bendY };
   }
 
-  const box: LabelBox = {
-    left: clampedX - halfW,
-    right: clampedX + halfW,
-    top: baseY - halfH,
-    bottom: baseY + halfH,
-  };
-  return { x: clampedX, y: baseY, box };
+  const goingDown = dy > 0;
+  const x1 = acx;
+  const y1 = goingDown ? a.y + a.h : a.y;
+  const x2 = bcx;
+  const y2 = goingDown ? b.y - 2 : b.y + b.h + 2;
+
+  const centerId = palace.layout === 'hub' && palace.hub ? String(palace.hub.center) : '';
+  const centerBox = centerId ? boxes.get(centerId) : undefined;
+  const crossesCenter =
+    Boolean(centerBox) &&
+    fromId !== centerId &&
+    toId !== centerId &&
+    Math.min(y1, y2) < centerBox!.y &&
+    Math.max(y1, y2) > centerBox!.y + centerBox!.h;
+
+  if (crossesCenter && centerBox) {
+    const useLeft = (acx + bcx) / 2 < canvasW / 2;
+    const laneX = useLeft
+      ? Math.round((24 + centerBox.x) / 2) + 8
+      : Math.round((centerBox.x + centerBox.w + canvasW - 24) / 2) - 8;
+    const yOff1 = goingDown ? y1 + 16 : y1 - 16;
+    const yOff2 = goingDown ? y2 - 16 : y2 + 16;
+    const path = `M ${x1} ${y1} L ${x1} ${yOff1} L ${laneX} ${yOff1} L ${laneX} ${yOff2} L ${x2} ${yOff2} L ${x2} ${y2}`;
+    return { path, lx: laneX, ly: (yOff1 + yOff2) / 2 + laneOffsetY };
+  }
+
+  const midY = (y1 + y2) / 2 + laneOffsetY;
+  const targetX = b.isCenter
+    ? Math.max(b.x + 36, Math.min(b.x + b.w - 36, x1 * 0.45 + x2 * 0.55))
+    : x2;
+  const startX = a.isCenter
+    ? Math.max(a.x + 36, Math.min(a.x + a.w - 36, x2 * 0.45 + x1 * 0.55))
+    : x1;
+  const path = `M ${startX} ${y1} L ${startX} ${midY} L ${targetX} ${midY} L ${targetX} ${y2}`;
+  return { path, lx: (startX + targetX) / 2, ly: midY };
+}
+
+function placePillNonOverlapping(
+  cx: number,
+  cy: number,
+  w: number,
+  h: number,
+  canvasW: number,
+  canvasH: number,
+  placedPills: PillRect[],
+  roomBoxes: RawBox[]
+): PillRect {
+  const padX = 5;
+  const padY = 4;
+  const clampX = (x: number) => Math.max(18, Math.min(canvasW - 18 - w, x));
+  const clampY = (y: number) => Math.max(44, Math.min(canvasH - 16 - h, y));
+
+  const xShifts = [0, -28, 28, -56, 56, -88, 88, -120, 120];
+  const yShifts = [0, -14, 14, -24, 24, -36, 36];
+
+  let best: PillRect | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+
+  for (const dy of yShifts) {
+    for (const dx of xShifts) {
+      const cand: PillRect = {
+        x: clampX(cx - w / 2 + dx),
+        y: clampY(cy - h / 2 + dy),
+        w,
+        h,
+      };
+      if (placedPills.some((p) => rectsOverlap(cand, p, padX, padY))) {
+        continue;
+      }
+
+      let roomPenalty = 0;
+      for (const rb of roomBoxes) {
+        if (
+          rectsOverlap(
+            cand,
+            { x: rb.x + 4, y: rb.y + 4, w: Math.max(0, rb.w - 8), h: Math.max(0, rb.h - 8) },
+            0,
+            0
+          )
+        ) {
+          roomPenalty += 1000;
+        }
+      }
+      const distScore = Math.abs(dx) + Math.abs(dy) * 2.2 + roomPenalty;
+      if (distScore < bestScore) {
+        bestScore = distScore;
+        best = cand;
+        if (distScore === 0) break;
+      }
+    }
+    if (bestScore === 0) break;
+  }
+
+  const chosen = best ?? { x: clampX(cx - w / 2), y: clampY(cy - h / 2), w, h };
+  placedPills.push(chosen);
+  return chosen;
 }
 
 export function computePalaceGeometry(palace: Palace): PalaceGeometry {
-  const centers = collectCenters(palace);
+  const W = PALACE_CANVAS_WIDTH;
+  const rooms = palace.rooms;
+  const roomMap = new Map<string, PalaceRoom>(rooms.map((r) => [String(r.id), r]));
+  const boxes = new Map<string, RawBox>();
+  const archLayers: PalaceArchLayer[] = [];
+  const connectors: PalaceStructuralConnector[] = [];
+  let H = 560;
 
-  const nodes: PalaceRoomLayout[] = palace.rooms.map((room, index) => {
-    const fallbackPoint = {
-      x: PAD + NODE_W / 2 + index * 12,
-      y: PALACE_CANVAS_HEIGHT - PAD - NODE_H / 2,
+  const setBox = (id: string, box: RawBox) => {
+    if (!roomMap.has(id) || boxes.has(id)) return;
+    boxes.set(id, box);
+  };
+
+  const layout = palace.layout || 'stack';
+
+  if (layout === 'stack' && Array.isArray(palace.floors) && palace.floors.length > 0) {
+    const railX = 22;
+    const railW = 54;
+    const roomStartX = 84;
+    const stairW = 28;
+    const roomAreaW = W - roomStartX - stairW - 22;
+    const gapX = 10;
+    let curY = ROOF_BOTTOM + 12;
+
+    const pipeAfterMap = new Map<number, { tone?: PalaceTone; label?: string }>();
+    for (const pipe of palace.pipes ?? []) {
+      if (typeof pipe.afterFloor === 'number') {
+        pipeAfterMap.set(pipe.afterFloor, pipe);
+      }
+    }
+
+    const topY = curY;
+    palace.floors.forEach((fl, fi) => {
+      const tone = resolveTone(fl.tone, 'blue');
+      const ids = (fl.rooms ?? []).map(String);
+      const rowH = fl.height || (ids.length >= 3 ? 112 : ids.length === 2 ? 98 : 84);
+
+      archLayers.push({
+        type: 'rail',
+        x: railX,
+        y: curY,
+        w: railW,
+        h: rowH,
+        tone,
+        badge: fl.badge || `${palace.floors!.length - fi}F`,
+        title: fl.title || '',
+        subtitle: fl.subtitle || '',
+      });
+
+      const n = Math.max(1, ids.length);
+      const cellW = (roomAreaW - gapX * (n - 1)) / n;
+      const zoneLabel = [fl.badge, fl.title].filter(Boolean).join(' · ');
+      ids.forEach((id, idx) => {
+        const rx = roomStartX + idx * (cellW + gapX);
+        setBox(id, {
+          x: rx,
+          y: curY,
+          w: cellW,
+          h: rowH,
+          tone,
+          zoneLabel,
+          doorSide: 'right',
+        });
+      });
+
+      const pipe = pipeAfterMap.get(fi);
+      if (fi < palace.floors!.length - 1) {
+        const slabY = curY + rowH + (pipe ? 13 : 6);
+        archLayers.push({
+          type: 'slab',
+          x: roomStartX,
+          y: slabY,
+          w: roomAreaW,
+          tone: pipe ? resolveTone(pipe.tone ?? fl.tone, tone) : undefined,
+          label: pipe?.label ?? '',
+        });
+      }
+      curY += rowH + (pipe ? 26 : 12);
+    });
+
+    archLayers.push({
+      type: 'stairwell',
+      x: roomStartX + roomAreaW + 6,
+      y: topY,
+      w: stairW,
+      h: Math.max(40, curY - topY - 12),
+    });
+    H = curY + 14;
+  } else if (layout === 'wings' && palace.wings) {
+    const wg = palace.wings;
+    const padX = 22;
+    const fullW = W - padX * 2;
+    const shaftW = 34;
+    const colW = (fullW - shaftW) / 2;
+    const leftX = padX;
+    const rightX = padX + colW + shaftW;
+    let curY = ROOF_BOTTOM + 12;
+
+    if (Array.isArray(wg.top) && wg.top.length > 0) {
+      const th = 74;
+      const n = wg.top.length;
+      const cw = (fullW - 10 * (n - 1)) / n;
+      const tTone = resolveTone(wg.topTone, 'amber');
+      wg.top.map(String).forEach((id, i) => {
+        setBox(id, {
+          x: padX + i * (cw + 10),
+          y: curY,
+          w: cw,
+          h: th,
+          tone: tTone,
+          zoneLabel: wg.topLabel || '顶层门厅',
+          doorSide: 'bottom',
+        });
+      });
+      curY += th + 12;
+    }
+
+    const lTone = resolveTone(wg.left?.tone, 'cyan');
+    const rTone = resolveTone(wg.right?.tone, 'violet');
+    archLayers.push({
+      type: 'wingHeader',
+      x: leftX,
+      y: curY,
+      w: colW,
+      h: 24,
+      tone: lTone,
+      label: wg.left?.label || '左翼',
+    });
+    archLayers.push({
+      type: 'wingHeader',
+      x: rightX,
+      y: curY,
+      w: colW,
+      h: 24,
+      tone: rTone,
+      label: wg.right?.label || '右翼',
+    });
+    curY += 30;
+
+    const lIds = (wg.left?.rooms ?? []).map(String);
+    const rIds = (wg.right?.rooms ?? []).map(String);
+    const maxCount = Math.max(lIds.length, rIds.length, 1);
+    const wingH = Math.max(296, maxCount * 86 + (maxCount - 1) * 10);
+
+    archLayers.push({
+      type: 'corridorShaft',
+      x: leftX + colW + 4,
+      y: curY,
+      w: shaftW - 8,
+      h: wingH,
+      label: wg.bridgeLabel || '索引传输竖井',
+    });
+
+    const layoutCol = (
+      ids: string[],
+      colX: number,
+      tone: PalaceTone,
+      zonePrefix: string,
+      doorSide: PalaceDoorSide
+    ) => {
+      const n = Math.max(1, ids.length);
+      const gap = 10;
+      const rh = (wingH - gap * (n - 1)) / n;
+      ids.forEach((id, i) => {
+        const ry = curY + i * (rh + gap);
+        setBox(id, {
+          x: colX,
+          y: ry,
+          w: colW,
+          h: rh,
+          tone,
+          zoneLabel: `${zonePrefix} ${i + 1}`,
+          doorSide,
+        });
+        if (i < n - 1) {
+          const cx = colX + colW / 2;
+          connectors.push({
+            path: `M ${cx} ${ry + rh} L ${cx} ${ry + rh + gap - 1}`,
+            tone,
+            dashed: false,
+          });
+        }
+      });
     };
-    const center = centers.get(room.id) ?? fallbackPoint;
-    const x = clamp(center.x - NODE_W / 2, 4, PALACE_CANVAS_WIDTH - NODE_W - 4);
-    const y = clamp(center.y - NODE_H / 2, 4, PALACE_CANVAS_HEIGHT - NODE_H - 4);
+
+    layoutCol(lIds, leftX, lTone, wg.left?.shortLabel || '左翼', 'right');
+    layoutCol(rIds, rightX, rTone, wg.right?.shortLabel || '右翼', 'left');
+
+    if (lIds.length > 0 && rIds.length > 0) {
+      const lastL = boxes.get(lIds[lIds.length - 1]);
+      const firstR = boxes.get(rIds[0]);
+      if (lastL && firstR) {
+        const midX = leftX + colW + shaftW / 2;
+        connectors.push({
+          path: `M ${lastL.x + lastL.w} ${lastL.y + lastL.h / 2} L ${midX} ${lastL.y + lastL.h / 2} L ${midX} ${firstR.y + firstR.h / 2} L ${firstR.x - 2} ${firstR.y + firstR.h / 2}`,
+          tone: lTone,
+          dashed: true,
+        });
+      }
+    }
+
+    curY += wingH + 14;
+
+    if (Array.isArray(wg.bottom) && wg.bottom.length > 0) {
+      const bh = 86;
+      const n = wg.bottom.length;
+      const cw = (fullW - 10 * (n - 1)) / n;
+      const bTone = resolveTone(wg.bottomTone, 'emerald');
+      wg.bottom.map(String).forEach((id, i) => {
+        setBox(id, {
+          x: padX + i * (cw + 10),
+          y: curY,
+          w: cw,
+          h: bh,
+          tone: bTone,
+          zoneLabel: wg.bottomLabel || '底层中控',
+          doorSide: 'top',
+        });
+      });
+      curY += bh + 14;
+    }
+    H = curY + 12;
+  } else if (layout === 'hub' && palace.hub) {
+    const hb = palace.hub;
+    const sats = (hb.satellites ?? []).map(String);
+    const padX = 24;
+    const fullW = W - padX * 2;
+    const topCount = Math.ceil(sats.length / 2);
+    const botCount = sats.length - topCount;
+
+    const northY = ROOF_BOTTOM + 16;
+    const satH = 108;
+    const yardY = northY + satH + 12;
+    const yardH = 166;
+    const centerW = 296;
+    const centerH = 112;
+    const centerX = (W - centerW) / 2;
+    const centerY = yardY + (yardH - centerH) / 2;
+    const southY = yardY + yardH + 12;
+    const cTone = resolveTone(hb.centerTone, 'rose');
+
+    archLayers.push({
+      type: 'courtyard',
+      x: padX,
+      y: yardY,
+      w: fullW,
+      h: yardH,
+      cx: centerX,
+      cy: centerY,
+      cw: centerW,
+      ch: centerH,
+      tone: cTone,
+      westLabel: hb.westHallLabel || '西回廊',
+      eastLabel: hb.eastHallLabel || '东回廊',
+    });
+
+    setBox(String(hb.center), {
+      x: centerX,
+      y: centerY,
+      w: centerW,
+      h: centerH,
+      tone: cTone,
+      zoneLabel: hb.centerLabel || '中庭沙盘厅',
+      isCenter: true,
+    });
+
+    const hasCustomLinks = Array.isArray(palace.links) && palace.links.length > 0;
+    const placeWing = (
+      ids: string[],
+      y: number,
+      defaultTone: PalaceTone,
+      doorSide: PalaceDoorSide
+    ) => {
+      const n = Math.max(1, ids.length);
+      const gap = 10;
+      const cw = (fullW - gap * (n - 1)) / n;
+      ids.forEach((id, i) => {
+        const room = roomMap.get(id);
+        const tone = resolveTone(room?.tone, defaultTone);
+        const rx = padX + i * (cw + gap);
+        setBox(id, {
+          x: rx,
+          y,
+          w: cw,
+          h: satH,
+          tone,
+          zoneLabel: room?.zone || '回廊厢房',
+          doorSide,
+        });
+        if (!hasCustomLinks) {
+          const sx = rx + cw / 2;
+          const sy = doorSide === 'bottom' ? y + satH : y;
+          const tx = centerX + (centerW / (n + 1)) * (i + 1);
+          const ty = doorSide === 'bottom' ? centerY - 2 : centerY + centerH + 2;
+          connectors.push({
+            path: `M ${sx} ${sy} L ${sx} ${(sy + ty) / 2} L ${tx} ${(sy + ty) / 2} L ${tx} ${ty}`,
+            tone,
+            dashed: true,
+          });
+        }
+      });
+    };
+
+    placeWing(sats.slice(0, topCount), northY, 'blue', 'bottom');
+    if (botCount > 0) {
+      placeWing(sats.slice(topCount), southY, 'emerald', 'top');
+    }
+    H = (botCount > 0 ? southY + satH : yardY + yardH) + 24;
+  } else {
+    // pipeline: 蛇形流水线 + 双轨传送带
+    const padX = 24;
+    const fullW = W - padX * 2;
+    const gapX = 18;
+    const gapY = 40;
+    const cols = 3;
+    const stages = (palace.pipeline?.order ?? rooms.map((r) => r.id)).map(String);
+    const cellW = (fullW - gapX * (cols - 1)) / cols;
+    const cellH = 108;
+    const curY = ROOF_BOTTOM + 18;
+    const paletteCycle: PalaceTone[] = ['amber', 'blue', 'cyan', 'rose', 'violet', 'emerald'];
+
+    const trackPts: Array<{ x: number; y: number }> = [];
+    stages.forEach((id, idx) => {
+      const row = Math.floor(idx / cols);
+      const colInRow = idx % cols;
+      const reversed = row % 2 === 1;
+      const col = reversed ? cols - 1 - colInRow : colInRow;
+      const rx = padX + col * (cellW + gapX);
+      const ry = curY + row * (cellH + gapY);
+      const room = roomMap.get(id);
+      const tone = resolveTone(room?.tone, paletteCycle[idx % paletteCycle.length]);
+      const isLast = idx === stages.length - 1;
+      const isRowTurn = colInRow === cols - 1 && !isLast;
+      const doorSide: PalaceDoorSide | undefined = isLast
+        ? undefined
+        : isRowTurn
+          ? 'bottom'
+          : reversed
+            ? 'left'
+            : 'right';
+
+      setBox(id, {
+        x: rx,
+        y: ry,
+        w: cellW,
+        h: cellH,
+        tone,
+        zoneLabel: `工位 ${idx + 1}`,
+        doorSide,
+      });
+      trackPts.push({ x: rx + cellW / 2, y: ry + cellH / 2 });
+
+      if (idx > 0) {
+        const prevBox = boxes.get(stages[idx - 1]);
+        if (prevBox) {
+          const prevRow = Math.floor((idx - 1) / cols);
+          if (row === prevRow) {
+            const yMid = ry + cellH / 2;
+            const x1 = reversed ? prevBox.x : prevBox.x + prevBox.w;
+            const x2 = reversed ? rx + cellW + 2 : rx - 2;
+            connectors.push({
+              path: `M ${x1} ${yMid} L ${x2} ${yMid}`,
+              tone,
+              dashed: false,
+            });
+          } else {
+            const xMid = rx + cellW / 2;
+            connectors.push({
+              path: `M ${xMid} ${prevBox.y + prevBox.h} L ${xMid} ${ry - 2}`,
+              tone,
+              dashed: false,
+            });
+          }
+        }
+      }
+    });
+
+    if (trackPts.length > 1) {
+      archLayers.push({ type: 'track', points: trackPts });
+    }
+    const totalRows = Math.max(1, Math.ceil(stages.length / cols));
+    H = curY + totalRows * cellH + (totalRows - 1) * gapY + 22;
+  }
+
+  // Fallback placement for any unplaced room (stacked cleanly below main blueprint)
+  let fallbackY = H;
+  let addedFallback = false;
+  for (const room of rooms) {
+    const id = String(room.id);
+    if (!boxes.has(id)) {
+      boxes.set(id, {
+        x: 24,
+        y: fallbackY,
+        w: W - 48,
+        h: 72,
+        tone: resolveTone(room.tone, 'blue'),
+        zoneLabel: room.zone || '',
+      });
+      fallbackY += 84;
+      addedFallback = true;
+    }
+  }
+  if (addedFallback) {
+    H = fallbackY + 12;
+  }
+
+  const nodes: PalaceRoomLayout[] = rooms.map((room, index) => {
+    const id = String(room.id);
+    const box = boxes.get(id)!;
+    const tone = room.tone ? resolveTone(room.tone, box.tone) : box.tone;
     return {
-      roomId: room.id,
-      x,
-      y,
-      width: NODE_W,
-      height: NODE_H,
-      cx: x + NODE_W / 2,
-      cy: y + NODE_H / 2,
-      scene: room.scene,
+      roomId: id,
+      index,
+      x: box.x,
+      y: box.y,
+      width: box.w,
+      height: box.h,
+      cx: box.x + box.w / 2,
+      cy: box.y + box.h / 2,
+      tone,
+      zoneLabel: room.zone || box.zoneLabel,
+      ...(box.doorSide ? { doorSide: box.doorSide } : {}),
+      ...(box.isCenter ? { isCenter: true } : {}),
+      ...(room.scene ? { scene: room.scene } : {}),
       highlight: Boolean(room.highlight),
     };
   });
 
   const roomsById: Record<string, PalaceRoomLayout> = {};
-  for (const node of nodes) roomsById[node.roomId] = node;
+  for (const node of nodes) {
+    roomsById[node.roomId] = node;
+  }
 
-  const placedLabels: LabelBox[] = [];
+  // Custom labeled causal links with orthogonal routing & 2D pill collision avoidance
   const edges: PalaceEdgeLayout[] = [];
+  const placedPills: PillRect[] = [];
+  const allRoomBoxes = Array.from(boxes.values());
+  const bandCounts = new Map<number, number>();
+  const bandOffsets = [0, -7, 7, -13, 13];
+
   for (const link of palace.links ?? []) {
-    const from = roomsById[link.from];
-    const to = roomsById[link.to];
-    if (!from || !to) continue;
-    const start = borderPoint(from, to);
-    const end = borderPoint(to, from);
-    const label = link.label ?? '';
-    const width = Math.max(44, label.length * 12 + 16);
-    const labelPos = placeLabel(
-      (start.x + end.x) / 2,
-      (start.y + end.y) / 2 - LABEL_H,
-      width,
-      placedLabels
-    );
-    placedLabels.push(labelPos.box);
+    const base = routeLink(palace, link, boxes, W, H, 0);
+    if (!base) continue;
+    const bandKey = Math.round(base.ly / 22);
+    const count = bandCounts.get(bandKey) ?? 0;
+    bandCounts.set(bandKey, count + 1);
+    const routed =
+      count === 0
+        ? base
+        : (routeLink(palace, link, boxes, W, H, bandOffsets[count % bandOffsets.length]) ?? base);
+
+    let labelX = routed.lx;
+    let labelY = routed.ly;
+    let labelWidth = 0;
+    let labelHeight = 0;
+    let needsLeader = false;
+
+    if (link.label) {
+      const textW = Math.max(54, Math.ceil(measureTextPx(link.label, 9.5)) + 16);
+      const pill = placePillNonOverlapping(
+        routed.lx,
+        routed.ly,
+        textW,
+        PILL_HEIGHT,
+        W,
+        H,
+        placedPills,
+        allRoomBoxes
+      );
+      labelX = pill.x + pill.w / 2;
+      labelY = pill.y + pill.h / 2;
+      labelWidth = pill.w;
+      labelHeight = pill.h;
+      needsLeader = Math.hypot(labelX - routed.lx, labelY - routed.ly) > 14;
+    }
+
     edges.push({
-      from: link.from,
-      to: link.to,
+      from: String(link.from),
+      to: String(link.to),
       ...(link.label ? { label: link.label } : {}),
       ...(link.tone ? { tone: link.tone } : {}),
-      x1: start.x,
-      y1: start.y,
-      x2: end.x,
-      y2: end.y,
-      labelX: labelPos.x,
-      labelY: labelPos.y,
-      labelWidth: width,
-      labelHeight: LABEL_H,
+      dashed: link.dashed !== false,
+      path: routed.path,
+      anchorX: routed.lx,
+      anchorY: routed.ly,
+      labelX,
+      labelY,
+      labelWidth,
+      labelHeight,
+      needsLeader,
     });
   }
 
   return {
-    width: PALACE_CANVAS_WIDTH,
-    height: PALACE_CANVAS_HEIGHT,
-    layout: palace.layout,
+    width: W,
+    height: H,
+    layout,
     nodes,
     roomsById,
+    archLayers,
+    connectors,
     edges,
   };
 }
