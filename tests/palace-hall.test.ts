@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildPalaceHall,
   buildPalaceTargetStates,
+  palaceRoomBadge,
 } from '../src/lib/kb/palace-domain';
 import type { DocPalaceEntry, WeakSpotRecord } from '../src/lib/kb/types';
 import { fixturePalaceWeakSpot } from './helpers/palace-fixtures';
@@ -222,4 +223,89 @@ test('the glossary names palace rooms as a kind of 卡壳弱点', () => {
   assert.match(entry, /H2/);
   assert.match(entry, /Mermaid/);
   assert.match(entry, /宫殿房间/);
+});
+test('archived targets are skipped and stay out of the learned denominator', () => {
+  const entry: DocPalaceEntry = {
+    docId: 'wiki/_maps/demo-map',
+    relPath: 'wiki/_maps/demo-map.md',
+    title: '示例领域总图',
+    domain: 'demo',
+    status: 'evergreen',
+    palaces: [
+      {
+        id: 'demo-map-palace',
+        title: '示例领域宫殿',
+        rooms: [
+          {
+            id: 'learned-room',
+            docRef: '../demo/learned.md',
+            docRefTargetId: 'wiki/demo/learned',
+          },
+          {
+            id: 'archived-room',
+            docRef: '../demo/archived.md',
+            docRefTargetId: 'wiki/demo/archived',
+          },
+        ],
+      },
+    ],
+  };
+  const states = buildPalaceTargetStates({
+    entries: [entry],
+    docs: [{ id: 'wiki/demo/learned' }, { id: 'wiki/demo/archived' }],
+    dueIds: [],
+    learningState: {
+      docs: {
+        'wiki/demo/learned': { status: 'learned' },
+        'wiki/demo/archived': { status: 'archived' },
+      },
+    },
+    reviewState: null,
+  });
+
+  const view = buildPalaceHall({ entries: [entry], states, filter: 'all' });
+  assert.deepEqual(view.domains[0].totals, {
+    resolved: 1,
+    learned: 1,
+    skipped: 1,
+    due: 0,
+    weakCount: 0,
+    broken: 0,
+  });
+  // 房间徽标仍显示「跳过」，只是不再进已学分母。
+  const badge = palaceRoomBadge(
+    'demo-map-palace',
+    { id: 'archived-room', docRef: '../demo/archived.md' },
+    entry,
+    states
+  );
+  assert.ok(badge);
+  assert.equal(badge.learningLabel, '跳过');
+});
+
+test('fuzzy filter counts active palace rooms across every palace on the note', () => {
+  const secondPalace: DocPalaceEntry['palaces'][number] = {
+    id: 'second-palace',
+    title: '第二座单体宫殿',
+    rooms: [{ id: 'only', docRef: null, docRefTargetId: null }],
+  };
+  const entries = [
+    singleEntry('wiki/demo/note-multi', '多宫殿笔记', 'demo', 'first-palace', [secondPalace]),
+  ];
+  const spot = fixturePalaceWeakSpot('second-palace', 'only');
+  const reviewDocs = {
+    'wiki/demo/note-multi': { weakSpots: { [spot.key]: spot } },
+  };
+  const states = buildPalaceTargetStates({
+    entries,
+    docs: [{ id: 'wiki/demo/note-multi' }],
+    dueIds: [],
+    reviewState: { docs: reviewDocs },
+  });
+
+  const view = buildPalaceHall({ entries, states, reviewDocs, filter: 'fuzzy' });
+  assert.equal(view.counts.fuzzySingles, 1);
+  assert.equal(view.singleGroups.length, 1);
+  assert.equal(view.singleGroups[0].notes.length, 1);
+  assert.equal(view.singleGroups[0].notes[0].fuzzyRoomCount, 1);
 });

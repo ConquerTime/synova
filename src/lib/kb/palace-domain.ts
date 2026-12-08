@@ -152,10 +152,10 @@ export function palaceRoomBadge(
 }
 
 export interface PalaceDomainTotals {
-  /** 解析成功的目标数，也是已学的分母。 */
+  /** 解析成功且未归档的目标数，也是已学的分母（与学习计划一致）。 */
   resolved: number;
   learned: number;
-  /** 归档笔记算跳过，不计入未学，也不计入已学。 */
+  /** 归档笔记算跳过：不计入未学，也不计入已学分母。 */
   skipped: number;
   due: number;
   weakCount: number;
@@ -182,10 +182,14 @@ export function palaceDomainTotals(
       totals.broken += 1;
       continue;
     }
-    totals.resolved += 1;
     const state = states?.[room.docRefTargetId] ?? DEFAULT_TARGET_STATE;
+    // 归档即跳过：房间徽标仍显示「跳过」，但不进已学分母，也不计到期/卡壳。
+    if (state.learning === 'archived') {
+      totals.skipped += 1;
+      continue;
+    }
+    totals.resolved += 1;
     if (state.learning === 'learned') totals.learned += 1;
-    if (state.learning === 'archived') totals.skipped += 1;
     if (state.due) totals.due += 1;
     totals.weakCount += state.activeWeakCount;
   }
@@ -361,6 +365,7 @@ export function buildPalaceHall(input: BuildPalaceHallInput): PalaceHallView {
     }
 
     const state = states[entry.docId] ?? DEFAULT_TARGET_STATE;
+    const weakSpots = reviewDocs[entry.docId]?.weakSpots;
     singles.push({
       docId: entry.docId,
       title: entry.title,
@@ -369,9 +374,10 @@ export function buildPalaceHall(input: BuildPalaceHallInput): PalaceHallView {
       palaceId: palace.id,
       palaceTitle: palace.title,
       roomCount: palace.rooms.length,
-      fuzzyRoomCount: countFuzzyPalaceRooms(
-        palace,
-        reviewDocs[entry.docId]?.weakSpots
+      // 「有模糊房间」按整篇笔记判断：同一篇的每一座宫殿都算。
+      fuzzyRoomCount: entry.palaces.reduce(
+        (sum, candidate) => sum + countFuzzyPalaceRooms(candidate, weakSpots),
+        0
       ),
       due: state.due,
       activeWeakCount: state.activeWeakCount,
