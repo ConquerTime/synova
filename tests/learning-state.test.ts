@@ -204,3 +204,63 @@ test('下一篇推荐优先未学完的 lastDocId，否则当前阶段首个未�
   const progress2 = learningModel.derivePlanProgress(plan, { learningState: withLast, reviewState: { docs: {} } });
   assert.equal(progress2.learning.nextDoc?.docId, 'wiki/b');
 });
+test('统一到期谓词：reviewEnabled=false 与未首测占位均不计到期', () => {
+  const now = new Date('2026-01-03T00:00:00.000Z');
+  const reviewState = {
+    docs: {
+      'wiki/demo/disabled': {
+        docId: 'wiki/demo/disabled',
+        mastery: 'partial',
+        reviewCount: 2,
+        dueDate: '2026-01-01',
+      },
+      'wiki/demo/placeholder': {
+        docId: 'wiki/demo/placeholder',
+        mastery: 'untested',
+        reviewCount: 0,
+        dueDate: '2026-01-01',
+      },
+      'wiki/demo/enrolled': {
+        docId: 'wiki/demo/enrolled',
+        mastery: 'untested',
+        reviewCount: 0,
+        enrolledAt: '2026-01-02T00:00:00.000Z',
+        dueDate: '2026-01-01',
+      },
+      'wiki/demo/gap': {
+        docId: 'wiki/demo/gap',
+        mastery: 'gap',
+        reviewCount: 1,
+        dueDate: '2099-01-01',
+      },
+    },
+  };
+  const learningState = {
+    version: 1,
+    updatedAt: '',
+    docs: {
+      'wiki/demo/disabled': { status: 'learned', reviewEnabled: false },
+    },
+    plans: {},
+  };
+  assert.equal(
+    learningModel.isReviewRecordDue('wiki/demo/disabled', { reviewState, learningState, now }),
+    false
+  );
+  assert.equal(
+    learningModel.isReviewRecordDue('wiki/demo/placeholder', { reviewState, learningState, now }),
+    false
+  );
+  assert.equal(
+    learningModel.isReviewRecordDue('wiki/demo/enrolled', { reviewState, learningState, now }),
+    true
+  );
+  assert.equal(
+    learningModel.isReviewRecordDue('wiki/demo/gap', { reviewState, learningState, now }),
+    true
+  );
+  assert.equal(
+    learningModel.isReviewRecordDue('wiki/demo/missing', { reviewState, learningState, now }),
+    false
+  );
+});

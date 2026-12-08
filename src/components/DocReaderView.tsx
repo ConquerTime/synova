@@ -986,6 +986,7 @@ export function DocReaderView({ docId }: { docId: string }) {
         docId: doc.id,
         status: 'in_progress',
         planId: activePlan.id,
+        reviewEnabled: false,
         enrollReview: false,
       });
       await refresh();

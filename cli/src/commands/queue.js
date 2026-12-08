@@ -2,6 +2,7 @@ import { CliError } from '../lib/errors.js';
 import { describeKbSource, inspectKb, resolveKbRoot } from '../lib/kb.js';
 import { ui as defaultUi } from '../lib/ui.js';
 import * as queueCore from '../lib/revision-queue/core.js';
+import { loadStudyPlans, resolvePlan } from '../lib/study-plan/load.js';
 
 const SUBCOMMANDS = ['list', 'show', 'add', 'apply', 'ask'];
 
@@ -61,15 +62,33 @@ function assertKind(kind) {
   }
 }
 
+/**
+ * `--plan` accepts a full plan id, a relative path, or a short slug (e.g. `demo`).
+ * Short slugs are normalized through the shared study-plan resolver so the queue
+ * filters and add entries against the canonical `spaces/study-plans/<slug>` id.
+ */
+function normalizePlanFilter(kbRoot, rawPlan) {
+  if (!rawPlan) return undefined;
+  const raw = String(rawPlan).trim();
+  if (!raw) return undefined;
+  const resolved = resolvePlan(loadStudyPlans(kbRoot), raw);
+  if (resolved) return resolved.id;
+  if (raw.includes('/') || raw.endsWith('.md')) return raw;
+  throw new CliError(`未找到学习计划：${raw}`, {
+    hint: '可用计划 id、相对路径或文件名 slug。',
+  });
+}
+
 function runList(kbRoot, options, ui) {
   assertKind(options.kind);
+  const planId = normalizePlanFilter(kbRoot, options.plan);
   const loaded = queueCore.loadQueueFile(kbRoot);
   warnRecovery(ui, loaded);
   const items = queueCore.filterRevisionItems(loaded.queue.items, {
     status: options.status,
     relPath: options.path,
     kind: options.kind,
-    planId: options.plan,
+    planId,
     includeClosed: true,
   });
   const counts = queueCore.queueCounts(loaded.queue.items);
@@ -178,13 +197,14 @@ function runAdd(kbRoot, docPath, options, ui) {
     throw new CliError('用法：synova queue add <文档相对路径> --note "<一句话备注>"');
   }
   assertKind(options.kind);
+  const planId = normalizePlanFilter(kbRoot, options.plan) ?? null;
   return queueCore.withQueueFileLock(kbRoot, () => {
     const loaded = queueCore.loadQueueFile(kbRoot);
     warnRecovery(ui, loaded);
     const result = queueCore.addRevisionItem(loaded.queue, {
       channel: options.channel ?? 'cli',
       kind: options.kind,
-      planId: options.plan ?? null,
+      planId,
       relPath: docPath,
       note: options.note,
       anchor: buildAnchor(options),

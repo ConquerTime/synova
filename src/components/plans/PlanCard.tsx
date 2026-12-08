@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { ArrowRight, Pin, PinOff, Sparkles } from 'lucide-react';
 import { buildPlanDocHref } from '@/lib/kb/study-plan';
-import { PLAN_STATUS_BADGES, PLAN_STATUS_LABELS, type PlanWithProgress } from '@/lib/kb/plan-view';
+import { PLAN_STATUS_BADGES, PLAN_STATUS_LABELS, planPrimaryAction, type PlanWithProgress } from '@/lib/kb/plan-view';
 import { PlanProgressBars } from './PlanProgressBars';
 
 export function PlanCard({
@@ -20,7 +20,7 @@ export function PlanCard({
   onTogglePin: (pinned: boolean) => void;
 }) {
   const { plan, progress } = entry;
-  const nextDoc = progress.learning.nextDoc;
+  const action = planPrimaryAction(progress);
 
   return (
     <article
@@ -80,31 +80,41 @@ export function PlanCard({
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {nextDoc ? (
-          <Link
-            href={buildPlanDocHref(nextDoc.docId, plan.id)}
-            title={`继续学习：${nextDoc.title}`}
-            className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-[11px] font-medium text-white hover:bg-blue-800"
-          >
-            <span className="min-w-0 truncate">继续学习：{nextDoc.title}</span>
-            <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-          </Link>
-        ) : (
+        {action.kind === 'review' ? (
           <Link
             href="/review"
             className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-medium text-emerald-800 hover:bg-emerald-100"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            查看计划详情 / 去复习
+            去复习
           </Link>
+        ) : action.kind === 'continue' ? (
+          <Link
+            href={buildPlanDocHref(action.docId, plan.id)}
+            title={`继续学习：${action.title}`}
+            className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-[11px] font-medium text-white hover:bg-blue-800"
+          >
+            <span className="min-w-0 truncate">继续学习：{action.title}</span>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+          </Link>
+        ) : (
+          <button
+            type="button"
+            onClick={onSelect}
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--line-hairline)] bg-white px-3 py-1.5 text-[11px] font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-tint)]"
+          >
+            查看计划详情
+          </button>
         )}
-        <button
-          type="button"
-          onClick={onSelect}
-          className="rounded-lg border border-[var(--line-hairline)] bg-white px-3 py-1.5 text-[11px] text-[var(--ink-primary)] hover:bg-[var(--bg-tint)]"
-        >
-          计划详情
-        </button>
+        {action.kind !== 'detail' ? (
+          <button
+            type="button"
+            onClick={onSelect}
+            className="rounded-lg border border-[var(--line-hairline)] bg-white px-3 py-1.5 text-[11px] text-[var(--ink-primary)] hover:bg-[var(--bg-tint)]"
+          >
+            计划详情
+          </button>
+        ) : null}
       </div>
     </article>
   );

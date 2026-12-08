@@ -94,22 +94,33 @@ export function updateDocLearning(
   const planId = input.planId ?? null;
   if (planId) assertPlan(manager, planId);
 
+  const wantsEnroll = input.status === 'learned' && input.enrollReview !== false;
+  const reviewEnabled =
+    input.reviewEnabled !== undefined
+      ? input.reviewEnabled
+      : wantsEnroll
+        ? true
+        : undefined;
+
   const loaded = learningCore.loadLearningStateFile(manager.kbRoot);
   const nextState = learningModel.setDocLearning(
     loaded.state,
     input.docId,
     {
       status: input.status,
-      reviewEnabled: input.reviewEnabled,
+      reviewEnabled,
       lastPlanId: planId ?? undefined,
     }
   );
   const saved = learningCore.saveLearningStateFile(manager.kbRoot, nextState).state;
 
   let enrolled = false;
-  if (input.status === 'learned' && input.enrollReview !== false) {
+  if (wantsEnroll) {
     const result = manager.reviewStore.enrollForReview(input.docId, { firstDueDays: 1 });
     enrolled = result.enrolled;
+  } else if (input.status !== 'learned' && input.reviewEnabled === false) {
+    // 撤销学完：仅清除尚未首测的 enrolledAt，真实评分记录保持不动。
+    manager.reviewStore.clearEnrollmentIfUntested(input.docId);
   }
 
   return { learningState: saved, enrolled };

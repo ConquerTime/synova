@@ -217,10 +217,41 @@ function todayYmd(now) {
   return nowIso(now).slice(0, 10);
 }
 
-function isDueByReviewState(record, today) {
+function isReviewDisabled(docId, learningState, reviewDisabledDocIds) {
+  if (learningState?.docs?.[docId]?.reviewEnabled === false) return true;
+  if (!reviewDisabledDocIds) return false;
+  if (typeof reviewDisabledDocIds.has === 'function') {
+    return reviewDisabledDocIds.has(docId);
+  }
+  if (typeof reviewDisabledDocIds[Symbol.iterator] === 'function') {
+    for (const candidate of reviewDisabledDocIds) {
+      if (candidate === docId) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Single due predicate shared by the App (`ReviewStore.getDueDocIds`) and the
+ * CLI (`plan show` / `study brief`).
+ *
+ * - explicit `reviewEnabled === false` never counts as due;
+ * - a placeholder (`reviewCount === 0 && mastery === 'untested'` without
+ *   `enrolledAt`) never counts as due;
+ * - otherwise keep the existing `gap || dueDate <= today` rule.
+ */
+export function isReviewRecordDue(docId, options = {}) {
+  const reviewState = options.reviewState;
+  const learningState = options.learningState;
+  const now = options.now instanceof Date ? options.now : new Date(options.now ?? Date.now());
+  if (isReviewDisabled(docId, learningState, options.reviewDisabledDocIds)) return false;
+  const record = reviewState?.docs?.[docId];
   if (!record) return false;
-  if (record.mastery === 'gap') return true;
-  return typeof record.dueDate === 'string' && record.dueDate <= today;
+  const reviewCount = Number(record.reviewCount ?? 0);
+  const mastery = record.mastery ?? 'untested';
+  if (reviewCount === 0 && mastery === 'untested' && !record.enrolledAt) return false;
+  if (mastery === 'gap') return true;
+  return typeof record.dueDate === 'string' && record.dueDate <= todayYmd(now);
 }
 
 function collectActiveWeakSpots(reviewState, docIdSet) {
@@ -245,7 +276,6 @@ export function derivePlanProgress(plan, options = {}) {
   const learningState = options.learningState ?? emptyLearningState();
   const reviewState = options.reviewState ?? { docs: {} };
   const now = options.now instanceof Date ? options.now : new Date(options.now ?? Date.now());
-  const today = todayYmd(now);
   const dueDocIds = options.dueDocIds ? new Set(options.dueDocIds) : null;
   const planProgress = getPlanProgress(learningState, plan.id);
 
@@ -283,7 +313,8 @@ export function derivePlanProgress(plan, options = {}) {
     const record = reviewState?.docs?.[doc.docId] ?? null;
     const due = dueDocIds
       ? dueDocIds.has(doc.docId)
-      : status === 'learned' && isDueByReviewState(record, today);
+      : status === 'learned' &&
+        isReviewRecordDue(doc.docId, { reviewState, learningState, now });
     const weakCount = weakSpotCountByDoc.get(doc.docId) ?? 0;
 
     if (status !== 'archived') denominator += 1;

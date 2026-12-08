@@ -197,6 +197,31 @@ test('synova plan list/show/check/checkpoint 离线推进计划并回写侧车',
     assert.equal(undone.code, 0, undone.stderr);
     assert.deepEqual(parseJson(undone.stdout).completedCheckpoints, []);
 
+    // 统一到期谓词：reviewEnabled=false 时 CLI 与 App 都不计入 dueCount。
+    const learningPath = path.join(kb, '.kb/learning-state.json');
+    const learning = JSON.parse(readFile(learningPath));
+    learning.docs['wiki/demo/01'].reviewEnabled = false;
+    writeFile(learningPath, JSON.stringify(learning, null, 2));
+    const reviewPath = path.join(kb, '.kb/review-state.json');
+    const review = JSON.parse(readFile(reviewPath));
+    review.docs['wiki/demo/01'].dueDate = '2020-01-01';
+    review.docs['wiki/demo/01'].dueAt = '2020-01-01T00:00:00.000Z';
+    writeFile(reviewPath, JSON.stringify(review, null, 2));
+
+    const disabledShow = await runCli(['plan', 'show', 'demo', '--json', '--kb', kb], {
+      cwd: base,
+      env,
+    });
+    assert.equal(disabledShow.code, 0, disabledShow.stderr);
+    assert.equal(parseJson(disabledShow.stdout).progress.review.dueCount, 0);
+
+    const disabledBrief = await runCli(
+      ['study', 'brief', '--plan', 'demo', '--json', '--kb', kb],
+      { cwd: base, env }
+    );
+    assert.equal(disabledBrief.code, 0, disabledBrief.stderr);
+    assert.equal(parseJson(disabledBrief.stdout).plans[0].review.dueCount, 0);
+
     const outsidePlan = await runCli(
       ['plan', 'check', 'demo', '--doc', 'self/journal/demo.md', '--status', 'learned', '--kb', kb],
       { cwd: base, env }

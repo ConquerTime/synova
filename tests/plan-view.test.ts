@@ -4,6 +4,7 @@ import {
   buildPlanEntries,
   derivePlanProgressFor,
   filterPlanEntries,
+  planPrimaryAction,
   resolvePlanLinkedDocId,
   sortPlanEntries,
   PLAN_TABS,
@@ -185,4 +186,53 @@ test('journal 相对路径解析为可链接文档 id', () => {
   const value = plan();
   assert.equal(resolvePlanLinkedDocId(value, value.journal), 'self/journal/demo');
   assert.equal(resolvePlanLinkedDocId(value, null), null);
+});
+test('卡片主按钮：全学完才去复习；空计划进入详情；未学完继续学习', () => {
+  const emptyPlan = plan({
+    id: 'spaces/study-plans/empty',
+    stages: [{ index: 1, title: '阶段一', upstream: [], coreDocs: [], checkpoints: [] }],
+  });
+  const emptyProgress = derivePlanProgressFor(emptyPlan, {
+    learningState: null,
+    reviewState: null,
+    dueIds: [],
+    weakSpots: null,
+  });
+  assert.deepEqual(planPrimaryAction(emptyProgress), { kind: 'detail' });
+
+  const currentPlan = plan();
+  const current = derivePlanProgressFor(currentPlan, {
+    learningState: null,
+    reviewState: null,
+    dueIds: [],
+    weakSpots: null,
+  });
+  assert.equal(planPrimaryAction(current).kind, 'continue');
+
+  const learnedState = {
+    version: 1,
+    updatedAt: '',
+    docs: {
+      'wiki/demo/01': {
+        status: 'learned' as const,
+        reviewEnabled: true,
+        lastPlanId: currentPlan.id,
+        updatedAt: '',
+      },
+      'wiki/demo/02': {
+        status: 'learned' as const,
+        reviewEnabled: true,
+        lastPlanId: currentPlan.id,
+        updatedAt: '',
+      },
+    },
+    plans: {},
+  };
+  const learned = derivePlanProgressFor(currentPlan, {
+    learningState: learnedState,
+    reviewState: null,
+    dueIds: [],
+    weakSpots: null,
+  });
+  assert.deepEqual(planPrimaryAction(learned), { kind: 'review' });
 });

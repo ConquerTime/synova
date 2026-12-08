@@ -178,3 +178,16 @@ test('POST /api/revision-queue/study-prompt 按 kind 批量筛选伴学条目', 
     cleanup(fixture);
   }
 });
+test('study-prompt 路由拒绝无 Origin 的跨源 POST', async () => {
+  const { POST } = await import('../src/app/api/revision-queue/study-prompt/route');
+  const res = await POST(
+    new Request('http://localhost/api/revision-queue/study-prompt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'question' }),
+    })
+  );
+  assert.equal(res.status, 403);
+  const body = await res.json();
+  assert.equal(body.error, 'forbidden');
+});

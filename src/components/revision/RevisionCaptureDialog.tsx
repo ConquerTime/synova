@@ -4,6 +4,14 @@ import { useEffect, useState } from 'react';
 import { ClipboardCopy, Loader2, NotebookPen, Wrench, X } from 'lucide-react';
 import { useKb } from '@/components/KbProvider';
 import { describeAnchor } from '@/lib/kb/revision-queue/anchors';
+import {
+  initialCaptureIntent,
+  initialCaptureMode,
+  REVISION_INTENT_OPTIONS,
+  sanitizeIntentForMode,
+  STUDY_INTENT_OPTIONS,
+  type CaptureMode,
+} from '@/lib/kb/revision-queue/capture-intents';
 import type {
   RevisionAnchor,
   RevisionAiSnapshot,
@@ -11,23 +19,6 @@ import type {
   RevisionKind,
 } from '@/lib/kb/revision-queue/types';
 import type { KbDocDetail } from '@/lib/kb/types';
-
-type CaptureMode = 'study' | 'revision';
-
-const STUDY_INTENTS: Array<{ value: RevisionIntent; label: string }> = [
-  { value: 'explain', label: '求通俗解释' },
-  { value: 'analogy', label: '求类比对比' },
-  { value: 'practice', label: '求实践题 / 带练' },
-  { value: 'check-understanding', label: '核对我的理解' },
-  { value: 'pitfall-note', label: '记录笔记 / 踩坑' },
-];
-
-const REVISION_INTENTS: Array<{ value: RevisionIntent; label: string }> = [
-  { value: 'deepen', label: '补充深化' },
-  { value: 'verify', label: '修正核实' },
-  { value: 'distill-wiki', label: '提炼进 wiki' },
-  { value: 'fix-link', label: '修复链接' },
-];
 
 const KIND_LABELS: Record<RevisionKind, string> = {
   revision: '文档修订',
@@ -64,9 +55,10 @@ export function RevisionCaptureDialog({
 
   useEffect(() => {
     if (!open) return;
-    setMode(planId && !aiSnapshot ? 'study' : 'revision');
+    const nextMode = initialCaptureMode(planId, Boolean(aiSnapshot));
+    setMode(nextMode);
     setNote(defaultNote);
-    setIntent(doc.layer === 'sources' ? 'distill-wiki' : null);
+    setIntent(initialCaptureIntent(nextMode, doc.layer));
     setTargetPath('');
     setError('');
     setBusy(false);
@@ -76,19 +68,13 @@ export function RevisionCaptureDialog({
 
   const isHtml = doc.kind === 'html';
   const isSources = doc.layer === 'sources';
-  const intentOptions = mode === 'study' ? STUDY_INTENTS : REVISION_INTENTS;
+  const intentOptions = mode === 'study' ? STUDY_INTENT_OPTIONS : REVISION_INTENT_OPTIONS;
   const kind: RevisionKind =
     mode === 'revision' ? 'revision' : intent === 'pitfall-note' ? 'note' : 'question';
 
   const switchMode = (next: CaptureMode) => {
     setMode(next);
-    setIntent((prev) => {
-      if (!prev) return prev;
-      const allowed = (next === 'study' ? STUDY_INTENTS : REVISION_INTENTS).some(
-        (option) => option.value === prev
-      );
-      return allowed ? prev : null;
-    });
+    setIntent((prev) => sanitizeIntentForMode(prev, next));
     setError('');
   };
 

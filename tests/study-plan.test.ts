@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import { KbIndexManager } from '../src/lib/kb/index-manager';
 import * as planCoreModule from '../cli/src/lib/study-plan/core.js';
@@ -206,4 +208,75 @@ map: ../../wiki/_maps/demo-map.md
     manager.close();
     removeTempKb(kbRoot);
   }
+});
+test('普通无序列表链接不进入核心学习项，后续有序/任务项从 1 编号', () => {
+  const markdown = `# 计划
+
+## 学习阶段
+
+### 阶段一
+
+- [参见笔记](../../wiki/demo/03-third.md)
+- 资料：[原始资料](../../sources/demo/raw.md)
+1. [第一篇](../../wiki/demo/01-first.md)
+- [ ] [任务项](../../wiki/demo/02-second.md)
+`;
+  const plan = planCore.parseStudyPlan({
+    relPath: 'spaces/study-plans/demo.md',
+    markdown,
+    resolveLink: resolveFrom(docs),
+  });
+  const first = plan.stages[0];
+  assert.deepEqual(
+    first.coreDocs.map((doc: any) => doc.label),
+    ['第一篇', '任务项']
+  );
+  assert.deepEqual(
+    first.coreDocs.map((doc: any) => doc.orderNumber),
+    [1, 2]
+  );
+  assert.equal(first.coreDocs.some((doc: any) => doc.label === '参见笔记'), false);
+  assert.equal(first.upstream.length, 1);
+  assert.equal(first.upstream[0].label, '原始资料');
+});
+
+test('代码围栏里的 ## 学习阶段 不触发 explicit，仍走 fallback', () => {
+  const markdown = `# 计划
+
+\`\`\`md
+## 学习阶段
+### 示例阶段
+1. [示例](../../wiki/demo/01-first.md)
+\`\`\`
+
+正文。
+`;
+  const plan = planCore.parseStudyPlan({
+    relPath: 'spaces/study-plans/demo.md',
+    markdown,
+    fallbackMembers: [
+      {
+        label: '第一篇',
+        rawTarget: '../../wiki/demo/01-first.md',
+        relPath: 'wiki/demo/01-first.md',
+        docId: 'wiki/demo/01-first',
+        kind: 'md',
+        layer: 'wiki',
+        broken: false,
+      },
+    ],
+    fallbackTitle: '回退阶段',
+    resolveLink: resolveFrom(docs),
+  });
+  assert.equal(plan.structureMode, 'fallback');
+  assert.equal(plan.stages[0].title, '回退阶段');
+  assert.equal(plan.stages[0].coreDocs.length, 1);
+});
+
+test('公开学习计划模板的 map 相对路径指向 wiki/_maps', () => {
+  const text = fs.readFileSync(
+    path.join(process.cwd(), 'doc-templates/11-study-plan.template.md'),
+    'utf8'
+  );
+  assert.match(text, /^map: \.\.\/\.\.\/wiki\/_maps\/example-map\.md$/m);
 });

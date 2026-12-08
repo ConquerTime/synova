@@ -97,6 +97,31 @@ export const PLAN_TABS: Array<{ key: PlanStatus | 'all'; label: string }> = [
   { key: 'all', label: '全部' },
 ];
 
+export type PlanPrimaryAction =
+  | { kind: 'review' }
+  | { kind: 'continue'; docId: string; title: string }
+  | { kind: 'detail' };
+
+/**
+ * The card's primary action only offers 去复习 when every core doc is learned.
+ * Empty plans (no core docs) and plans whose remaining docs are archived fall
+ * back to opening the plan detail instead of a misleading review shortcut.
+ */
+export function planPrimaryAction(progress: PlanProgressSummary): PlanPrimaryAction {
+  const { learning } = progress;
+  if (learning.total > 0 && learning.learned >= learning.total) {
+    return { kind: 'review' };
+  }
+  if (learning.nextDoc) {
+    return {
+      kind: 'continue',
+      docId: learning.nextDoc.docId,
+      title: learning.nextDoc.title,
+    };
+  }
+  return { kind: 'detail' };
+}
+
 /**
  * Resolves a plan-relative journal path into the document id used by the App.
  * Broken/missing journals still produce the best-effort id; callers decide

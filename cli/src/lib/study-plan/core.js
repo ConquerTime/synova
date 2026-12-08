@@ -257,6 +257,8 @@ function analyzeItem(rawText, options) {
   const text = rawText.trim();
   const checkbox = text.match(/^\[([ xX])\]\s*(.*)$/);
   const body = checkbox ? checkbox[2] : text;
+  const isTask = Boolean(checkbox);
+  const listType = options.listType ?? 'unordered';
   const links = extractLinks(body);
   const upstreamLabel = isUpstreamLabel(body);
 
@@ -266,13 +268,16 @@ function analyzeItem(rawText, options) {
     if (upstreamLabel || ref.layer === 'sources') {
       return { type: 'upstream', label: links[0].label, rawTarget: links[0].rawTarget, ref };
     }
-    if (ref.kind === 'md') {
+    // Contract (#22 / ADR-0006): only ordered-list items or task-list items
+    // contribute core learning docs. A plain unordered link is reference prose
+    // and must not enter the linear sequence or consume an orderNumber.
+    if (ref.kind === 'md' && (listType === 'ordered' || isTask)) {
       return { type: 'core', label: links[0].label, rawTarget: links[0].rawTarget, ref };
     }
     return null;
   }
 
-  if (checkbox) {
+  if (isTask) {
     const label = stripInlineMarkup(body);
     if (!label) return null;
     return { type: 'checkpoint', label };
@@ -292,6 +297,7 @@ export function extractStages(markdown, fromRelPath, resolveLink) {
   let inSection = false;
   let inFence = false;
   let itemLines = null;
+  let itemListType = 'unordered';
 
   const flushItem = () => {
     if (!itemLines || !stage) {
@@ -300,7 +306,11 @@ export function extractStages(markdown, fromRelPath, resolveLink) {
     }
     const text = itemLines.join('\n');
     itemLines = null;
-    const analyzed = analyzeItem(text, { fromRelPath, resolveLink });
+    const analyzed = analyzeItem(text, {
+      fromRelPath,
+      resolveLink,
+      listType: itemListType,
+    });
     if (!analyzed) return;
     if (analyzed.type === 'checkpoint') {
       stage.checkpoints.push({ key: '', label: analyzed.label });
@@ -342,10 +352,11 @@ export function extractStages(markdown, fromRelPath, resolveLink) {
 
     if (!inSection || !stage) continue;
 
-    const listItem = line.match(/^ {0,3}(?:(?:\d+)\.|[-*+])\s+(.*)$/);
+    const listItem = line.match(/^ {0,3}(?:(\d+)\.|([-*+]))\s+(.*)$/);
     if (listItem) {
       flushItem();
-      itemLines = [listItem[1]];
+      itemListType = listItem[1] ? 'ordered' : 'unordered';
+      itemLines = [listItem[3]];
       continue;
     }
 
@@ -491,6 +502,24 @@ function inferDomain(relPath, frontmatterDomain) {
   return parts.length >= 3 ? parts[1] : 'spaces';
 }
 
+function hasStudySectionOutsideFence(markdown) {
+  const lines = String(markdown ?? '').replace(/\r\n/g, '\n').split('\n');
+  let inFence = false;
+  for (const line of lines) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    if (
+      new RegExp(`^ {0,3}##\\s+\\*{0,2}${STUDY_SECTION_TITLE}\\*{0,2}\\s*$`).test(line)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Parses one study plan into the shared plan model.
  *
@@ -508,7 +537,7 @@ export function parseStudyPlan(input) {
   const body = input.bodyMarkdown ?? parsed.body;
   const fm = normalizePlanFrontmatter(data);
   const planId = typeof input.planId === 'string' && input.planId ? input.planId : docIdFromRelPath(relPath);
-  const hasSection = new RegExp(`^ {0,3}##\\s+\\*{0,2}${STUDY_SECTION_TITLE}\\*{0,2}\\s*$`, 'm').test(body);
+  const hasSection = hasStudySectionOutsideFence(body);
   const stages = hasSection
     ? extractStages(body, relPath, input.resolveLink)
     : input.fallbackMembers && input.fallbackMembers.length > 0

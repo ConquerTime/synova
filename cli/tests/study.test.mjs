@@ -210,7 +210,7 @@ test('synova study brief 聚合计划、伴学条目与弱点；queue 支持 --k
         '--kind',
         'note',
         '--plan',
-        'spaces/study-plans/demo',
+        'demo',
         '--intent',
         'pitfall-note',
         '--json',
@@ -245,7 +245,7 @@ test('synova study brief 聚合计划、伴学条目与弱点；queue 支持 --k
     assert.equal(revisionBody.items[0].kindLabel, '文档修订');
 
     const planned = await runCli(
-      ['queue', 'list', '--plan', 'spaces/study-plans/demo', '--json', '--kb', kb],
+      ['queue', 'list', '--plan', 'demo', '--json', '--kb', kb],
       { cwd: base, env }
     );
     assert.equal(planned.code, 0, planned.stderr);
@@ -278,6 +278,7 @@ test('manifest 与 synova init 覆盖 synova-study 技能与 AGENTS 学习阶段
     assert.ok(skillText.includes('synova study brief'));
     assert.ok(skillText.includes('synova plan check'));
     assert.ok(skillText.includes('不要手改 `.kb/*.json`'));
+    assert.ok(skillText.includes('map: ../../wiki/_maps/example-map.md'));
 
     const agents = fs.readFileSync(path.join(target, 'AGENTS.md'), 'utf8');
     assert.ok(agents.includes('## 学习阶段'));

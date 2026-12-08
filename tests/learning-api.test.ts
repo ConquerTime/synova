@@ -177,3 +177,62 @@ test('未找到计划或文档时返回 404，参数非法时返回 400', async 
     cleanup(fixture);
   }
 });
+test('撤销学完禁用复习并清除未首测 enrolledAt，再次学完恢复次日排期', async () => {
+  const fixture = createFixture();
+  try {
+    const first = await readJson(
+      await fixture.doc.POST(
+        jsonRequest({
+          docId: 'wiki/demo/01-first',
+          status: 'learned',
+          planId: 'spaces/study-plans/demo',
+          enrollReview: true,
+        })
+      )
+    );
+    assert.equal(first.learningState.docs['wiki/demo/01-first'].reviewEnabled, true);
+    assert.ok(
+      JSON.parse(
+        fs.readFileSync(path.join(fixture.kbRoot, '.kb', 'review-state.json'), 'utf8')
+      ).docs['wiki/demo/01-first'].enrolledAt
+    );
+
+    const undo = await readJson(
+      await fixture.doc.POST(
+        jsonRequest({
+          docId: 'wiki/demo/01-first',
+          status: 'in_progress',
+          planId: 'spaces/study-plans/demo',
+          reviewEnabled: false,
+          enrollReview: false,
+        })
+      )
+    );
+    assert.equal(undo.learningState.docs['wiki/demo/01-first'].reviewEnabled, false);
+    const undoneRecord = JSON.parse(
+      fs.readFileSync(path.join(fixture.kbRoot, '.kb', 'review-state.json'), 'utf8')
+    ).docs['wiki/demo/01-first'];
+    assert.equal(undoneRecord.enrolledAt, undefined);
+    assert.equal(undoneRecord.reviewCount, 0);
+
+    const again = await readJson(
+      await fixture.doc.POST(
+        jsonRequest({
+          docId: 'wiki/demo/01-first',
+          status: 'learned',
+          planId: 'spaces/study-plans/demo',
+          enrollReview: true,
+        })
+      )
+    );
+    assert.equal(again.learningState.docs['wiki/demo/01-first'].reviewEnabled, true);
+    assert.equal(again.enrolled, true);
+    const reEnrolled = JSON.parse(
+      fs.readFileSync(path.join(fixture.kbRoot, '.kb', 'review-state.json'), 'utf8')
+    ).docs['wiki/demo/01-first'];
+    assert.ok(reEnrolled.enrolledAt);
+    assert.equal(reEnrolled.dueDate, new Date(Date.now() + 86400000).toISOString().slice(0, 10));
+  } finally {
+    cleanup(fixture);
+  }
+});

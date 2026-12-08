@@ -51,6 +51,28 @@ export interface LearningStateModel {
     now?: Date
   ): LearningStateFile;
   resolvePlanStatus(plan: StudyPlan, progress: PlanProgressRecord | null | undefined): PlanStatus;
+  isReviewRecordDue(
+    docId: string,
+    options?: {
+      reviewState?:
+        | {
+            docs?: Record<
+              string,
+              {
+                docId?: string;
+                mastery?: string;
+                reviewCount?: number;
+                dueDate?: string;
+                enrolledAt?: string;
+              }
+            >;
+          }
+        | null;
+      learningState?: LearningStateFile | null;
+      reviewDisabledDocIds?: ReadonlySet<string> | Iterable<string>;
+      now?: Date;
+    }
+  ): boolean;
   derivePlanProgress(
     plan: StudyPlan,
     options: {

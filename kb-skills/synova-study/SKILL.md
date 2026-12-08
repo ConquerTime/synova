@@ -25,7 +25,7 @@ status: digesting
 plan_status: active
 journal: ../../self/journal/example-topic-journal.md
 lab_ref: lab/example-starter
-map: ../_maps/example-map.md
+map: ../../wiki/_maps/example-map.md
 ---
 
 ## 学习阶段

@@ -5,7 +5,7 @@ status: digesting
 plan_status: active
 journal: ../../self/journal/example-topic-journal.md
 lab_ref: lab/example-starter
-map: ../_maps/example-map.md
+map: ../../wiki/_maps/example-map.md
 related:
   - ../../wiki/example-topic/01-basics.md
   - ../../self/projects/example-project.md

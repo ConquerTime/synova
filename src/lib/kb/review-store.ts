@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createEmptyCard, fsrs, Rating, State, type Card, type Grade } from 'ts-fsrs';
+import { learningModel } from './learning-model';
 import type {
   DocReviewRecord,
   DocStatus,
@@ -211,6 +212,27 @@ export class ReviewStore {
     return { record, state, enrolled: true };
   }
 
+  /**
+   * 撤销学完时清除「尚未首测」的入队痕迹。已经产生真实 FSRS 评分的记录不动，
+   * 避免把用户的学习历史误删。
+   */
+  clearEnrollmentIfUntested(
+    docId: string,
+    now = new Date()
+  ): { record: DocReviewRecord | null; state: ReviewStateFile; cleared: boolean } {
+    const state = this.loadState();
+    const prev = state.docs[docId];
+    if (!prev?.enrolledAt || (prev.reviewCount ?? 0) > 0) {
+      return { record: prev ?? null, state, cleared: false };
+    }
+    const record: DocReviewRecord = { ...prev };
+    delete record.enrolledAt;
+    state.docs[docId] = record;
+    state.updatedAt = now.toISOString();
+    this.writeAtomic(state);
+    return { record, state, cleared: true };
+  }
+
   setStatusOverride(
     docId: string,
     status: DocStatus,
@@ -385,7 +407,6 @@ export class ReviewStore {
       reviewDisabledDocIds?: ReadonlySet<string>;
     }
   ): string[] {
-    const today = todayYmd(now);
     const weakDocIds = options?.activeWeakSpotDocIds;
     const disabledDocIds = options?.reviewDisabledDocIds;
     const due: Array<{
@@ -396,38 +417,24 @@ export class ReviewStore {
     }> = [];
 
     for (const docId of allDocIds) {
-      if (disabledDocIds?.has(docId)) continue;
-      const rec = state.docs[docId];
-      if (!rec) continue;
-      // 仅因挂载弱点或状态覆盖而建立的占位记录不进入 FSRS 到期队列。
-      // 「学完并加入复习」会写入 enrolledAt，此时即使尚未首测也按 dueDate 到期。
-      if (rec.reviewCount === 0 && rec.mastery === 'untested') {
-        if (!rec.enrolledAt) continue;
-        if (rec.dueDate <= today) {
-          due.push({
-            id: docId,
-            priority: 2,
-            dueDate: rec.dueDate,
-            weak: weakDocIds?.has(docId) ? 0 : 1,
-          });
-        }
+      // 单一到期谓词由 learning-state/model.js 提供，CLI 与 App 口径一致。
+      if (
+        !learningModel.isReviewRecordDue(docId, {
+          reviewState: state,
+          reviewDisabledDocIds: disabledDocIds,
+          now,
+        })
+      ) {
         continue;
       }
-      if (rec.mastery === 'gap') {
-        due.push({
-          id: docId,
-          priority: 0,
-          dueDate: rec.dueDate,
-          weak: weakDocIds?.has(docId) ? 0 : 1,
-        });
-      } else if (rec.dueDate <= today) {
-        due.push({
-          id: docId,
-          priority: rec.mastery === 'partial' ? 1 : 2,
-          dueDate: rec.dueDate,
-          weak: weakDocIds?.has(docId) ? 0 : 1,
-        });
-      }
+      const rec = state.docs[docId];
+      if (!rec) continue;
+      due.push({
+        id: docId,
+        priority: rec.mastery === 'gap' ? 0 : rec.mastery === 'partial' ? 1 : 2,
+        dueDate: rec.dueDate,
+        weak: weakDocIds?.has(docId) ? 0 : 1,
+      });
     }
 
     due.sort(
