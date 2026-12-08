@@ -546,3 +546,47 @@
   background-color: #fde68a;
   color: inherit;
 }
+
+/* 记忆宫殿 SVG 蓝图交互动效 */
+.mp-room-group {
+  transition: opacity 0.18s ease;
+}
+.mp-room-wall {
+  transition: all 0.18s ease;
+}
+.mp-room-scene {
+  transition: opacity 0.2s ease;
+}
+.mp-room-group:hover .mp-room-wall {
+  stroke-width: 2.3;
+  filter: brightness(1.03);
+}
+.mp-room-group:hover .mp-room-scene {
+  opacity: 0.44;
+}
+.mp-room-group.is-selected .mp-room-wall {
+  filter: drop-shadow(0 2px 7px rgba(37, 99, 235, 0.22));
+}
+.mp-room-group.is-selected .mp-room-scene {
+  opacity: 0.48;
+}
+.mp-room-group.is-dimmed {
+  opacity: 0.36;
+}
+@keyframes mpPulseRing {
+  0% {
+    stroke-opacity: 0.95;
+    stroke-width: 2.4;
+  }
+  50% {
+    stroke-opacity: 0.2;
+    stroke-width: 5.5;
+  }
+  100% {
+    stroke-opacity: 0.95;
+    stroke-width: 2.4;
+  }
+}
+.mp-pulse-outline {
+  animation: mpPulseRing 1.5s ease-in-out infinite;
+}

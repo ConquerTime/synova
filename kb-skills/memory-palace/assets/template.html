@@ -1,0 +1,1379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>__PALACE_TITLE__</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    background: transparent;
+    color: var(--foreground, #18181b);
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif);
+    font-size: 13.5px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .mp-root {
+    --mp-surface: var(--card, #ffffff);
+    --mp-surface-2: var(--muted, #f4f4f5);
+    --mp-text: var(--foreground, #18181b);
+    --mp-muted: var(--muted-foreground, #71717a);
+    --mp-border: var(--border, #e4e4e7);
+    --mp-radius: var(--radius, 10px);
+    --mp-accent: var(--primary, #2563eb);
+    --mp-accent-fg: var(--primary-foreground, #ffffff);
+    --mp-warn: #e11d48;
+    --mp-warn-bg: rgba(225, 29, 72, 0.10);
+    --mp-warn-bd: rgba(225, 29, 72, 0.44);
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .mp-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
+    background: var(--mp-surface);
+    border: 1px solid var(--mp-border);
+    border-radius: var(--mp-radius);
+  }
+  .mp-title-wrap { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .mp-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--mp-text);
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .mp-story-pill {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--mp-warn-bg);
+    color: var(--mp-warn);
+    border: 1px solid var(--mp-warn-bd);
+  }
+  .mp-sub { font-size: 12px; color: var(--mp-muted); }
+
+  .mp-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+  .mp-btn {
+    appearance: none;
+    border: 1px solid var(--mp-border);
+    background: var(--mp-surface-2);
+    color: var(--mp-text);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 6px 11px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .mp-btn:hover {
+    background: var(--accent, #e4e4e7);
+    color: var(--accent-foreground, #18181b);
+  }
+  .mp-btn.active {
+    background: var(--mp-accent);
+    color: var(--mp-accent-fg);
+    border-color: var(--mp-accent);
+  }
+  .mp-btn.quiz-active {
+    background: var(--mp-warn);
+    color: #fff;
+    border-color: var(--mp-warn);
+  }
+  .mp-btn.sm { font-size: 11.5px; padding: 4px 8px; }
+  .mp-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+
+  .mp-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1.38fr) minmax(305px, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+  @media (max-width: 840px) {
+    .mp-main { grid-template-columns: 1fr; }
+  }
+
+  .mp-palace-box {
+    background: var(--mp-surface);
+    border: 1px solid var(--mp-border);
+    border-radius: var(--mp-radius);
+    padding: 16px;
+  }
+  .mp-palace-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    font-size: 12px;
+    color: var(--mp-muted);
+  }
+  .mp-progress-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .mp-progress-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 600;
+    color: var(--mp-text);
+    background: var(--mp-surface-2);
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--mp-border);
+  }
+  .mp-svg { width: 100%; height: auto; display: block; user-select: none; }
+
+  .room-group { cursor: pointer; transition: opacity 0.18s ease; }
+  .room-wall { transition: all 0.18s ease; }
+  .room-scene { transition: opacity 0.2s ease; pointer-events: none; }
+  .room-group:hover .room-wall { stroke-width: 2.3; filter: brightness(1.03); }
+  .room-group:hover .room-scene { opacity: 0.44; }
+  .room-group.selected .room-wall { stroke-width: 2.8; filter: drop-shadow(0 2px 7px rgba(37, 99, 235, 0.24)); }
+  .room-group.selected .room-scene { opacity: 0.48; }
+  .room-group.dimmed { opacity: 0.36; }
+  @keyframes pulseRing {
+    0% { stroke-opacity: 0.95; stroke-width: 2.4; }
+    50% { stroke-opacity: 0.20; stroke-width: 5.5; }
+    100% { stroke-opacity: 0.95; stroke-width: 2.4; }
+  }
+  .pulse-outline { animation: pulseRing 1.5s ease-in-out infinite; pointer-events: none; }
+
+  .mp-panel {
+    background: var(--mp-surface);
+    border: 1px solid var(--mp-border);
+    border-radius: var(--mp-radius);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .mp-zone-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 3px 9px;
+    border-radius: 6px;
+  }
+  .mp-room-h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--mp-text);
+    line-height: 1.3;
+  }
+  .mp-story-box {
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--mp-surface-2);
+    border-left: 3px solid var(--mp-accent);
+    font-size: 12.5px;
+    color: var(--mp-text);
+  }
+  .mp-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--mp-muted);
+    margin-bottom: 3px;
+  }
+  .mp-points {
+    margin: 0;
+    padding-left: 17px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12.8px;
+  }
+  .mp-points code {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+    font-size: 11.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--mp-surface-2);
+    border: 1px solid var(--mp-border);
+  }
+  .mp-code {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+    font-size: 11.5px;
+    line-height: 1.5;
+    padding: 9px 11px;
+    border-radius: 7px;
+    background: var(--mp-surface-2);
+    border: 1px solid var(--mp-border);
+    overflow-x: auto;
+    white-space: pre;
+    margin: 0;
+    color: var(--mp-text);
+  }
+  .mp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .mp-chip {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: var(--mp-surface-2);
+    border: 1px solid var(--mp-border);
+    color: var(--mp-text);
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  }
+  .mp-callout {
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: var(--mp-warn-bg);
+    border: 1px solid var(--mp-warn-bd);
+    font-size: 12.5px;
+  }
+  .mp-callout strong { color: var(--mp-warn); }
+
+  .mp-quiz-box {
+    padding: 13px;
+    border-radius: 8px;
+    border: 1.5px dashed var(--mp-border);
+    background: var(--mp-surface-2);
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .mp-quiz-q { font-size: 13px; font-weight: 600; color: var(--mp-text); }
+  .mp-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .mp-btn-ok { background: #059669; color: #fff; border-color: #059669; }
+  .mp-btn-ok:hover { background: #047857; color: #fff; }
+  .mp-btn-blur { background: #d97706; color: #fff; border-color: #d97706; }
+  .mp-btn-blur:hover { background: #b45309; color: #fff; }
+
+  .mp-journey-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 9px;
+    border-top: 1px solid var(--mp-border);
+  }
+
+  .mp-cheat {
+    background: var(--mp-surface);
+    border: 1px solid var(--mp-border);
+    border-radius: var(--mp-radius);
+    padding: 14px 16px;
+  }
+  .mp-cheat-grid { display: grid; gap: 9px; margin-top: 8px; }
+  @media (max-width: 720px) {
+    .mp-cheat-grid { grid-template-columns: 1fr !important; }
+  }
+  .mp-cheat-card {
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--mp-surface-2);
+    border: 1px solid var(--mp-border);
+    font-size: 12.2px;
+  }
+  .mp-cheat-head {
+    font-weight: 700;
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .mp-cheat-tag {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="mp-root" id="app">
+  <div class="mp-bar">
+    <div class="mp-title-wrap">
+      <div class="mp-title" id="palace-title"></div>
+      <div class="mp-sub" id="palace-subtitle"></div>
+    </div>
+    <div class="mp-modes">
+      <button class="mp-btn active" id="btn-explore" type="button">🏛️ 蓝图漫游</button>
+      <button class="mp-btn" id="btn-journey" type="button">📖 故事动线</button>
+      <button class="mp-btn" id="btn-quiz" type="button">🙈 遮挡盲讲</button>
+    </div>
+  </div>
+
+  <div class="mp-main">
+    <div class="mp-palace-box">
+      <div class="mp-palace-header">
+        <span id="palace-hint"></span>
+        <span class="mp-progress-wrap" id="quiz-controls" style="display:none;">
+          <span class="mp-progress-pill" id="quiz-progress">已秒记 0/0</span>
+          <button class="mp-btn sm" id="btn-only-blur" type="button" style="display:none;">🔄 只刷模糊</button>
+          <button class="mp-btn sm" id="btn-reset-quiz" type="button" title="重置本宫殿自测记录">重置</button>
+        </span>
+      </div>
+      <svg id="palace-svg" class="mp-svg" xmlns="http://www.w3.org/2000/svg" role="img"></svg>
+    </div>
+    <div class="mp-panel" id="detail-panel"></div>
+  </div>
+
+  <div class="mp-cheat" id="cheat-strip" style="display:none;"></div>
+</div>
+
+<script>
+const PALACE_DATA = /*__PALACE_DATA__*/null;
+
+(function() {
+  if (!PALACE_DATA || !Array.isArray(PALACE_DATA.rooms) || PALACE_DATA.rooms.length === 0) {
+    document.getElementById('app').innerHTML = '<div style="padding:16px;">缺少有效的 PALACE_DATA 数据。</div>';
+    return;
+  }
+
+  const TONES = {
+    amber:   { c: '#d97706', bg: 'rgba(217, 119, 6, 0.09)',  bd: 'rgba(217, 119, 6, 0.50)',  soft: 'rgba(217, 119, 6, 0.16)' },
+    blue:    { c: '#2563eb', bg: 'rgba(37, 99, 235, 0.09)',  bd: 'rgba(37, 99, 235, 0.48)',  soft: 'rgba(37, 99, 235, 0.15)' },
+    cyan:    { c: '#0284c7', bg: 'rgba(2, 132, 199, 0.09)',  bd: 'rgba(2, 132, 199, 0.48)',  soft: 'rgba(2, 132, 199, 0.15)' },
+    rose:    { c: '#e11d48', bg: 'rgba(225, 29, 72, 0.09)',  bd: 'rgba(225, 29, 72, 0.52)',  soft: 'rgba(225, 29, 72, 0.16)' },
+    emerald: { c: '#059669', bg: 'rgba(5, 150, 105, 0.09)',  bd: 'rgba(5, 150, 105, 0.48)',  soft: 'rgba(5, 150, 105, 0.15)' },
+    violet:  { c: '#7c3aed', bg: 'rgba(124, 58, 237, 0.09)', bd: 'rgba(124, 58, 237, 0.48)', soft: 'rgba(124, 58, 237, 0.15)' }
+  };
+  const getTone = (name) => TONES[name] || TONES.blue;
+
+  // ===== 16 Built-in Miniature Blueprint Prop Drawings (64x48 local space) =====
+  // Crisp architectural/prop sketches rendered in the bottom-right corner of each room
+  // as unmistakable visual memory hooks — even kept visible in Occlusion Quiz mode!
+  const SCENES = {
+    scale: (c) => `
+      <polygon points="32,6 10,40 54,40" fill="none" stroke="${c}" stroke-width="1.8" stroke-dasharray="3 2"/>
+      <line x1="16" y1="20" x2="48" y2="20" stroke="${c}" stroke-width="2"/>
+      <line x1="32" y1="12" x2="32" y2="42" stroke="${c}" stroke-width="2"/>
+      <path d="M12,28 Q16,35 20,28 Z M44,28 Q48,35 52,28 Z" fill="none" stroke="${c}" stroke-width="1.6"/>
+      <line x1="16" y1="20" x2="16" y2="28" stroke="${c}" stroke-width="1.4"/>
+      <line x1="48" y1="20" x2="48" y2="28" stroke="${c}" stroke-width="1.4"/>
+      <rect x="24" y="42" width="16" height="3.5" rx="1.5" fill="${c}"/>`,
+    elevator: (c) => `
+      <rect x="14" y="4" width="24" height="40" rx="2" fill="none" stroke="${c}" stroke-width="1.8"/>
+      <line x1="14" y1="16" x2="38" y2="16" stroke="${c}" stroke-width="1.2" stroke-dasharray="2 2"/>
+      <line x1="14" y1="29" x2="38" y2="29" stroke="${c}" stroke-width="1.2" stroke-dasharray="2 2"/>
+      <rect x="18" y="18" width="16" height="9" rx="1.5" fill="${c}" opacity="0.35" stroke="${c}" stroke-width="1.5"/>
+      <path d="M46,12 L52,6 L58,12 M52,6 L52,22" fill="none" stroke="${c}" stroke-width="1.8"/>
+      <path d="M46,36 L52,42 L58,36 M52,26 L52,42" fill="none" stroke="${c}" stroke-width="1.8"/>`,
+    buckets: (c) => `
+      <path d="M6,16 L10,40 L22,40 L26,16 Z" fill="none" stroke="${c}" stroke-width="1.7"/>
+      <path d="M23,12 L27,40 L39,40 L43,12 Z" fill="${c}" opacity="0.16" stroke="${c}" stroke-width="1.9"/>
+      <path d="M40,16 L44,40 L56,40 L60,16 Z" fill="none" stroke="${c}" stroke-width="1.7"/>
+      <circle cx="16" cy="28" r="2" fill="${c}"/><circle cx="14" cy="34" r="2" fill="${c}"/>
+      <circle cx="33" cy="24" r="2.2" fill="${c}"/><circle cx="31" cy="32" r="2.2" fill="${c}"/><circle cx="36" cy="30" r="2.2" fill="${c}"/>
+      <circle cx="50" cy="31" r="2" fill="${c}"/>`,
+    compressor: (c) => `
+      <rect x="14" y="6" width="36" height="6" rx="1.5" fill="${c}" opacity="0.3" stroke="${c}" stroke-width="1.7"/>
+      <rect x="14" y="36" width="36" height="6" rx="1.5" fill="${c}" opacity="0.3" stroke="${c}" stroke-width="1.7"/>
+      <path d="M26,12 L26,19 M38,12 L38,19 M26,36 L26,29 M38,36 L38,29" stroke="${c}" stroke-width="2"/>
+      <rect x="18" y="20" width="28" height="8" rx="1.5" fill="none" stroke="${c}" stroke-width="1.8"/>
+      <text x="32" y="26.5" text-anchor="middle" font-size="7" font-weight="800" fill="${c}">0101</text>`,
+    disk: (c) => `
+      <ellipse cx="32" cy="14" rx="22" ry="8" fill="none" stroke="${c}" stroke-width="1.8"/>
+      <path d="M10,14 L10,34 A22,8 0 0,0 54,34 L54,14" fill="none" stroke="${c}" stroke-width="1.8"/>
+      <path d="M10,24 A22,8 0 0,0 54,24" fill="none" stroke="${c}" stroke-width="1.3" stroke-dasharray="3 2"/>
+      <circle cx="32" cy="14" r="3" fill="${c}"/>
+      <line x1="32" y1="14" x2="48" y2="11" stroke="${c}" stroke-width="1.6"/>`,
+    factory: (c) => `
+      <path d="M6,42 L6,18 L20,26 L20,18 L34,26 L34,12 L58,12 L58,42 Z" fill="none" stroke="${c}" stroke-width="1.8"/>
+      <rect x="12" y="31" width="9" height="11" fill="none" stroke="${c}" stroke-width="1.4"/>
+      <rect x="26" y="31" width="9" height="11" fill="none" stroke="${c}" stroke-width="1.4"/>
+      <rect x="41" y="20" width="11" height="9" fill="${c}" opacity="0.22" stroke="${c}" stroke-width="1.4"/>
+      <line x1="41" y1="35" x2="52" y2="35" stroke="${c}" stroke-width="1.8"/>`,
+    vault: (c) => `
+      <rect x="10" y="6" width="44" height="36" rx="4" fill="none" stroke="${c}" stroke-width="2"/>
+      <circle cx="32" cy="24" r="11" fill="none" stroke="${c}" stroke-width="1.8"/>
+      <circle cx="32" cy="24" r="3" fill="${c}"/>
+      <line x1="32" y1="13" x2="32" y2="18" stroke="${c}" stroke-width="1.8"/>
+      <line x1="32" y1="30" x2="32" y2="35" stroke="${c}" stroke-width="1.8"/>
+      <line x1="21" y1="24" x2="26" y2="24" stroke="${c}" stroke-width="1.8"/>
+      <line x1="38" y1="24" x2="43" y2="24" stroke="${c}" stroke-width="1.8"/>`,
+    gate: (c) => `
+      <rect x="8" y="18" width="10" height="24" rx="2" fill="none" stroke="${c}" stroke-width="1.8"/>
+      <rect x="46" y="18" width="10" height="24" rx="2" fill="none" stroke="${c}" stroke-width="1.8"/>
+      <line x1="18" y1="24" x2="46" y2="16" stroke="${c}" stroke-width="2.4"/>
+      <circle cx="13" cy="24" r="2.2" fill="${c}"/>
+      <circle cx="51" cy="24" r="2.2" fill="${c}"/>
+      <path d="M24,38 L40,38 M35,34 L40,38 L35,42" fill="none" stroke="${c}" stroke-width="1.6"/>`,
+    bookshelf: (c) => `
+      <rect x="10" y="6" width="44" height="36" rx="2" fill="none" stroke="${c}" stroke-width="1.8"/>
+      <line x1="10" y1="18" x2="54" y2="18" stroke="${c}" stroke-width="1.6"/>
+      <line x1="10" y1="30" x2="54" y2="30" stroke="${c}" stroke-width="1.6"/>
+      <rect x="14" y="9" width="5" height="9" fill="${c}" opacity="0.3"/>
+      <rect x="21" y="10" width="5" height="8" fill="${c}" opacity="0.5"/>
+      <rect x="15" y="21" width="6" height="9" fill="${c}" opacity="0.45"/>
+      <rect x="24" y="20" width="5" height="10" fill="${c}" opacity="0.25"/>
+      <rect x="33" y="22" width="5" height="8" fill="${c}" opacity="0.4"/>
+      <rect x="14" y="33" width="8" height="9" fill="${c}" opacity="0.35"/>
+      <rect x="26" y="33" width="12" height="9" fill="${c}" opacity="0.25"/>`,
+    glassroom: (c) => `
+      <rect x="8" y="8" width="48" height="32" rx="3" fill="none" stroke="${c}" stroke-width="1.8"/>
+      <line x1="18" y1="12" x2="12" y2="22" stroke="${c}" stroke-width="1.4" opacity="0.7"/>
+      <line x1="26" y1="12" x2="14" y2="30" stroke="${c}" stroke-width="1.4" opacity="0.7"/>
+      <path d="M22,24 Q34,14 46,24 Q34,34 22,24 Z" fill="none" stroke="${c}" stroke-width="1.8"/>
+      <circle cx="34" cy="24" r="3.5" fill="${c}"/>`,
+    conveyor: (c) => `
+      <rect x="8" y="28" width="48" height="10" rx="5" fill="none" stroke="${c}" stroke-width="1.8"/>
+      <circle cx="15" cy="33" r="2.5" fill="${c}"/><circle cx="32" cy="33" r="2.5" fill="${c}"/><circle cx="49" cy="33" r="2.5" fill="${c}"/>
+      <rect x="13" y="15" width="13" height="12" rx="1.5" fill="${c}" opacity="0.25" stroke="${c}" stroke-width="1.6"/>
+      <rect x="34" y="13" width="15" height="14" rx="1.5" fill="none" stroke="${c}" stroke-width="1.6"/>
+      <path d="M22,8 L42,8 M38,5 L42,8 L38,11" fill="none" stroke="${c}" stroke-width="1.6"/>`,
+    radar: (c) => `
+      <circle cx="32" cy="24" r="18" fill="none" stroke="${c}" stroke-width="1.5"/>
+      <circle cx="32" cy="24" r="11" fill="none" stroke="${c}" stroke-width="1.2" stroke-dasharray="2 2"/>
+      <line x1="14" y1="24" x2="50" y2="24" stroke="${c}" stroke-width="1" opacity="0.6"/>
+      <line x1="32" y1="6" x2="32" y2="42" stroke="${c}" stroke-width="1" opacity="0.6"/>
+      <path d="M32,24 L45,12 A18,18 0 0,1 50,24 Z" fill="${c}" opacity="0.28"/>
+      <circle cx="40" cy="18" r="2.4" fill="${c}"/>`,
+    magnifier: (c) => `
+      <rect x="8" y="8" width="26" height="32" rx="2" fill="none" stroke="${c}" stroke-width="1.6"/>
+      <line x1="13" y1="15" x2="29" y2="15" stroke="${c}" stroke-width="1.4"/>
+      <line x1="13" y1="22" x2="26" y2="22" stroke="${c}" stroke-width="1.4"/>
+      <line x1="13" y1="29" x2="22" y2="29" stroke="${c}" stroke-width="1.4"/>
+      <circle cx="38" cy="24" r="10" fill="var(--card, #fff)" fill-opacity="0.7" stroke="${c}" stroke-width="2"/>
+      <line x1="45" y1="31" x2="55" y2="41" stroke="${c}" stroke-width="2.8" stroke-linecap="round"/>`,
+    lab: (c) => `
+      <path d="M24,8 L36,8 M27,8 L27,18 L16,38 Q15,41 19,41 L41,41 Q45,41 44,38 L33,18 L33,8" fill="none" stroke="${c}" stroke-width="1.8"/>
+      <path d="M21,31 L39,31 L42,39 L18,39 Z" fill="${c}" opacity="0.28"/>
+      <circle cx="28" cy="35" r="1.6" fill="${c}"/><circle cx="34" cy="34" r="1.3" fill="${c}"/>`,
+    ledger: (c) => `
+      <path d="M8,10 Q20,8 32,13 Q44,8 56,10 L56,38 Q44,36 32,41 Q20,36 8,38 Z" fill="none" stroke="${c}" stroke-width="1.8"/>
+      <line x1="32" y1="13" x2="32" y2="41" stroke="${c}" stroke-width="1.6"/>
+      <line x1="13" y1="18" x2="27" y2="19" stroke="${c}" stroke-width="1.3"/>
+      <line x1="13" y1="25" x2="27" y2="26" stroke="${c}" stroke-width="1.3"/>
+      <line x1="37" y1="19" x2="51" y2="18" stroke="${c}" stroke-width="1.3"/>
+      <line x1="37" y1="26" x2="51" y2="25" stroke="${c}" stroke-width="1.3"/>`,
+    shield: (c) => `
+      <path d="M32,6 L50,13 L50,25 C50,34 42,40 32,44 C22,40 14,34 14,25 L14,13 Z" fill="none" stroke="${c}" stroke-width="1.9"/>
+      <path d="M24,24 L30,30 L42,18" fill="none" stroke="${c}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`
+  };
+
+  const SPEC = PALACE_DATA;
+  const ROOMS = SPEC.rooms.map(r => ({ ...r, id: String(r.id) }));
+  const ROOM_MAP = new Map(ROOMS.map(r => [r.id, r]));
+  const STORAGE_KEY = 'mp_quiz_v2_' + (SPEC.id || 'default');
+
+  let mode = 'explore';
+  const defId = SPEC.defaultRoomId !== undefined ? String(SPEC.defaultRoomId) : '';
+  let selectedId = defId && ROOM_MAP.has(defId) ? defId : ROOMS[0].id;
+  let quizRevealed = {};
+  let quizScore = loadScore();
+  let onlyBlurFilter = false;
+
+  const svgEl = (tag, attrs = {}, text = '') => {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    if (text) el.textContent = text;
+    return el;
+  };
+
+  function loadScore() {
+    try { const raw = localStorage.getItem(STORAGE_KEY); return raw ? JSON.parse(raw) : {}; }
+    catch (_) { return {}; }
+  }
+  function saveScore() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(quizScore)); } catch (_) {}
+  }
+  function escapeHtml(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function formatInline(s) {
+    return escapeHtml(s)
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+  }
+  function clipText(str, maxPx, fontSize) {
+    const s = String(str || '');
+    let width = 0, out = '';
+    for (const ch of s) {
+      const cw = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/.test(ch) ? fontSize * 1.02 : fontSize * 0.58;
+      if (width + cw > maxPx) return out.slice(0, Math.max(1, out.length - 1)) + '…';
+      width += cw;
+      out += ch;
+    }
+    return out;
+  }
+
+  // ===== Architectural Blueprint Layout Engine (v2) =====
+  function computeGeometry() {
+    const W = 680;
+    const boxes = new Map(); // roomId -> { x, y, w, h, tone, zoneLabel, doorSide? }
+    const archLayers = [];   // floor slabs, courtyard pavement, stairwells, conveyor tracks
+    const connectors = [];   // structural arrows
+    let H = 560;
+
+    const layout = SPEC.layout || 'stack';
+    const roofBottom = 40;
+
+    if (layout === 'stack' && Array.isArray(SPEC.floors)) {
+      const railX = 22, railW = 54, roomStartX = 84, stairW = 28, roomAreaW = W - roomStartX - stairW - 22, gapX = 10;
+      let curY = roofBottom + 12;
+      const pipeAfterMap = new Map();
+      (SPEC.pipes || []).forEach(p => { if (typeof p.afterFloor === 'number') pipeAfterMap.set(p.afterFloor, p); });
+
+      const topY = curY;
+      SPEC.floors.forEach((fl, fi) => {
+        const tone = getTone(fl.tone);
+        const ids = (fl.rooms || []).map(String);
+        const rowH = fl.height || (ids.length >= 3 ? 112 : ids.length === 2 ? 98 : 84);
+
+        archLayers.push({ type: 'rail', x: railX, y: curY, w: railW, h: rowH, tone, badge: fl.badge || `${SPEC.floors.length - fi}F`, title: fl.title || '', subtitle: fl.subtitle || '' });
+
+        const n = Math.max(1, ids.length);
+        const cellW = (roomAreaW - gapX * (n - 1)) / n;
+        ids.forEach((id, idx) => {
+          const rx = roomStartX + idx * (cellW + gapX);
+          boxes.set(id, { x: rx, y: curY, w: cellW, h: rowH, tone, zoneLabel: `${fl.badge || ''} · ${fl.title || ''}`.trim(), doorSide: 'right' });
+        });
+
+        const pipe = pipeAfterMap.get(fi);
+        if (fi < SPEC.floors.length - 1) {
+          const slabY = curY + rowH + (pipe ? 13 : 6);
+          archLayers.push({ type: 'slab', x: roomStartX, y: slabY, w: roomAreaW, tone: pipe ? getTone(pipe.tone || fl.tone) : null, label: pipe ? pipe.label : '' });
+        }
+        curY += rowH + (pipe ? 26 : 12);
+      });
+      // Right-hand stairwell shaft
+      archLayers.push({ type: 'stairwell', x: roomStartX + roomAreaW + 6, y: topY, w: stairW, h: curY - topY - 12 });
+      H = curY + 14;
+
+    } else if (layout === 'wings' && SPEC.wings) {
+      const wg = SPEC.wings;
+      const padX = 22, fullW = W - padX * 2, shaftW = 34, colW = (fullW - shaftW) / 2;
+      const leftX = padX, rightX = padX + colW + shaftW;
+      let curY = roofBottom + 12;
+
+      if (Array.isArray(wg.top) && wg.top.length) {
+        const th = 74, n = wg.top.length, cw = (fullW - 10 * (n - 1)) / n;
+        const tTone = getTone(wg.topTone || 'amber');
+        wg.top.map(String).forEach((id, i) => {
+          boxes.set(id, { x: padX + i * (cw + 10), y: curY, w: cw, h: th, tone: tTone, zoneLabel: wg.topLabel || '顶层门厅', doorSide: 'bottom' });
+        });
+        curY += th + 12;
+      }
+
+      const lTone = getTone((wg.left && wg.left.tone) || 'cyan');
+      const rTone = getTone((wg.right && wg.right.tone) || 'violet');
+      archLayers.push({ type: 'wingHeader', x: leftX, y: curY, w: colW, h: 24, tone: lTone, label: (wg.left && wg.left.label) || '左翼' });
+      archLayers.push({ type: 'wingHeader', x: rightX, y: curY, w: colW, h: 24, tone: rTone, label: (wg.right && wg.right.label) || '右翼' });
+      curY += 30;
+
+      const lIds = ((wg.left && wg.left.rooms) || []).map(String);
+      const rIds = ((wg.right && wg.right.rooms) || []).map(String);
+      const maxCount = Math.max(lIds.length, rIds.length, 1);
+      const wingH = Math.max(296, maxCount * 86 + (maxCount - 1) * 10);
+
+      // Center service corridor shaft between wings
+      archLayers.push({ type: 'corridorShaft', x: leftX + colW + 4, y: curY, w: shaftW - 8, h: wingH, label: wg.bridgeLabel || '索引传输竖井' });
+
+      const layoutCol = (ids, colX, tone, zonePrefix, doorSide) => {
+        const n = Math.max(1, ids.length), gap = 10, rh = (wingH - gap * (n - 1)) / n;
+        ids.forEach((id, i) => {
+          const ry = curY + i * (rh + gap);
+          boxes.set(id, { x: colX, y: ry, w: colW, h: rh, tone, zoneLabel: `${zonePrefix} ${i + 1}`, doorSide });
+          if (i < n - 1) {
+            const cx = colX + colW / 2;
+            connectors.push({ path: `M ${cx} ${ry + rh} L ${cx} ${ry + rh + gap - 1}`, color: tone.c, dashed: false });
+          }
+        });
+      };
+      layoutCol(lIds, leftX, lTone, (wg.left && wg.left.shortLabel) || '左翼', 'right');
+      layoutCol(rIds, rightX, rTone, (wg.right && wg.right.shortLabel) || '右翼', 'left');
+
+      if (lIds.length && rIds.length) {
+        const lastL = boxes.get(lIds[lIds.length - 1]);
+        const firstR = boxes.get(rIds[0]);
+        const midX = leftX + colW + shaftW / 2;
+        connectors.push({
+          path: `M ${lastL.x + lastL.w} ${lastL.y + lastL.h / 2} L ${midX} ${lastL.y + lastL.h / 2} L ${midX} ${firstR.y + firstR.h / 2} L ${firstR.x - 2} ${firstR.y + firstR.h / 2}`,
+          color: lTone.c, dashed: true
+        });
+      }
+
+      curY += wingH + 14;
+
+      if (Array.isArray(wg.bottom) && wg.bottom.length) {
+        const bh = 86, n = wg.bottom.length, cw = (fullW - 10 * (n - 1)) / n;
+        const bTone = getTone(wg.bottomTone || 'emerald');
+        wg.bottom.map(String).forEach((id, i) => {
+          boxes.set(id, { x: padX + i * (cw + 10), y: curY, w: cw, h: bh, tone: bTone, zoneLabel: wg.bottomLabel || '底层中控', doorSide: 'top' });
+        });
+        curY += bh + 14;
+      }
+      H = curY + 12;
+
+    } else if (layout === 'hub' && SPEC.hub) {
+      // v2 Courtyard Floorplan: Outer walled perimeter + paved cloister walkway + central rotunda hall + door swings!
+      const hb = SPEC.hub;
+      const sats = (hb.satellites || []).map(String);
+      const padX = 24, fullW = W - padX * 2;
+      const topCount = Math.ceil(sats.length / 2);
+      const botCount = sats.length - topCount;
+
+      const northY = roofBottom + 16, satH = 108;
+      const yardY = northY + satH + 12;
+      const yardH = 166;
+      const centerW = 296, centerH = 112;
+      const centerX = (W - centerW) / 2;
+      const centerY = yardY + (yardH - centerH) / 2;
+      const southY = yardY + yardH + 12;
+      const cTone = getTone(hb.centerTone || 'rose');
+
+      // Courtyard cloister walkway background (the architectural soul of hub v2!)
+      archLayers.push({
+        type: 'courtyard',
+        x: padX, y: yardY, w: fullW, h: yardH,
+        cx: centerX, cy: centerY, cw: centerW, ch: centerH,
+        tone: cTone,
+        westLabel: hb.westHallLabel || '西回廊',
+        eastLabel: hb.eastHallLabel || '东回廊'
+      });
+
+      boxes.set(String(hb.center), {
+        x: centerX, y: centerY, w: centerW, h: centerH,
+        tone: cTone, zoneLabel: hb.centerLabel || '中庭沙盘厅', isCenter: true
+      });
+
+      const placeWing = (ids, y, defaultTone, doorSide) => {
+        const n = Math.max(1, ids.length), gap = 10, cw = (fullW - gap * (n - 1)) / n;
+        ids.forEach((id, i) => {
+          const r = ROOM_MAP.get(id);
+          const tone = getTone((r && r.tone) || defaultTone);
+          const rx = padX + i * (cw + gap);
+          boxes.set(id, { x: rx, y, w: cw, h: satH, tone, zoneLabel: (r && r.zone) || '回廊厢房', doorSide });
+          // Only draw subtle walkway threshold arrows if user didn't supply explicit custom links
+          if (!Array.isArray(SPEC.links) || SPEC.links.length === 0) {
+            const sx = rx + cw / 2;
+            const sy = doorSide === 'bottom' ? y + satH : y;
+            const tx = centerX + (centerW / (n + 1)) * (i + 1);
+            const ty = doorSide === 'bottom' ? centerY - 2 : centerY + centerH + 2;
+            connectors.push({ path: `M ${sx} ${sy} L ${sx} ${(sy + ty) / 2} L ${tx} ${(sy + ty) / 2} L ${tx} ${ty}`, color: tone.c, dashed: true });
+          }
+        });
+      };
+
+      placeWing(sats.slice(0, topCount), northY, 'blue', 'bottom');
+      if (botCount > 0) placeWing(sats.slice(topCount), southY, 'emerald', 'top');
+      H = (botCount > 0 ? southY + satH : yardY + yardH) + 24;
+
+    } else {
+      // 'pipeline': Factory Floor with continuous dual-rail conveyor track
+      const padX = 24, fullW = W - padX * 2, gapX = 18, gapY = 40, cols = 3;
+      const stages = ((SPEC.pipeline && SPEC.pipeline.order) || ROOMS.map(r => r.id)).map(String);
+      const cellW = (fullW - gapX * (cols - 1)) / cols;
+      const cellH = 108;
+      let curY = roofBottom + 18;
+      const paletteCycle = ['amber', 'blue', 'cyan', 'rose', 'violet', 'emerald'];
+
+      const trackPts = [];
+      stages.forEach((id, idx) => {
+        const row = Math.floor(idx / cols);
+        const colInRow = idx % cols;
+        const reversed = row % 2 === 1;
+        const col = reversed ? (cols - 1 - colInRow) : colInRow;
+        const rx = padX + col * (cellW + gapX);
+        const ry = curY + row * (cellH + gapY);
+        const r = ROOM_MAP.get(id);
+        const tone = getTone((r && r.tone) || paletteCycle[idx % paletteCycle.length]);
+        const isLast = idx === stages.length - 1;
+        const isRowTurn = colInRow === cols - 1 && !isLast;
+        const doorSide = isLast ? null : isRowTurn ? 'bottom' : (reversed ? 'left' : 'right');
+        boxes.set(id, { x: rx, y: ry, w: cellW, h: cellH, tone, zoneLabel: `工位 ${idx + 1}`, doorSide });
+        trackPts.push({ x: rx + cellW / 2, y: ry + cellH / 2 });
+
+        if (idx > 0) {
+          const prevBox = boxes.get(stages[idx - 1]);
+          const prevRow = Math.floor((idx - 1) / cols);
+          if (row === prevRow) {
+            const yMid = ry + cellH / 2;
+            const x1 = reversed ? prevBox.x : prevBox.x + prevBox.w;
+            const x2 = reversed ? rx + cellW + 2 : rx - 2;
+            connectors.push({ path: `M ${x1} ${yMid} L ${x2} ${yMid}`, color: tone.c, dashed: false });
+          } else {
+            const xMid = rx + cellW / 2;
+            connectors.push({ path: `M ${xMid} ${prevBox.y + prevBox.h} L ${xMid} ${ry - 2}`, color: tone.c, dashed: false });
+          }
+        }
+      });
+      if (trackPts.length > 1) archLayers.push({ type: 'track', points: trackPts });
+      const totalRows = Math.ceil(stages.length / cols);
+      H = curY + totalRows * cellH + (totalRows - 1) * gapY + 22;
+    }
+
+    // Fallback placement for any unplaced room
+    ROOMS.forEach((r, idx) => {
+      if (!boxes.has(r.id)) {
+        boxes.set(r.id, { x: 24, y: H + idx * 82, w: W - 48, h: 72, tone: getTone(r.tone), zoneLabel: r.zone || '' });
+        H += 84;
+      }
+    });
+
+    return { W, H, boxes, archLayers, connectors };
+  }
+
+  const GEOM = computeGeometry();
+
+  function measureTextPx(str, fontSize) {
+    let w = 0;
+    for (const ch of String(str || '')) {
+      w += /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/.test(ch) ? fontSize * 1.02 : fontSize * 0.58;
+    }
+    return w;
+  }
+
+  // Compute smart orthogonal route & label position cleanly inside corridors (never overlapping room text)
+  function routeLink(link, laneOffsetY = 0) {
+    const fromId = String(link.from);
+    const toId = String(link.to);
+    const a = GEOM.boxes.get(fromId);
+    const b = GEOM.boxes.get(toId);
+    if (!a || !b) return null;
+    const acx = a.x + a.w / 2, acy = a.y + a.h / 2;
+    const bcx = b.x + b.w / 2, bcy = b.y + b.h / 2;
+    const dx = bcx - acx, dy = bcy - acy;
+
+    let x1, y1, x2, y2, path, lx, ly;
+
+    if (Math.abs(dy) < 28) {
+      // Same horizontal row: step out into adjacent corridor so the pill never overlaps room text
+      const goDown = acy < GEOM.H / 2;
+      const sideOff = Math.min(28, a.w * 0.25);
+      x1 = dx > 0 ? a.x + a.w - sideOff : a.x + sideOff;
+      x2 = dx > 0 ? b.x + sideOff : b.x + b.w - sideOff;
+      y1 = goDown ? a.y + a.h : a.y;
+      y2 = goDown ? b.y + b.h : b.y;
+      const bendY = (goDown ? y1 + 19 : y1 - 19) + laneOffsetY;
+      path = `M ${x1} ${y1} L ${x1} ${bendY} L ${x2} ${bendY} L ${x2} ${y2 + (goDown ? 2 : -2)}`;
+      lx = (x1 + x2) / 2;
+      ly = bendY;
+    } else {
+      const goingDown = dy > 0;
+      x1 = acx;
+      y1 = goingDown ? a.y + a.h : a.y;
+      x2 = bcx;
+      y2 = goingDown ? b.y - 2 : b.y + b.h + 2;
+
+      const centerId = SPEC.layout === 'hub' && SPEC.hub ? String(SPEC.hub.center) : '';
+      const centerBox = centerId ? GEOM.boxes.get(centerId) : null;
+      const crossesCenter = centerBox && fromId !== centerId && toId !== centerId &&
+        Math.min(y1, y2) < centerBox.y && Math.max(y1, y2) > centerBox.y + centerBox.h;
+
+      if (crossesCenter) {
+        const useLeft = (acx + bcx) / 2 < GEOM.W / 2;
+        const laneX = useLeft ? Math.round((24 + centerBox.x) / 2) + 8 : Math.round((centerBox.x + centerBox.w + GEOM.W - 24) / 2) - 8;
+        const yOff1 = goingDown ? y1 + 16 : y1 - 16;
+        const yOff2 = goingDown ? y2 - 16 : y2 + 16;
+        path = `M ${x1} ${y1} L ${x1} ${yOff1} L ${laneX} ${yOff1} L ${laneX} ${yOff2} L ${x2} ${yOff2} L ${x2} ${y2}`;
+        lx = laneX;
+        ly = (yOff1 + yOff2) / 2 + laneOffsetY;
+      } else {
+        const midY = (y1 + y2) / 2 + laneOffsetY;
+        const targetX = b.isCenter ? Math.max(b.x + 36, Math.min(b.x + b.w - 36, x1 * 0.45 + x2 * 0.55)) : x2;
+        const startX = a.isCenter ? Math.max(a.x + 36, Math.min(a.x + a.w - 36, x2 * 0.45 + x1 * 0.55)) : x1;
+        path = `M ${startX} ${y1} L ${startX} ${midY} L ${targetX} ${midY} L ${targetX} ${y2}`;
+        lx = (startX + targetX) / 2;
+        ly = midY;
+      }
+    }
+    return { path, lx, ly };
+  }
+
+  // Deterministic 2D bounding-box collision avoidance for link label pills
+  function placePillNonOverlapping(cx, cy, w, h, placedPills, roomBoxes) {
+    const padX = 5, padY = 4;
+    const clampX = (x) => Math.max(18, Math.min(GEOM.W - 18 - w, x));
+    const clampY = (y) => Math.max(44, Math.min(GEOM.H - 16 - h, y));
+    const overlaps = (r1, r2, px, py) =>
+      !(r1.x + r1.w + px <= r2.x || r2.x + r2.w + px <= r1.x || r1.y + r1.h + py <= r2.y || r2.y + r2.h + py <= r1.y);
+
+    // Search outward from preferred (cx, cy): prefer horizontal shift inside same corridor, then vertical tiers
+    const xShifts = [0, -28, 28, -56, 56, -88, 88, -120, 120];
+    const yShifts = [0, -14, 14, -24, 24, -36, 36];
+
+    let best = null;
+    let bestScore = Infinity;
+
+    for (const dy of yShifts) {
+      for (const dx of xShifts) {
+        const cand = { x: clampX(cx - w / 2 + dx), y: clampY(cy - h / 2 + dy), w, h };
+        let hitPill = false;
+        for (const p of placedPills) {
+          if (overlaps(cand, p, padX, padY)) { hitPill = true; break; }
+        }
+        if (hitPill) continue;
+
+        let roomPenalty = 0;
+        for (const rb of roomBoxes) {
+          // Allow slight edge touch (4px), heavily penalize covering room interior
+          if (overlaps(cand, { x: rb.x + 4, y: rb.y + 4, w: rb.w - 8, h: rb.h - 8 }, 0, 0)) {
+            roomPenalty += 1000;
+          }
+        }
+        const distScore = Math.abs(dx) + Math.abs(dy) * 2.2 + roomPenalty;
+        if (distScore < bestScore) {
+          bestScore = distScore;
+          best = cand;
+          if (distScore === 0) break;
+        }
+      }
+      if (bestScore === 0) break;
+    }
+
+    const chosen = best || { x: clampX(cx - w / 2), y: clampY(cy - h / 2), w, h };
+    placedPills.push(chosen);
+    return chosen;
+  }
+
+  function initStaticUI() {
+    document.title = SPEC.title || '空间记忆宫殿';
+    const titleEl = document.getElementById('palace-title');
+    titleEl.innerHTML = `${escapeHtml(SPEC.icon || '🏛️')} ${escapeHtml(SPEC.title || '空间记忆宫殿')}` +
+      (SPEC.storyBadge ? `<span class="mp-story-pill">${escapeHtml(SPEC.storyBadge)}</span>` : '');
+    document.getElementById('palace-subtitle').textContent = SPEC.subtitle || '';
+    document.getElementById('btn-journey').textContent = `📖 ${SPEC.journeyLabel || '故事动线'} (${ROOMS.length}站)`;
+
+    if (SPEC.cheatStrip && Array.isArray(SPEC.cheatStrip.items) && SPEC.cheatStrip.items.length) {
+      const strip = document.getElementById('cheat-strip');
+      strip.style.display = 'block';
+      const cols = Math.min(4, Math.max(2, SPEC.cheatStrip.items.length));
+      strip.innerHTML = `
+        <div class="mp-label" style="margin:0;">${escapeHtml(SPEC.cheatStrip.title || '🧭 高频防混速查')}</div>
+        <div class="mp-cheat-grid" style="grid-template-columns:repeat(${cols},minmax(0,1fr));">
+          ${SPEC.cheatStrip.items.map(item => {
+            const t = getTone(item.tone);
+            return `
+              <div class="mp-cheat-card">
+                <div class="mp-cheat-head">
+                  <span style="color:${t.c};">${escapeHtml(item.title)}</span>
+                  ${item.tag ? `<span class="mp-cheat-tag" style="background:${t.bg};color:${t.c};">${escapeHtml(item.tag)}</span>` : ''}
+                </div>
+                <div>${formatInline(item.body)}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+  }
+
+  // Draw miniature architectural door swing (90-degree door opening mark)
+  function appendDoorSwing(parent, b, color) {
+    const r = 10;
+    let d = '';
+    if (b.doorSide === 'bottom') {
+      const x = b.x + b.w / 2 - r / 2, y = b.y + b.h;
+      parent.appendChild(svgEl('line', { x1: x, y1: y, x2: x + r, y2: y, stroke: 'var(--card, #ffffff)', 'stroke-width': '3.5' }));
+      d = `M ${x} ${y} L ${x} ${y + r} A ${r} ${r} 0 0,0 ${x + r} ${y}`;
+    } else if (b.doorSide === 'top') {
+      const x = b.x + b.w / 2 - r / 2, y = b.y;
+      parent.appendChild(svgEl('line', { x1: x, y1: y, x2: x + r, y2: y, stroke: 'var(--card, #ffffff)', 'stroke-width': '3.5' }));
+      d = `M ${x} ${y} L ${x} ${y - r} A ${r} ${r} 0 0,1 ${x + r} ${y}`;
+    } else if (b.doorSide === 'right') {
+      const x = b.x + b.w, y = b.y + b.h / 2 - r / 2;
+      parent.appendChild(svgEl('line', { x1: x, y1: y, x2: x, y2: y + r, stroke: 'var(--card, #ffffff)', 'stroke-width': '3.5' }));
+      d = `M ${x} ${y} L ${x + r} ${y} A ${r} ${r} 0 0,1 ${x} ${y + r}`;
+    } else if (b.doorSide === 'left') {
+      const x = b.x, y = b.y + b.h / 2 - r / 2;
+      parent.appendChild(svgEl('line', { x1: x, y1: y, x2: x, y2: y + r, stroke: 'var(--card, #ffffff)', 'stroke-width': '3.5' }));
+      d = `M ${x} ${y} L ${x - r} ${y} A ${r} ${r} 0 0,0 ${x} ${y + r}`;
+    }
+    if (d) {
+      parent.appendChild(svgEl('path', { d, fill: 'none', stroke: color, 'stroke-width': '1.2', opacity: '0.78' }));
+    }
+  }
+
+  function renderPalace() {
+    const svg = document.getElementById('palace-svg');
+    svg.setAttribute('viewBox', `0 0 ${GEOM.W} ${GEOM.H}`);
+    svg.setAttribute('aria-label', SPEC.title || '空间记忆宫殿');
+    svg.innerHTML = '';
+
+    // Defs: blueprint grid, highlight diagonal hatch, foundation hatch, arrow markers
+    const defs = svgEl('defs');
+    defs.innerHTML = `
+      <pattern id="bp-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+        <path d="M 20 0 L 0 0 0 20" fill="none" stroke="currentColor" stroke-width="0.5" opacity="0.065"/>
+      </pattern>
+      <pattern id="bp-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <line x1="0" y1="0" x2="0" y2="8" stroke="#e11d48" stroke-width="1.3" opacity="0.16"/>
+      </pattern>
+      <pattern id="bp-found" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <line x1="0" y1="0" x2="0" y2="10" stroke="currentColor" stroke-width="1" opacity="0.14"/>
+      </pattern>
+    `;
+    Object.entries(TONES).forEach(([name, t]) => {
+      const m = svgEl('marker', { id: `arr-${name}`, viewBox: '0 0 10 10', refX: '8', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' });
+      m.appendChild(svgEl('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: t.c }));
+      defs.appendChild(m);
+    });
+    const mDef = svgEl('marker', { id: 'arr-default', viewBox: '0 0 10 10', refX: '8', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' });
+    mDef.appendChild(svgEl('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: '#71717a' }));
+    defs.appendChild(mDef);
+    svg.appendChild(defs);
+
+    const roofTone = getTone(SPEC.roofTone || 'amber');
+
+    // Architectural outer envelope + blueprint paper fill
+    svg.appendChild(svgEl('rect', {
+      x: 12, y: 40, width: GEOM.W - 24, height: GEOM.H - 52, rx: 6,
+      fill: 'url(#bp-grid)', stroke: 'var(--border, #a1a1aa)', 'stroke-width': '2.2'
+    }));
+    svg.appendChild(svgEl('rect', {
+      x: 16, y: 44, width: GEOM.W - 32, height: GEOM.H - 60, rx: 4,
+      fill: 'none', stroke: 'var(--border, #d4d4d8)', 'stroke-width': '0.9'
+    }));
+    // Ground foundation hatch bar at bottom
+    svg.appendChild(svgEl('rect', {
+      x: 8, y: GEOM.H - 12, width: GEOM.W - 16, height: 9, rx: 2,
+      fill: 'url(#bp-found)', stroke: 'var(--border, #a1a1aa)', 'stroke-width': '1'
+    }));
+
+    // Architectural pitched roof with eaves
+    svg.appendChild(svgEl('path', {
+      d: `M 8 40 L ${GEOM.W / 2} 7 L ${GEOM.W - 8} 40 Z`,
+      fill: roofTone.bg, stroke: roofTone.bd, 'stroke-width': '1.8'
+    }));
+    svg.appendChild(svgEl('line', { x1: 6, y1: 40, x2: GEOM.W - 6, y2: 40, stroke: roofTone.c, 'stroke-width': '2.2' }));
+    svg.appendChild(svgEl('text', {
+      x: GEOM.W / 2, y: 32, 'text-anchor': 'middle', 'font-size': '11.8', 'font-weight': '700', fill: 'currentColor'
+    }, clipText(SPEC.roofLabel || `▲ ${SPEC.title} ▲`, 470, 11.8)));
+
+    // Render architectural structural layers (courtyard pavement, slabs, stairwells, conveyor tracks)
+    GEOM.archLayers.forEach(d => {
+      if (d.type === 'courtyard') {
+        // Paved cloister floor
+        svg.appendChild(svgEl('rect', {
+          x: d.x, y: d.y, width: d.w, height: d.h, rx: 8,
+          fill: 'var(--muted, #f4f4f5)', 'fill-opacity': '0.55',
+          stroke: 'var(--border, #d4d4d8)', 'stroke-width': '1.2', 'stroke-dasharray': '6 4'
+        }));
+        // Subtle architectural corner pillars around central rotunda
+        const pts = [[d.cx - 10, d.cy - 10], [d.cx + d.cw + 10, d.cy - 10], [d.cx - 10, d.cy + d.ch + 10], [d.cx + d.cw + 10, d.cy + d.ch + 10]];
+        pts.forEach(([px, py]) => {
+          svg.appendChild(svgEl('rect', { x: px - 3.5, y: py - 3.5, width: 7, height: 7, rx: 1, fill: d.tone.bd }));
+        });
+        // West & East cloister floor inscriptions
+        svg.appendChild(svgEl('text', {
+          x: d.x + 24, y: d.y + d.h / 2 + 4, 'font-size': '10', 'font-weight': '700', fill: '#71717a', opacity: '0.75',
+          'writing-mode': 'tb'
+        }, d.westLabel));
+        svg.appendChild(svgEl('text', {
+          x: d.x + d.w - 24, y: d.y + d.h / 2 + 4, 'font-size': '10', 'font-weight': '700', fill: '#71717a', opacity: '0.75',
+          'writing-mode': 'tb'
+        }, d.eastLabel));
+      } else if (d.type === 'rail') {
+        svg.appendChild(svgEl('rect', { x: d.x, y: d.y, width: d.w, height: d.h, rx: 5, fill: d.tone.bg, stroke: d.tone.bd, 'stroke-width': '1.4' }));
+        const midY = d.y + d.h / 2;
+        svg.appendChild(svgEl('text', { x: d.x + d.w / 2, y: midY - 8, 'text-anchor': 'middle', 'font-size': '12.5', 'font-weight': '800', fill: d.tone.c }, d.badge));
+        svg.appendChild(svgEl('text', { x: d.x + d.w / 2, y: midY + 9, 'text-anchor': 'middle', 'font-size': '10.5', 'font-weight': '700', fill: 'currentColor' }, clipText(d.title, d.w - 6, 10.5)));
+        if (d.subtitle) {
+          svg.appendChild(svgEl('text', { x: d.x + d.w / 2, y: midY + 23, 'text-anchor': 'middle', 'font-size': '9', fill: '#71717a' }, clipText(d.subtitle, d.w - 6, 9)));
+        }
+      } else if (d.type === 'slab') {
+        svg.appendChild(svgEl('rect', { x: d.x, y: d.y - 2, width: d.w, height: 4, fill: 'var(--border, #d4d4d8)', opacity: '0.65' }));
+        if (d.label && d.tone) {
+          const pillW = Math.min(d.w - 40, Math.max(130, d.label.length * 10.5 + 24));
+          const px = d.x + (d.w - pillW) / 2;
+          svg.appendChild(svgEl('rect', { x: px, y: d.y - 9, width: pillW, height: 18, rx: 9, fill: 'var(--card, #ffffff)', stroke: d.tone.bd }));
+          svg.appendChild(svgEl('text', { x: d.x + d.w / 2, y: d.y + 3.5, 'text-anchor': 'middle', 'font-size': '9.5', 'font-weight': '700', fill: d.tone.c }, d.label));
+        }
+      } else if (d.type === 'stairwell') {
+        svg.appendChild(svgEl('rect', { x: d.x, y: d.y, width: d.w, height: d.h, rx: 4, fill: 'var(--muted, #f4f4f5)', 'fill-opacity': '0.6', stroke: 'var(--border, #d4d4d8)' }));
+        for (let sy = d.y + 12; sy < d.y + d.h - 10; sy += 12) {
+          svg.appendChild(svgEl('line', { x1: d.x + 5, y1: sy, x2: d.x + d.w - 5, y2: sy, stroke: 'currentColor', opacity: '0.16', 'stroke-width': '1.2' }));
+        }
+        svg.appendChild(svgEl('text', { x: d.x + d.w / 2, y: d.y + d.h / 2, 'text-anchor': 'middle', 'font-size': '9', fill: '#71717a', 'writing-mode': 'tb' }, '楼梯动线井'));
+      } else if (d.type === 'wingHeader') {
+        svg.appendChild(svgEl('rect', { x: d.x, y: d.y, width: d.w, height: d.h, rx: 5, fill: d.tone.bg, stroke: d.tone.bd }));
+        svg.appendChild(svgEl('text', { x: d.x + d.w / 2, y: d.y + 15.5, 'text-anchor': 'middle', 'font-size': '11', 'font-weight': '800', fill: d.tone.c }, clipText(d.label, d.w - 14, 11)));
+      } else if (d.type === 'corridorShaft') {
+        svg.appendChild(svgEl('rect', { x: d.x, y: d.y, width: d.w, height: d.h, rx: 4, fill: 'var(--muted, #f4f4f5)', 'fill-opacity': '0.65', stroke: 'var(--border, #d4d4d8)', 'stroke-dasharray': '3 3' }));
+      } else if (d.type === 'track') {
+        const pathD = d.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+        svg.appendChild(svgEl('path', { d: pathD, fill: 'none', stroke: 'var(--border, #d4d4d8)', 'stroke-width': '16', 'stroke-linejoin': 'round', opacity: '0.45' }));
+        svg.appendChild(svgEl('path', { d: pathD, fill: 'none', stroke: 'currentColor', 'stroke-width': '1.2', 'stroke-dasharray': '6 6', opacity: '0.25' }));
+      }
+    });
+
+    // Base structural connectors
+    GEOM.connectors.forEach(c => {
+      const toneName = Object.keys(TONES).find(k => TONES[k].c === c.color) || 'default';
+      svg.appendChild(svgEl('path', {
+        d: c.path, fill: 'none', stroke: c.color, 'stroke-width': '1.7',
+        'stroke-dasharray': c.dashed ? '4 3' : 'none',
+        'marker-end': `url(#arr-${toneName})`,
+        opacity: '0.82'
+      }));
+    });
+
+    // Rooms layer
+    ROOMS.forEach((r, idx) => {
+      const b = GEOM.boxes.get(r.id);
+      const tone = r.tone ? getTone(r.tone) : b.tone;
+      const isSelected = r.id === selectedId;
+      const isQuizHidden = mode === 'quiz' && !quizRevealed[r.id];
+      const status = quizScore[r.id];
+      const isFilteredOut = mode === 'quiz' && onlyBlurFilter && status !== 'blur';
+      const isDimmed = (mode === 'journey' && !isSelected) || isFilteredOut;
+
+      const g = svgEl('g', {
+        class: `room-group${isSelected ? ' selected' : ''}${isDimmed ? ' dimmed' : ''}`,
+        'data-id': r.id
+      });
+      g.addEventListener('click', () => { selectedId = r.id; renderAll(); });
+
+      // Room floor surface (opaque card base + tinted architectural wash)
+      const rad = b.isCenter ? 14 : 6;
+      g.appendChild(svgEl('rect', {
+        x: b.x, y: b.y, width: b.w, height: b.h, rx: rad,
+        fill: 'var(--card, #ffffff)'
+      }));
+      if (r.highlight) {
+        g.appendChild(svgEl('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: rad, fill: 'url(#bp-hatch)' }));
+      }
+      g.appendChild(svgEl('rect', {
+        class: 'room-wall',
+        x: b.x, y: b.y, width: b.w, height: b.h, rx: rad,
+        fill: tone.bg,
+        stroke: isSelected || r.highlight ? tone.c : tone.bd,
+        'stroke-width': isSelected ? '2.8' : r.highlight ? '2.2' : '1.5'
+      }));
+      if (b.isCenter || r.highlight) {
+        g.appendChild(svgEl('rect', {
+          x: b.x + 4, y: b.y + 4, width: b.w - 8, height: b.h - 8, rx: Math.max(3, rad - 3),
+          fill: 'none', stroke: tone.bd, 'stroke-width': '0.9', 'stroke-dasharray': '3 3', opacity: '0.75'
+        }));
+      }
+
+      // Miniature physical prop drawing (stays visible in Quiz mode as a spatial landmark!)
+      if (r.scene && SCENES[r.scene]) {
+        const scScale = b.h >= 100 ? 0.96 : 0.78;
+        const scW = 64 * scScale, scH = 48 * scScale;
+        const scX = b.x + b.w - scW - 7;
+        const scY = b.y + b.h - scH - 5;
+        const scG = svgEl('g', {
+          class: 'room-scene',
+          transform: `translate(${scX.toFixed(1)},${scY.toFixed(1)}) scale(${scScale})`,
+          opacity: '0.26'
+        });
+        scG.innerHTML = SCENES[r.scene](tone.c);
+        g.appendChild(scG);
+      }
+
+      // Architectural door opening swing facing corridor/courtyard
+      if (b.doorSide) appendDoorSwing(g, b, tone.c);
+
+      if (mode === 'journey' && isSelected) {
+        g.appendChild(svgEl('rect', {
+          class: 'pulse-outline',
+          x: b.x - 2.5, y: b.y - 2.5, width: b.w + 5, height: b.h + 5, rx: rad + 2,
+          fill: 'none', stroke: tone.c
+        }));
+      }
+
+      // Room number plate
+      g.appendChild(svgEl('rect', { x: b.x + 9, y: b.y + 9, width: 22, height: 18, rx: 4, fill: tone.c }));
+      g.appendChild(svgEl('text', {
+        x: b.x + 20, y: b.y + 21.5, 'text-anchor': 'middle', 'font-size': '10.5', 'font-weight': '800', fill: '#ffffff'
+      }, String(idx + 1)));
+
+      // Physical locus name
+      const locusFont = b.w < 210 ? 11.2 : 12.2;
+      const locusAvail = b.w - 46 - (mode === 'quiz' && status ? 24 : 4);
+      g.appendChild(svgEl('text', {
+        x: b.x + 37, y: b.y + 22, 'font-size': locusFont, 'font-weight': '700', fill: 'currentColor'
+      }, clipText(`${r.icon || '📍'} ${r.locusName}`, locusAvail, locusFont)));
+
+      // Text safe width avoids overlapping bottom-right prop illustration when present
+      const textSafeW = r.scene ? Math.max(b.w - 78, b.w * 0.62) : (b.w - 20);
+      const y2 = b.y + (b.h >= 100 ? 50 : b.h >= 82 ? 45 : 43);
+      const y3 = b.y + (b.h >= 100 ? 72 : b.h >= 82 ? 66 : 60);
+
+      if (isQuizHidden) {
+        const mw = Math.min(textSafeW, 166);
+        g.appendChild(svgEl('rect', {
+          x: b.x + 10, y: y2 - 14, width: mw, height: 22, rx: 5,
+          fill: 'var(--muted, #e4e4e7)', stroke: tone.c, 'stroke-dasharray': '3 2', 'stroke-width': '1'
+        }));
+        g.appendChild(svgEl('text', {
+          x: b.x + 10 + mw / 2, y: y2 + 1, 'text-anchor': 'middle', 'font-size': '10.2', 'font-weight': '700', fill: tone.c
+        }, '🔒 凭场景道具盲答'));
+      } else {
+        const tFont = b.w < 210 ? 11.2 : 12;
+        g.appendChild(svgEl('text', {
+          x: b.x + 10, y: y2, 'font-size': tFont, 'font-weight': '800', fill: tone.c
+        }, clipText(r.svgTitle || r.techTitle, textSafeW, tFont)));
+
+        if (r.shortCue && b.h >= 70) {
+          g.appendChild(svgEl('text', {
+            x: b.x + 10, y: y3, 'font-size': '10.2', fill: '#71717a'
+          }, clipText(r.shortCue, textSafeW, 10.2)));
+        }
+
+        if (r.badge && b.h >= 94) {
+          const bw = Math.min(textSafeW, Math.max(82, r.badge.length * 10 + 16));
+          g.appendChild(svgEl('rect', { x: b.x + 10, y: b.y + b.h - 24, width: bw, height: 17, rx: 4, fill: tone.c }));
+          g.appendChild(svgEl('text', {
+            x: b.x + 10 + bw / 2, y: b.y + b.h - 12.5, 'text-anchor': 'middle', 'font-size': '9.5', 'font-weight': '700', fill: '#ffffff'
+          }, clipText(r.badge, bw - 8, 9.5)));
+        }
+      }
+
+      if (mode === 'quiz' && status) {
+        const isOk = status === 'ok';
+        g.appendChild(svgEl('circle', { cx: b.x + b.w - 15, cy: b.y + 17, r: 9, fill: isOk ? '#059669' : '#d97706' }));
+        g.appendChild(svgEl('text', {
+          x: b.x + b.w - 15, y: b.y + 20.5, 'text-anchor': 'middle', 'font-size': '10', 'font-weight': '800', fill: '#ffffff'
+        }, isOk ? '✓' : '?'));
+      }
+
+      svg.appendChild(g);
+    });
+
+    // Render custom labeled causal links with 2D pill collision avoidance & focus elevation
+    if (Array.isArray(SPEC.links) && SPEC.links.length) {
+      const linkLayer = svgEl('g', { class: 'links-layer' });
+      const pillLayer = svgEl('g', { class: 'link-pills-layer' });
+      const placedPills = [];
+      const allRoomBoxes = Array.from(GEOM.boxes.values());
+
+      // Compute deterministic non-overlapping pill coordinates in fixed spec order (zero jitter on click)
+      const bandCounts = new Map();
+      const computed = SPEC.links.map((lk) => {
+        const base = routeLink(lk, 0);
+        if (!base) return null;
+        const bandKey = Math.round(base.ly / 22);
+        const count = bandCounts.get(bandKey) || 0;
+        bandCounts.set(bandKey, count + 1);
+        const offsets = [0, -7, 7, -13, 13];
+        const routed = count === 0 ? base : routeLink(lk, offsets[count % offsets.length]);
+        let pos = null;
+        if (lk.label) {
+          const textW = Math.max(54, Math.ceil(measureTextPx(lk.label, 9.5)) + 16);
+          pos = placePillNonOverlapping(routed.lx, routed.ly, textW, 18, placedPills, allRoomBoxes);
+        }
+        const isRelated = String(lk.from) === selectedId || String(lk.to) === selectedId;
+        return { lk, routed, pos, isRelated };
+      }).filter(Boolean);
+
+      // Draw unrelated links first, selected-room links last for z-order clarity
+      computed.sort((u, v) => Number(u.isRelated) - Number(v.isRelated));
+
+      computed.forEach(({ lk, routed, pos, isRelated }) => {
+        const toneName = lk.tone && TONES[lk.tone] ? lk.tone : 'default';
+        const col = toneName !== 'default' ? TONES[toneName].c : '#71717a';
+        const bd = toneName !== 'default' ? TONES[toneName].bd : 'var(--border, #a1a1aa)';
+
+        linkLayer.appendChild(svgEl('path', {
+          d: routed.path, fill: 'none', stroke: col,
+          'stroke-width': isRelated ? '2.1' : '1.5',
+          'stroke-dasharray': lk.dashed === false ? 'none' : '4 3',
+          'marker-end': `url(#arr-${toneName})`,
+          opacity: isRelated ? '0.96' : '0.72'
+        }));
+
+        if (lk.label && pos) {
+          const pcx = pos.x + pos.w / 2, pcy = pos.y + pos.h / 2;
+          if (Math.hypot(pcx - routed.lx, pcy - routed.ly) > 14) {
+            linkLayer.appendChild(svgEl('line', {
+              x1: routed.lx, y1: routed.ly, x2: pcx, y2: pcy,
+              stroke: col, 'stroke-width': '1', 'stroke-dasharray': '2 2', opacity: '0.55'
+            }));
+          }
+
+          pillLayer.appendChild(svgEl('rect', {
+            x: pos.x, y: pos.y, width: pos.w, height: pos.h, rx: 9,
+            fill: 'var(--card, #ffffff)', stroke: isRelated ? col : bd,
+            'stroke-width': isRelated ? '1.5' : '1.1',
+            opacity: isRelated ? '1' : '0.95'
+          }));
+          pillLayer.appendChild(svgEl('text', {
+            x: pcx, y: pos.y + 12.5, 'text-anchor': 'middle',
+            'font-size': '9.5', 'font-weight': '700', fill: col
+          }, lk.label));
+        }
+      });
+      svg.appendChild(linkLayer);
+      svg.appendChild(pillLayer);
+    }
+  }
+
+  function renderPanel() {
+    const panel = document.getElementById('detail-panel');
+    const idx = Math.max(0, ROOMS.findIndex(x => x.id === selectedId));
+    const r = ROOMS[idx];
+    const b = GEOM.boxes.get(r.id);
+    const tone = r.tone ? getTone(r.tone) : b.tone;
+    const isHidden = mode === 'quiz' && !quizRevealed[r.id];
+
+    let html = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <span class="mp-zone-tag" style="background:${tone.bg};color:${tone.c};border:1px solid ${tone.bd};">
+          房间 #${idx + 1} · ${escapeHtml(r.zone || b.zoneLabel || '')}
+        </span>
+        <span style="font-size:11.5px;color:var(--mp-muted);">${escapeHtml(r.icon || '📍')} ${escapeHtml(r.locusName)}</span>
+      </div>
+    `;
+
+    if (isHidden) {
+      html += `
+        <h2 class="mp-room-h2">🔒 遮挡盲讲：${escapeHtml(r.icon || '')} ${escapeHtml(r.locusName)}</h2>
+        <div class="mp-story-box" style="border-left-color:${tone.c};">
+          <div class="mp-label">空间故事线索（结合房间道具线稿在脑中回忆）</div>
+          ${formatInline(r.story || r.metaphor || '')}
+        </div>
+        <div class="mp-quiz-box">
+          <div class="mp-quiz-q">🧠 请口述回答：${escapeHtml(r.quizPrompt || '复述这个房间的核心原理、关键参数与易错点。')}</div>
+          <div class="mp-actions">
+            <button class="mp-btn active" id="btn-reveal" type="button">👁️ 揭晓该房间答案</button>
+          </div>
+        </div>
+      `;
+    } else {
+      html += `
+        <h2 class="mp-room-h2">${escapeHtml(r.techTitle)}</h2>
+        <div class="mp-story-box" style="border-left-color:${tone.c};">
+          <div class="mp-label">${mode === 'journey' ? `📖 故事推进（第 ${idx + 1}/${ROOMS.length} 站）` : '📖 空间记忆画面（Locus 隐喻）'}</div>
+          ${formatInline(r.story || r.metaphor || '')}
+        </div>
+        <div>
+          <div class="mp-label">核心记忆锚点</div>
+          <ul class="mp-points">
+            ${(r.points || []).map(p => `<li>${formatInline(p)}</li>`).join('')}
+          </ul>
+        </div>
+        ${r.docRef ? `<div class="mp-chips"><span class="mp-chip" title="ADR-0007 关联文档路径">📄 关联笔记: ${escapeHtml(r.docRef)}</span></div>` : ''}
+        ${r.code ? `<pre class="mp-code">${escapeHtml(r.code)}</pre>` : ''}
+        ${(r.chips && r.chips.length) ? `<div class="mp-chips">${r.chips.map(c => `<span class="mp-chip">${escapeHtml(c)}</span>`).join('')}</div>` : ''}
+        ${r.callout ? `<div class="mp-callout"><strong>⚠️ ${escapeHtml(r.calloutLabel || '易错红线 / 追问防线')}：</strong>${formatInline(r.callout)}</div>` : ''}
+      `;
+
+      if (mode === 'quiz') {
+        const cur = quizScore[r.id];
+        html += `
+          <div class="mp-quiz-box" style="padding:10px 12px;">
+            <div style="font-size:12px;font-weight:700;color:var(--mp-muted);">自评本房间掌握度（自动持久化保存在本机）：</div>
+            <div class="mp-actions">
+              <button class="mp-btn mp-btn-ok" id="btn-ok" type="button">${cur === 'ok' ? '✓ 已掌握' : '✅ 秒记，点亮'}</button>
+              <button class="mp-btn mp-btn-blur" id="btn-blur" type="button">${cur === 'blur' ? '? 已标模糊' : '🔄 模糊，标橙二刷'}</button>
+              <button class="mp-btn" id="btn-next-q" type="button">下一间未掌握 →</button>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    if (mode === 'journey') {
+      html += `
+        <div class="mp-journey-nav">
+          <button class="mp-btn" id="btn-prev" type="button" ${idx === 0 ? 'disabled' : ''}>← 上一站</button>
+          <span style="font-size:12px;color:var(--mp-muted);font-weight:600;">第 ${idx + 1} / ${ROOMS.length} 站（支持 ← → 键）</span>
+          <button class="mp-btn active" id="btn-next" type="button">${idx === ROOMS.length - 1 ? '🔄 回到第 1 站' : '下一站 →'}</button>
+        </div>
+      `;
+    }
+
+    panel.innerHTML = html;
+
+    const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
+    bind('btn-reveal', () => { quizRevealed[r.id] = true; renderAll(); });
+    bind('btn-ok', () => { quizScore[r.id] = 'ok'; saveScore(); renderAll(); });
+    bind('btn-blur', () => { quizScore[r.id] = 'blur'; saveScore(); renderAll(); });
+    bind('btn-next-q', () => {
+      const pool = onlyBlurFilter ? ROOMS.filter(x => quizScore[x.id] === 'blur') : ROOMS.filter(x => quizScore[x.id] !== 'ok');
+      const next = pool.find(x => ROOMS.indexOf(x) > idx) || pool[0];
+      if (next) { selectedId = next.id; renderAll(); }
+    });
+    bind('btn-prev', () => { if (idx > 0) { selectedId = ROOMS[idx - 1].id; renderAll(); } });
+    bind('btn-next', () => { selectedId = ROOMS[(idx + 1) % ROOMS.length].id; renderAll(); });
+  }
+
+  function renderHeader() {
+    document.getElementById('btn-explore').className = 'mp-btn' + (mode === 'explore' ? ' active' : '');
+    document.getElementById('btn-journey').className = 'mp-btn' + (mode === 'journey' ? ' active' : '');
+    document.getElementById('btn-quiz').className = 'mp-btn' + (mode === 'quiz' ? ' quiz-active' : '');
+
+    const hint = document.getElementById('palace-hint');
+    const qCtrls = document.getElementById('quiz-controls');
+    const qProg = document.getElementById('quiz-progress');
+    const btnOnlyBlur = document.getElementById('btn-only-blur');
+
+    if (mode === 'explore') {
+      hint.textContent = SPEC.spatialMnemonic || '空间位置永久固定：点击任意房间查看建筑场景隐喻与核心考点';
+      qCtrls.style.display = 'none';
+    } else if (mode === 'journey') {
+      hint.textContent = SPEC.journeyHint || '按故事动线推门走完所有房间，把散点串成因果链';
+      qCtrls.style.display = 'none';
+    } else {
+      const okCount = ROOMS.filter(r => quizScore[r.id] === 'ok').length;
+      const blurCount = ROOMS.filter(r => quizScore[r.id] === 'blur').length;
+      hint.textContent = '遮挡盲讲：保留房间道具线稿与位置，先口述再翻牌！';
+      qCtrls.style.display = 'inline-flex';
+      qProg.textContent = `已秒记 ${okCount}/${ROOMS.length}` + (blurCount ? ` · 模糊 ${blurCount}` : '');
+      btnOnlyBlur.style.display = blurCount > 0 ? 'inline-flex' : 'none';
+      btnOnlyBlur.className = 'mp-btn sm' + (onlyBlurFilter ? ' active' : '');
+    }
+  }
+
+  function renderAll() {
+    renderHeader();
+    renderPalace();
+    renderPanel();
+  }
+
+  document.getElementById('btn-explore').addEventListener('click', () => { mode = 'explore'; onlyBlurFilter = false; renderAll(); });
+  document.getElementById('btn-journey').addEventListener('click', () => { mode = 'journey'; onlyBlurFilter = false; selectedId = ROOMS[0].id; renderAll(); });
+  document.getElementById('btn-quiz').addEventListener('click', () => { mode = 'quiz'; quizRevealed = {}; onlyBlurFilter = false; selectedId = ROOMS[0].id; renderAll(); });
+  document.getElementById('btn-only-blur').addEventListener('click', () => {
+    onlyBlurFilter = !onlyBlurFilter;
+    if (onlyBlurFilter) {
+      const firstBlur = ROOMS.find(r => quizScore[r.id] === 'blur');
+      if (firstBlur) { selectedId = firstBlur.id; quizRevealed[firstBlur.id] = false; }
+    }
+    renderAll();
+  });
+  document.getElementById('btn-reset-quiz').addEventListener('click', () => {
+    quizScore = {};
+    quizRevealed = {};
+    onlyBlurFilter = false;
+    saveScore();
+    renderAll();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    const idx = Math.max(0, ROOMS.findIndex(x => x.id === selectedId));
+    if (e.key === 'ArrowRight') { selectedId = ROOMS[(idx + 1) % ROOMS.length].id; renderAll(); }
+    if (e.key === 'ArrowLeft')  { selectedId = ROOMS[(idx - 1 + ROOMS.length) % ROOMS.length].id; renderAll(); }
+  });
+
+  initStaticUI();
+  renderAll();
+})();
+</script>
+</body>
+</html>

@@ -6,7 +6,13 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import { Link2Off } from 'lucide-react';
 import { rehypePlugins, remarkPlugins } from '@/lib/markdown-plugins';
 import { MermaidDiagram } from './MermaidDiagram';
+import {
+  PalaceEntryCard,
+  PalaceEntryContext,
+  type PalaceEntryConfig,
+} from './palace/PalaceEntryCard';
 import { markdownImageSrc } from '@/lib/kb/markdown-asset';
+import { isPalaceFenceLanguage } from '../../cli/src/lib/palace/schema.js';
 import { resolveClientRelativeDocId } from '@/lib/kb/markdown-link';
 import { docHref } from '@/lib/kb/ui-meta';
 import {
@@ -57,9 +63,10 @@ function MermaidFenceCode({
   className?: string;
   children?: ReactNode;
 }) {
-  const lightbox = useReadingLightbox();
-  const match = /language-(\w+)/.exec(className || '');
-  if (match?.[1]?.toLowerCase() === 'mermaid') {
+const lightbox = useReadingLightbox();
+  const match = /language-([\w-]+)/.exec(className || '');
+  const language = match?.[1]?.toLowerCase();
+  if (language === 'mermaid') {
     return (
       <MermaidDiagram
         code={String(children).replace(/\n$/, '')}
@@ -70,6 +77,9 @@ function MermaidFenceCode({
         }
       />
     );
+  }
+  if (language && isPalaceFenceLanguage(language)) {
+    return <PalaceEntryCard raw={String(children)} />;
   }
   return <code className={className}>{children}</code>;
 }
@@ -291,9 +301,11 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   onNavigateDoc,
   onCaptureSection,
   weakAnchorIds,
+  palaceEntry,
   enableReadingLightbox = false,
 }: {
   markdown: string;
+  palaceEntry?: PalaceEntryConfig;
 } & MarkdownComponentOptions) {
   const body = (
     <ReactMarkdown
@@ -312,8 +324,16 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
     </ReactMarkdown>
   );
 
+  const content = palaceEntry ? (
+    <PalaceEntryContext.Provider value={palaceEntry}>
+      {body}
+    </PalaceEntryContext.Provider>
+  ) : (
+    body
+  );
+
   if (!enableReadingLightbox) {
-    return <div className="md-prose">{body}</div>;
+    return <div className="md-prose">{content}</div>;
   }
 
   return (
@@ -322,7 +342,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
       existingDocIds={existingDocIds}
       onNavigateDoc={onNavigateDoc}
     >
-      <div className="md-prose">{body}</div>
+      <div className="md-prose">{content}</div>
     </ReadingLightboxProvider>
   );
 });

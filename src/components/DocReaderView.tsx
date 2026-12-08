@@ -38,6 +38,7 @@ import { useDocOutline } from './doc/useDocOutline';
 import { resolveDocDetailPhase } from '@/lib/kb/doc-detail-phase';
 import { useReadingProgress } from './doc/useReadingProgress';
 import { normalizeStudyMode, parseStudyMode } from '@/lib/kb/study-mode';
+import { parsePalaceView } from '@/lib/kb/palace';
 import {
   buildRouteHref,
   buildRouteView,
@@ -76,7 +77,7 @@ import {
   loadDocFullscreen,
   persistDocFullscreen,
 } from '@/lib/kb/doc-fullscreen';
-import { reconcileWeakSpots } from '@/lib/kb/weak-spots';
+import { reconcilePalaceWeakSpots, reconcileWeakSpots } from '@/lib/kb/weak-spots';
 import {
   buildLocalOpenUri,
   docHref,
@@ -88,6 +89,7 @@ import type {
   DocStatus,
   FsrsRatingKey,
   LocalOpenMode,
+  PalaceView,
   StudyMode,
   WeakSpotMarkInput,
 } from '@/lib/kb/types';
@@ -260,6 +262,7 @@ export function DocReaderView({ docId }: { docId: string }) {
   const searchParams = useSearchParams();
 
   const urlMode: StudyMode = parseStudyMode(searchParams.get('mode'));
+  const urlPalaceView: PalaceView = parsePalaceView(searchParams.get('view'));
   const initialPanel: RightPanel =
     searchParams.get('panel') === 'ai' ? 'ai' : 'context';
 
@@ -430,6 +433,31 @@ export function DocReaderView({ docId }: { docId: string }) {
     [activeRoute, mapRoute, router]
   );
 
+  const handleOpenPalace = useCallback(
+    (palaceId: string, view: PalaceView) => {
+      setPalaceInitialId(palaceId);
+      setPalaceView(view);
+      setStudyMode('palace');
+      // 深链与路线/计划引导共存：只改写 mode/view，保留其它查询参数。
+      const params = new URLSearchParams(window.location.search);
+      params.set('mode', 'palace');
+      params.set('view', view);
+      router.replace(`${window.location.pathname}?${params.toString()}`);
+    },
+    [router]
+  );
+
+  const handlePalaceViewChange = useCallback(
+    (view: PalaceView) => {
+      setPalaceView(view);
+      const params = new URLSearchParams(window.location.search);
+      params.set('mode', 'palace');
+      params.set('view', view);
+      router.replace(`${window.location.pathname}?${params.toString()}`);
+    },
+    [router]
+  );
+
   useEffect(() => {
     if (!activeRoute) return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -459,6 +487,8 @@ export function DocReaderView({ docId }: { docId: string }) {
   }, [activeRoute, goPrevRouteDoc, goNextRouteDoc]);
 
   const [studyMode, setStudyMode] = useState<StudyMode>(urlMode);
+  const [palaceView, setPalaceView] = useState<PalaceView>(urlPalaceView);
+  const [palaceInitialId, setPalaceInitialId] = useState<string | null>(null);
   const [rightPanel, setRightPanel] = useState<RightPanel>(initialPanel);
   const [copiedUri, setCopiedUri] = useState(false);
   const [ratingBusy, setRatingBusy] = useState(false);
@@ -698,6 +728,10 @@ export function DocReaderView({ docId }: { docId: string }) {
   useEffect(() => {
     setStudyMode(urlMode);
   }, [urlMode]);
+
+  useEffect(() => {
+    setPalaceView(urlPalaceView);
+  }, [urlPalaceView]);
 
   useEffect(() => {
     if (!data) return;
@@ -1086,11 +1120,14 @@ export function DocReaderView({ docId }: { docId: string }) {
     }
   };
 
-  const activeWeakSpotCount = reconcileWeakSpots(
-    doc.headingGroups,
-    doc.mermaidBlocks,
-    reviewRecord?.weakSpots
-  ).matched.length;
+  const activeWeakSpotCount =
+    reconcileWeakSpots(
+      doc.headingGroups,
+      doc.mermaidBlocks,
+      reviewRecord?.weakSpots
+    ).matched.length +
+    reconcilePalaceWeakSpots(doc.palaceBlocks, reviewRecord?.weakSpots).matched
+      .length;
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -1455,6 +1492,12 @@ export function DocReaderView({ docId }: { docId: string }) {
               onMarkWeakSpot={(input) => void handleMarkWeakSpot(input)}
               onResolveWeakSpot={(key) => void handleResolveWeakSpot(key)}
               onCleanupWeakSpots={(keys) => void handleCleanupWeakSpots(keys)}
+              onOpenPalace={handleOpenPalace}
+              palaceInitialId={palaceInitialId}
+              palaceView={palaceView}
+              onPalaceViewChange={handlePalaceViewChange}
+              onRate={(rating) => void handleRate(rating)}
+              ratingBusy={ratingBusy}
             />
           )}
 

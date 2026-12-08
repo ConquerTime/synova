@@ -5,9 +5,12 @@ import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { MermaidRecallMode } from '@/components/MermaidRecallMode';
 import { OralClozeMode } from '@/components/OralClozeMode';
 import { OutlineRecallMode } from '@/components/OutlineRecallMode';
+import { PalaceMode } from '@/components/palace/PalaceMode';
 import { reconcileWeakSpots } from '@/lib/kb/weak-spots';
 import type {
+  FsrsRatingKey,
   KbDocDetail,
+  PalaceView,
   StudyMode,
   WeakSpotMarkInput,
   WeakSpotRecord,
@@ -24,6 +27,12 @@ export function DocReaderBody({
   onMarkWeakSpot,
   onResolveWeakSpot,
   onCleanupWeakSpots,
+  onOpenPalace,
+  palaceInitialId,
+  palaceView = 'explore',
+  onPalaceViewChange,
+  onRate,
+  ratingBusy = false,
   defaultOnlyWeak = false,
 }: {
   doc: KbDocDetail;
@@ -37,6 +46,12 @@ export function DocReaderBody({
   onMarkWeakSpot?: (input: WeakSpotMarkInput) => void;
   onResolveWeakSpot?: (key: string) => void;
   onCleanupWeakSpots?: (keys: string[]) => void;
+  onOpenPalace?: (palaceId: string, view: PalaceView) => void;
+  palaceInitialId?: string | null;
+  palaceView?: PalaceView;
+  onPalaceViewChange?: (view: PalaceView) => void;
+  onRate?: (rating: FsrsRatingKey) => void;
+  ratingBusy?: boolean;
   defaultOnlyWeak?: boolean;
 }) {
   // 按当前文档的锚点内容记住卡壳锚点集合：大纲高亮等阅读页状态重绘时
@@ -117,6 +132,23 @@ export function DocReaderBody({
     return <OralClozeMode segments={doc.oralSegments} />;
   }
 
+  if (mode === 'palace') {
+    return (
+      <PalaceMode
+        key={doc.id}
+        doc={doc}
+        palaceView={palaceView}
+        onPalaceViewChange={onPalaceViewChange ?? (() => undefined)}
+        weakSpots={weakSpots}
+        onMarkWeakSpot={onMarkWeakSpot}
+        onResolveWeakSpot={onResolveWeakSpot}
+        onRate={onRate}
+        ratingBusy={ratingBusy}
+        initialPalaceId={palaceInitialId}
+      />
+    );
+  }
+
   return (
     <div
       className={
@@ -132,6 +164,7 @@ export function DocReaderBody({
         onNavigateDoc={onNavigateDoc}
         onCaptureSection={onCaptureSection}
         weakAnchorIds={weakAnchorIds}
+        palaceEntry={{ weakSpots, onOpenPalace }}
         enableReadingLightbox
       />
     </div>

@@ -1,8 +1,10 @@
+import { palaceRoomWeakSpotKey } from '../../../cli/src/lib/palace/schema.js';
 import type {
   DriftedWeakSpotItem,
   HeadingGroup,
   KbDocDetail,
   MermaidBlock,
+  PalaceBlock,
   WeakSpotRecord,
   WeakSpotSummary,
   WeakSpotSummaryItem,
@@ -140,7 +142,9 @@ export function reconcileWeakSpots(
   if (!weakSpots) return { matched, drifted };
 
   const records = Object.values(weakSpots).filter(
-    (record) => record.status === 'active'
+    (record) =>
+      record.status === 'active' &&
+      (record.kind === 'h2' || record.kind === 'mermaid')
   );
   const matchedByKey = new Map<string, MatchedWeakSpot>();
   const claimed = new Set<string>();
@@ -237,6 +241,66 @@ export function reconcileMermaidWeakSpots(
   return reconcileWeakSpots([], blocks, scoped);
 }
 
+/**
+ * 对账宫殿房间弱点：键由 `palace:<palaceId>:<roomId>` 唯一决定，
+ * 因此房间改名或改要点只要 id 不变就仍然命中；不再存在的房间进入 drift。
+ */
+export function reconcilePalaceWeakSpots(
+  blocks: readonly PalaceBlock[],
+  weakSpots: WeakSpotMap
+): ReconcileResult {
+  const matched: MatchedWeakSpot[] = [];
+  const drifted: DriftedWeakSpot[] = [];
+  if (!weakSpots) return { matched, drifted };
+
+  const roomsByKey = new Map<
+    string,
+    { palaceId: string; locusName: string; techTitle: string }
+  >();
+  for (const block of blocks) {
+    if (!block.palace) continue;
+    for (const room of block.palace.rooms) {
+      const key = palaceRoomWeakSpotKey(block.palace.id, room.id);
+      if (!roomsByKey.has(key)) {
+        roomsByKey.set(key, {
+          palaceId: block.palace.id,
+          locusName: room.locusName,
+          techTitle: room.techTitle,
+        });
+      }
+    }
+  }
+
+  for (const record of Object.values(weakSpots)) {
+    if (record.kind !== 'palace-room' || record.status !== 'active') continue;
+    const room = roomsByKey.get(record.key);
+    if (!room) {
+      drifted.push({
+        key: record.key,
+        kind: record.kind,
+        titleSnapshot: record.titleSnapshot,
+        stuckCount: record.stuckCount,
+        markedAt: record.markedAt,
+      });
+      continue;
+    }
+    matched.push({
+      key: record.key,
+      currentKey: record.key,
+      kind: 'palace-room',
+      anchorId: record.key,
+      title: `${room.locusName} · ${room.techTitle}`,
+      titleSnapshot: record.titleSnapshot,
+      fingerprint: record.fingerprint,
+      stuckCount: record.stuckCount,
+      markedAt: record.markedAt,
+      lastTestedAt: record.lastTestedAt,
+    });
+  }
+
+  return { matched, drifted };
+}
+
 export function hasActiveWeakSpots(weakSpots: WeakSpotMap): boolean {
   if (!weakSpots) return false;
   return Object.values(weakSpots).some((record) => record.status === 'active');
@@ -269,7 +333,7 @@ export function resolveStoredWeakSpotKeys(
 
 type WeakSpotDocLike = Pick<
   KbDocDetail,
-  'id' | 'kind' | 'headingGroups' | 'mermaidBlocks'
+  'id' | 'kind' | 'headingGroups' | 'mermaidBlocks' | 'palaceBlocks'
 >;
 
 /**
@@ -293,13 +357,20 @@ export function buildWeakSpotSummary(
       doc.mermaidBlocks,
       weakSpots
     );
-    if (result.matched.length > 0) {
+    const palaceResult = reconcilePalaceWeakSpots(doc.palaceBlocks, weakSpots);
+    if (result.matched.length > 0 || palaceResult.matched.length > 0) {
       docIds.add(doc.id);
     }
     for (const match of result.matched) {
       spots.push({ docId: doc.id, ...match });
     }
+    for (const match of palaceResult.matched) {
+      spots.push({ docId: doc.id, ...match });
+    }
     for (const drift of result.drifted) {
+      drifted.push({ docId: doc.id, ...drift });
+    }
+    for (const drift of palaceResult.drifted) {
       drifted.push({ docId: doc.id, ...drift });
     }
   }
