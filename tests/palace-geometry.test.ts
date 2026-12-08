@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computePalaceGeometry } from '../src/lib/kb/palace-geometry';
+import {
+  computePalaceGeometry,
+  extractShortEdgeLabel,
+  measureSlabPillWidth,
+} from '../src/lib/kb/palace-geometry';
 import { PALACE_SCENES } from '../cli/src/lib/palace/schema.js';
 import { palaceSceneLabel } from '../src/lib/kb/palace';
 import type { Palace, PalaceLink } from '../src/lib/kb/types';
@@ -142,4 +146,53 @@ test('each layout emits its architectural layers and orthogonal link paths', () 
   const pipeGeom = computePalaceGeometry(asPalace('pipeline'));
   assert.ok(pipeGeom.archLayers.some((l) => l.type === 'track'));
   assert.equal(pipeGeom.connectors.length, 5);
+});
+
+test('compact edge labels avoid slab transition pills and carry 1-based indexes', () => {
+  assert.equal(extractShortEdgeLabel('幂等：重试是常态，一单只办一次'), '幂等');
+  assert.equal(extractShortEdgeLabel('锁：有失效窗口 -> 唯一索引兜底'), '锁');
+  assert.equal(extractShortEdgeLabel('无冒号的长说明文字'), '无冒号的…');
+  assert.equal(extractShortEdgeLabel('短标签'), '短标签');
+
+  const palace = asPalace('stack');
+  palace.pipes = [{ afterFloor: 0, tone: 'blue', label: '楼层主流程过渡说明 →' }];
+  palace.links = [
+    { from: 'overview', to: 'ingest', label: '幂等：重试是常态，一单只办一次', tone: 'amber' },
+    { from: 'overview', to: 'index', label: '容量：便宜台阶先走完，拆库最后', tone: 'emerald' },
+  ] as PalaceLink[];
+
+  const geometry = computePalaceGeometry(palace);
+  const slab = geometry.archLayers.find(
+    (layer) => layer.type === 'slab' && layer.label === '楼层主流程过渡说明 →'
+  );
+  assert.ok(slab && slab.type === 'slab');
+  const slabW = measureSlabPillWidth(slab.label, slab.w);
+  const slabBox = {
+    left: slab.x + (slab.w - slabW) / 2,
+    right: slab.x + (slab.w + slabW) / 2,
+    top: slab.y - 10,
+    bottom: slab.y + 10,
+  };
+
+  geometry.edges.forEach((edge, i) => {
+    assert.equal(edge.index, i + 1);
+    assert.equal(
+      edge.tone,
+      geometry.roomsById[edge.from].tone,
+      `连线 ${edge.index} 的颜色应与出发房间一致`
+    );
+    assert.ok(edge.shortLabel && edge.shortLabel.length <= 5);
+    const pillBox = {
+      left: edge.labelX - edge.labelWidth / 2,
+      right: edge.labelX + edge.labelWidth / 2,
+      top: edge.labelY - edge.labelHeight / 2,
+      bottom: edge.labelY + edge.labelHeight / 2,
+    };
+    const overlapSlab =
+      pillBox.left < slabBox.right &&
+      slabBox.left < pillBox.right &&
+      pillBox.top < slabBox.bottom &&
+      slabBox.top < pillBox.bottom;
+    assert.equal(overlapSlab, false, `连线标签 ${edge.index} 不应与楼板过渡标签重叠`);
+  });
 });

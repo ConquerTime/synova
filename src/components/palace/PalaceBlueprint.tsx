@@ -1,11 +1,12 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   PALACE_TONE_STYLES,
   clipText,
   computePalaceGeometry,
   getPalaceToneStyle,
+  measureSlabPillWidth,
   type PalaceArchLayer,
   type PalaceDoorSide,
   type PalaceEdgeLayout,
@@ -367,43 +368,78 @@ function ArchLayerItem({ layer }: { layer: PalaceArchLayer }) {
 
   if (layer.type === 'slab') {
     const tone = layer.tone ? getPalaceToneStyle(layer.tone) : null;
-    const pillW =
-      layer.label && tone
-        ? Math.min(layer.w - 40, Math.max(130, layer.label.length * 10.5 + 24))
-        : 0;
+    const pillW = layer.label && tone ? measureSlabPillWidth(layer.label, layer.w) : 0;
     const px = layer.x + (layer.w - pillW) / 2;
+    const rightStart = px + pillW + 6;
+    const rightW = Math.max(0, layer.x + layer.w - rightStart);
+    const leftW = Math.max(0, px - 6 - layer.x);
     return (
       <g>
-        <rect
-          x={layer.x}
-          y={layer.y - 2}
-          width={layer.w}
-          height={4}
-          fill="var(--line-hairline, #d4d4d8)"
-          opacity={0.75}
-        />
-        {layer.label && tone && (
+        {layer.label && tone ? (
           <>
+            {leftW > 0 && (
+              <line
+                x1={layer.x}
+                y1={layer.y}
+                x2={layer.x + leftW}
+                y2={layer.y}
+                stroke="var(--line-hairline, #d4d4d8)"
+                strokeWidth={2}
+                strokeDasharray="4 3"
+                opacity={0.85}
+              />
+            )}
+            {rightW > 0 && (
+              <line
+                x1={rightStart}
+                y1={layer.y}
+                x2={rightStart + rightW}
+                y2={layer.y}
+                stroke="var(--line-hairline, #d4d4d8)"
+                strokeWidth={2}
+                strokeDasharray="4 3"
+                opacity={0.85}
+              />
+            )}
             <rect
               x={px}
               y={layer.y - 9}
               width={pillW}
               height={18}
-              rx={9}
+              rx={4}
               fill="var(--bg-surface, #ffffff)"
+            />
+            <rect
+              x={px}
+              y={layer.y - 9}
+              width={pillW}
+              height={18}
+              rx={4}
+              fill={tone.bg}
               stroke={tone.bd}
+              strokeWidth={0.9}
+              strokeDasharray="3 2"
             />
             <text
               x={layer.x + layer.w / 2}
               y={layer.y + 3.5}
               textAnchor="middle"
-              fontSize={9.5}
-              fontWeight={700}
+              fontSize={9.2}
+              fontWeight={600}
               fill={tone.c}
             >
-              {layer.label}
+              {clipText(layer.label, pillW - 14, 9.2)}
             </text>
           </>
+        ) : (
+          <rect
+            x={layer.x}
+            y={layer.y - 1.5}
+            width={layer.w}
+            height={3}
+            fill="var(--line-hairline, #d4d4d8)"
+            opacity={0.6}
+          />
         )}
       </g>
     );
@@ -528,6 +564,7 @@ function RoomNode({
   node,
   room,
   selected,
+  highlightedByLink,
   revealed,
   occluded,
   weak,
@@ -537,10 +574,12 @@ function RoomNode({
   linkBadge,
   hatchId,
   onSelect,
+  onHover,
 }: {
   node: PalaceRoomLayout;
   room: PalaceRoom;
   selected: boolean;
+  highlightedByLink?: boolean;
   revealed: boolean;
   occluded: boolean;
   weak: boolean;
@@ -550,6 +589,7 @@ function RoomNode({
   linkBadge?: string;
   hatchId: string;
   onSelect: (roomId: string) => void;
+  onHover?: (roomId: string | null) => void;
 }) {
   const tone = getPalaceToneStyle(node.tone);
   const isQuizHidden = occluded && !revealed;
@@ -583,6 +623,8 @@ function RoomNode({
       aria-label={`房间 ${room.locusName}`}
       aria-pressed={selected}
       onClick={() => onSelect(room.id)}
+      onMouseEnter={() => onHover?.(room.id)}
+      onMouseLeave={() => onHover?.(null)}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
@@ -619,8 +661,8 @@ function RoomNode({
         height={node.height}
         rx={rad}
         fill={tone.bg}
-        stroke={selected || node.highlight ? tone.c : tone.bd}
-        strokeWidth={selected ? 2.8 : node.highlight ? 2.2 : 1.5}
+        stroke={selected || highlightedByLink || node.highlight ? tone.c : tone.bd}
+        strokeWidth={selected ? 2.8 : highlightedByLink ? 2.4 : node.highlight ? 2.2 : 1.5}
       />
       {(node.isCenter || node.highlight) && (
         <rect
@@ -838,24 +880,72 @@ export function PalaceBlueprint({
     [palace.rooms]
   );
 
+  const [hoveredRoomId, setHoveredRoomId] = useState<string | null>(null);
+  const [hoveredEdgeIdx, setHoveredEdgeIdx] = useState<number | null>(null);
+  const [pinnedEdgeKey, setPinnedEdgeKey] = useState<string | null>(null);
+  const [showAllLinks, setShowAllLinks] = useState(false);
+
+  const pinnedEdgeIdx = useMemo(() => {
+    if (!pinnedEdgeKey) return null;
+    const prefix = `${palace.id}:`;
+    if (!pinnedEdgeKey.startsWith(prefix)) return null;
+    const parsed = Number(pinnedEdgeKey.slice(prefix.length));
+    return Number.isInteger(parsed) && parsed >= 0 && parsed < geometry.edges.length
+      ? parsed
+      : null;
+  }, [pinnedEdgeKey, palace.id, geometry.edges.length]);
+
+  const activeEdgeIdx = hoveredEdgeIdx ?? pinnedEdgeIdx;
+  const focusRoomId = hoveredRoomId ?? selectedRoomId;
+
   const idPrefix = `mp-${palace.id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
   const gridId = `${idPrefix}-grid`;
   const hatchId = `${idPrefix}-hatch`;
   const foundId = `${idPrefix}-found`;
   const roofTone = getPalaceToneStyle(palace.roofTone || 'amber');
 
-  // 非选中房间的连线先画，选中房间关联连线后画以置顶
-  const orderedEdges = useMemo(() => {
-    const tagged = geometry.edges.map((edge, idx) => ({
-      edge,
-      idx,
-      isRelated:
-        selectedRoomId !== null &&
-        (edge.from === selectedRoomId || edge.to === selectedRoomId),
-    }));
-    tagged.sort((a, b) => Number(a.isRelated) - Number(b.isRelated));
-    return tagged;
-  }, [geometry.edges, selectedRoomId]);
+  const taggedEdges = useMemo(() => {
+    return geometry.edges.map((edge, idx) => {
+      const isFocused =
+        activeEdgeIdx !== null
+          ? idx === activeEdgeIdx
+          : focusRoomId !== null &&
+            (edge.from === focusRoomId || edge.to === focusRoomId);
+      return { edge, idx, isFocused };
+    });
+  }, [geometry.edges, activeEdgeIdx, focusRoomId]);
+
+  const backgroundEdges = useMemo(
+    () => taggedEdges.filter((item) => !item.isFocused),
+    [taggedEdges]
+  );
+  const foregroundEdges = useMemo(
+    () => taggedEdges.filter((item) => item.isFocused),
+    [taggedEdges]
+  );
+  const visiblePillEdges = useMemo(
+    () => (showAllLinks ? taggedEdges : foregroundEdges),
+    [showAllLinks, taggedEdges, foregroundEdges]
+  );
+
+  const focusedEdgeRoomIds = useMemo(() => {
+    if (activeEdgeIdx === null) return null;
+    const edge = geometry.edges[activeEdgeIdx];
+    if (!edge) return null;
+    return new Set([edge.from, edge.to]);
+  }, [activeEdgeIdx, geometry.edges]);
+
+  const hasAnyFocus = foregroundEdges.length > 0;
+
+  const handleSelectRoom = (roomId: string) => {
+    setPinnedEdgeKey(null);
+    onSelectRoom(roomId);
+  };
+
+  const togglePinEdge = (idx: number) => {
+    const key = `${palace.id}:${idx}`;
+    setPinnedEdgeKey((prev) => (prev === key ? null : key));
+  };
 
   const markerForTone = (tone?: PalaceTone) =>
     tone && tone in PALACE_TONE_STYLES
@@ -863,13 +953,14 @@ export function PalaceBlueprint({
       : `url(#${idPrefix}-arr-default)`;
 
   return (
-    <div className="overflow-x-auto rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-3 sm:p-4">
-      <svg
-        viewBox={`0 0 ${geometry.width} ${geometry.height}`}
-        className="mx-auto block h-auto w-full select-none text-[var(--ink-primary)]"
-        role="img"
-        aria-label={`${palace.title} 蓝图`}
-      >
+    <div className="space-y-3">
+      <div className="overflow-x-auto rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-3 sm:p-4">
+        <svg
+          viewBox={`0 0 ${geometry.width} ${geometry.height}`}
+          className="mx-auto block h-auto w-full select-none text-[var(--ink-primary)]"
+          role="img"
+          aria-label={`${palace.title} 蓝图`}
+        >
         <defs>
           <pattern id={gridId} width={20} height={20} patternUnits="userSpaceOnUse">
             <path
@@ -1009,12 +1100,37 @@ export function PalaceBlueprint({
           );
         })}
 
+        {/* 背景因果连线层：默认沉底在房间下方，避免遮挡正文 */}
+        {backgroundEdges.length > 0 && (
+          <g className="mp-links-bg-layer" pointerEvents="none">
+            {backgroundEdges.map(({ edge, idx }) => {
+              const style = edge.tone ? getPalaceToneStyle(edge.tone) : null;
+              const col = style ? style.c : '#71717a';
+              const bgOpacity = showAllLinks ? (hasAnyFocus ? 0.22 : 0.52) : hasAnyFocus ? 0.1 : 0.2;
+              return (
+                <path
+                  key={`link-bg-${edge.from}-${edge.to}-${idx}`}
+                  d={edge.path}
+                  fill="none"
+                  stroke={col}
+                  strokeWidth={showAllLinks ? 1.4 : 1.2}
+                  strokeDasharray={edge.dashed ? '4 3' : undefined}
+                  markerEnd={showAllLinks ? markerForTone(edge.tone) : undefined}
+                  opacity={bgOpacity}
+                />
+              );
+            })}
+          </g>
+        )}
+
         {/* 房间层 */}
         {geometry.nodes.map((node) => {
           const room = roomById.get(node.roomId);
           if (!room) return null;
           const isSelected = node.roomId === selectedRoomId;
+          const isLinkedRoom = Boolean(focusedEdgeRoomIds?.has(node.roomId));
           const isDimmed =
+            (focusedEdgeRoomIds !== null && !isLinkedRoom) ||
             (mode === 'journey' && !isSelected) ||
             Boolean(dimmedRoomIds?.has(node.roomId));
           return (
@@ -1023,6 +1139,7 @@ export function PalaceBlueprint({
               node={node}
               room={room}
               selected={isSelected}
+              highlightedByLink={isLinkedRoom}
               revealed={revealedRoomIds.has(node.roomId)}
               occluded={occluded}
               weak={weakRoomIds.has(node.roomId)}
@@ -1031,55 +1148,88 @@ export function PalaceBlueprint({
               pulse={mode === 'journey' && isSelected}
               linkBadge={linkBadges?.get(node.roomId)}
               hatchId={hatchId}
-              onSelect={onSelectRoom}
+              onSelect={handleSelectRoom}
+              onHover={setHoveredRoomId}
             />
           );
         })}
 
-        {/* 自定义因果连线层（线与牵引线在下，胶囊标签在上） */}
-        {orderedEdges.length > 0 && (
-          <>
-            <g className="mp-links-layer" pointerEvents="none">
-              {orderedEdges.map(({ edge, idx, isRelated }) => {
-                const style = edge.tone ? getPalaceToneStyle(edge.tone) : null;
-                const col = style ? style.c : '#71717a';
-                return (
-                  <g key={`link-path-${edge.from}-${edge.to}-${idx}`}>
-                    <path
-                      d={edge.path}
-                      fill="none"
+        {/* 前景高亮因果连线层：仅聚焦/悬停的连线置顶并带白边描底 */}
+        {foregroundEdges.length > 0 && (
+          <g className="mp-links-layer" pointerEvents="none">
+            {foregroundEdges.map(({ edge, idx }) => {
+              const style = edge.tone ? getPalaceToneStyle(edge.tone) : null;
+              const col = style ? style.c : '#71717a';
+              return (
+                <g key={`link-fg-${edge.from}-${edge.to}-${idx}`}>
+                  <path
+                    d={edge.path}
+                    fill="none"
+                    stroke="var(--bg-surface, #ffffff)"
+                    strokeWidth={4.4}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    opacity={0.78}
+                  />
+                  <path
+                    d={edge.path}
+                    fill="none"
+                    stroke={col}
+                    strokeWidth={2.2}
+                    strokeDasharray={edge.dashed ? '5 3' : undefined}
+                    markerEnd={markerForTone(edge.tone)}
+                    opacity={0.96}
+                  />
+                  {edge.label && edge.needsLeader && (
+                    <line
+                      x1={edge.anchorX}
+                      y1={edge.anchorY}
+                      x2={edge.labelX}
+                      y2={edge.labelY}
                       stroke={col}
-                      strokeWidth={isRelated ? 2.1 : 1.5}
-                      strokeDasharray={edge.dashed ? '4 3' : undefined}
-                      markerEnd={markerForTone(edge.tone)}
-                      opacity={isRelated ? 0.96 : 0.72}
+                      strokeWidth={1.1}
+                      strokeDasharray="2 2"
+                      opacity={0.68}
                     />
-                    {edge.label && edge.needsLeader && (
-                      <line
-                        x1={edge.anchorX}
-                        y1={edge.anchorY}
-                        x2={edge.labelX}
-                        y2={edge.labelY}
-                        stroke={col}
-                        strokeWidth={1}
-                        strokeDasharray="2 2"
-                        opacity={0.55}
-                      />
-                    )}
-                  </g>
-                );
-              })}
-            </g>
-            <g className="mp-link-pills-layer" pointerEvents="none">
-              {orderedEdges.map(({ edge, idx, isRelated }: { edge: PalaceEdgeLayout; idx: number; isRelated: boolean }) => {
+                  )}
+                </g>
+              );
+            })}
+          </g>
+        )}
+
+        {/* 紧凑因果短标层：默认仅在聚焦态显示，开启“全部显示”时显示所有紧凑短标 */}
+        {visiblePillEdges.length > 0 && (
+          <g className="mp-link-pills-layer">
+            {visiblePillEdges.map(
+              ({
+                edge,
+                idx,
+                isFocused,
+              }: {
+                edge: PalaceEdgeLayout;
+                idx: number;
+                isFocused: boolean;
+              }) => {
                 if (!edge.label || edge.labelWidth <= 0) return null;
                 const style = edge.tone ? getPalaceToneStyle(edge.tone) : null;
                 const col = style ? style.c : '#71717a';
                 const bd = style ? style.bd : 'var(--line-hairline, #a1a1aa)';
                 const px = edge.labelX - edge.labelWidth / 2;
                 const py = edge.labelY - edge.labelHeight / 2;
+                const displayLabel = `${edge.index} · ${edge.shortLabel || edge.label}`;
                 return (
-                  <g key={`link-pill-${edge.from}-${edge.to}-${idx}`}>
+                  <g
+                    key={`link-pill-${edge.from}-${edge.to}-${idx}`}
+                    className="cursor-pointer"
+                    onMouseEnter={() => setHoveredEdgeIdx(idx)}
+                    onMouseLeave={() => setHoveredEdgeIdx(null)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      togglePinEdge(idx);
+                    }}
+                  >
+                    <title>{edge.label}</title>
                     <rect
                       x={px}
                       y={py}
@@ -1087,9 +1237,9 @@ export function PalaceBlueprint({
                       height={edge.labelHeight}
                       rx={9}
                       fill="var(--bg-surface, #ffffff)"
-                      stroke={isRelated ? col : bd}
-                      strokeWidth={isRelated ? 1.5 : 1.1}
-                      opacity={isRelated ? 1 : 0.95}
+                      stroke={isFocused ? col : bd}
+                      strokeWidth={isFocused ? 1.6 : 1.1}
+                      opacity={isFocused ? 1 : 0.92}
                     />
                     <text
                       x={edge.labelX}
@@ -1099,15 +1249,103 @@ export function PalaceBlueprint({
                       fontWeight={700}
                       fill={col}
                     >
-                      {edge.label}
+                      {displayLabel}
                     </text>
                   </g>
                 );
-              })}
-            </g>
-          </>
+              }
+            )}
+          </g>
         )}
       </svg>
     </div>
+
+    {/* 底部可交互跨层因果图例栏：完整文案零截断，与蓝图双向联动高亮 */}
+    {geometry.edges.length > 0 && (
+      <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[11.5px] font-semibold text-[var(--ink-primary)]">
+            <span>跨层因果连线（{geometry.edges.length}）</span>
+            <span className="font-normal text-[11px] text-[var(--ink-secondary)]">
+              悬停房间或条目高亮对应连线
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {pinnedEdgeIdx !== null && (
+              <button
+                type="button"
+                onClick={() => setPinnedEdgeKey(null)}
+                className="rounded-md border border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)]"
+              >
+                取消锁定
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowAllLinks((prev) => !prev)}
+              aria-pressed={showAllLinks}
+              className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                showAllLinks
+                  ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
+                  : 'border-[var(--line-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              {showAllLinks ? '隐藏非聚焦连线' : '显示全部短标'}
+            </button>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+          {taggedEdges.map(({ edge, idx, isFocused }) => {
+            const style = edge.tone ? getPalaceToneStyle(edge.tone) : null;
+            const col = style ? style.c : '#71717a';
+            const fromNode = geometry.roomsById[edge.from];
+            const toNode = geometry.roomsById[edge.to];
+            const fromRoom = roomById.get(edge.from);
+            const toRoom = roomById.get(edge.to);
+            const isPinned = pinnedEdgeIdx === idx;
+            return (
+              <button
+                key={`legend-edge-${edge.from}-${edge.to}-${idx}`}
+                type="button"
+                onMouseEnter={() => setHoveredEdgeIdx(idx)}
+                onMouseLeave={() => setHoveredEdgeIdx(null)}
+                onClick={() => togglePinEdge(idx)}
+                aria-pressed={isPinned}
+                className={`flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                  isFocused
+                    ? 'bg-[var(--bg-canvas)] shadow-xs'
+                    : 'border-[var(--line-hairline)] bg-transparent hover:bg-[var(--bg-canvas)]'
+                }`}
+                style={
+                  isFocused
+                    ? {
+                        borderColor: col,
+                      }
+                    : undefined
+                }
+              >
+                <span
+                  className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
+                  style={{ backgroundColor: col }}
+                >
+                  {edge.index}
+                </span>
+                <span className="min-w-0 flex-1 space-y-0.5">
+                  <span className="block text-[11.5px] font-medium leading-snug text-[var(--ink-primary)]">
+                    {edge.label || `${fromRoom?.locusName ?? edge.from} → ${toRoom?.locusName ?? edge.to}`}
+                  </span>
+                  <span className="block truncate text-[10.5px] text-[var(--ink-secondary)]">
+                    {fromNode ? `#${fromNode.index + 1} ` : ''}
+                    {fromRoom?.locusName ?? edge.from} → {toNode ? `#${toNode.index + 1} ` : ''}
+                    {toRoom?.locusName ?? edge.to}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    )}
+  </div>
   );
 }

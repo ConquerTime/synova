@@ -162,9 +162,11 @@ export interface PalaceStructuralConnector {
 }
 
 export interface PalaceEdgeLayout {
+  index: number;
   from: string;
   to: string;
   label?: string;
+  shortLabel?: string;
   tone?: PalaceTone;
   dashed: boolean;
   path: string;
@@ -215,6 +217,25 @@ export function clipText(str: string, maxPx: number, fontSize: number): string {
     out += ch;
   }
   return out;
+}
+
+/**
+ * 从较长的因果连线说明中提取紧凑关键词，用于在蓝图画布内防遮挡展示。
+ * 完整说明则通过底部图例栏或聚焦态呈现。
+ */
+export function extractShortEdgeLabel(label?: string): string {
+  const raw = String(label || '').trim();
+  if (!raw) return '';
+  const colonIdx = raw.search(/[：:]/);
+  if (colonIdx > 0 && colonIdx <= 6) {
+    return raw.slice(0, colonIdx).trim();
+  }
+  return raw.length <= 5 ? raw : `${raw.slice(0, 4)}…`;
+}
+
+export function measureSlabPillWidth(label: string, slabWidth: number): number {
+  if (!label) return 0;
+  return Math.min(slabWidth - 40, Math.max(110, Math.ceil(measureTextPx(label, 9.5)) + 24));
 }
 
 interface RawBox {
@@ -335,8 +356,8 @@ function placePillNonOverlapping(
   const clampX = (x: number) => Math.max(18, Math.min(canvasW - 18 - w, x));
   const clampY = (y: number) => Math.max(44, Math.min(canvasH - 16 - h, y));
 
-  const xShifts = [0, -28, 28, -56, 56, -88, 88, -120, 120];
-  const yShifts = [0, -14, 14, -24, 24, -36, 36];
+  const xShifts = [0, -28, 28, -56, 56, -88, 88, -120, 120, -156, 156];
+  const yShifts = [0, -14, 14, -26, 26, -38, 38];
 
   let best: PillRect | null = null;
   let bestScore = Number.POSITIVE_INFINITY;
@@ -449,7 +470,7 @@ export function computePalaceGeometry(palace: Palace): PalaceGeometry {
 
       const pipe = pipeAfterMap.get(fi);
       if (fi < palace.floors!.length - 1) {
-        const slabY = curY + rowH + (pipe ? 13 : 6);
+        const slabY = curY + rowH + (pipe ? 15 : 8);
         archLayers.push({
           type: 'slab',
           x: roomStartX,
@@ -459,7 +480,7 @@ export function computePalaceGeometry(palace: Palace): PalaceGeometry {
           label: pipe?.label ?? '',
         });
       }
-      curY += rowH + (pipe ? 26 : 12);
+      curY += rowH + (pipe ? 30 : 16);
     });
 
     archLayers.push({
@@ -818,6 +839,20 @@ export function computePalaceGeometry(palace: Palace): PalaceGeometry {
   // Custom labeled causal links with orthogonal routing & 2D pill collision avoidance
   const edges: PalaceEdgeLayout[] = [];
   const placedPills: PillRect[] = [];
+  // 先将楼板过渡语的占位矩形纳入碰撞集合，避免因果连线标签盖住楼板文字
+  for (const layer of archLayers) {
+    if (layer.type === 'slab' && layer.label) {
+      const sw = measureSlabPillWidth(layer.label, layer.w);
+      if (sw > 0) {
+        placedPills.push({
+          x: layer.x + (layer.w - sw) / 2,
+          y: layer.y - 10,
+          w: sw,
+          h: 20,
+        });
+      }
+    }
+  }
   const allRoomBoxes = Array.from(boxes.values());
   const bandCounts = new Map<number, number>();
   const bandOffsets = [0, -7, 7, -13, 13];
@@ -833,6 +868,8 @@ export function computePalaceGeometry(palace: Palace): PalaceGeometry {
         ? base
         : (routeLink(palace, link, boxes, W, H, bandOffsets[count % bandOffsets.length]) ?? base);
 
+    const edgeIndex = edges.length + 1;
+    const shortLabel = link.label ? extractShortEdgeLabel(link.label) : '';
     let labelX = routed.lx;
     let labelY = routed.ly;
     let labelWidth = 0;
@@ -840,7 +877,8 @@ export function computePalaceGeometry(palace: Palace): PalaceGeometry {
     let needsLeader = false;
 
     if (link.label) {
-      const textW = Math.max(54, Math.ceil(measureTextPx(link.label, 9.5)) + 16);
+      const compactText = `${edgeIndex} · ${shortLabel}`;
+      const textW = Math.max(44, Math.ceil(measureTextPx(compactText, 9.5)) + 16);
       const pill = placePillNonOverlapping(
         routed.lx,
         routed.ly,
@@ -858,11 +896,16 @@ export function computePalaceGeometry(palace: Palace): PalaceGeometry {
       needsLeader = Math.hypot(labelX - routed.lx, labelY - routed.ly) > 14;
     }
 
+    const fromId = String(link.from);
+    const toId = String(link.to);
+    const sourceTone = roomsById[fromId]?.tone ?? (link.tone ? resolveTone(link.tone) : undefined);
+
     edges.push({
-      from: String(link.from),
-      to: String(link.to),
-      ...(link.label ? { label: link.label } : {}),
-      ...(link.tone ? { tone: link.tone } : {}),
+      index: edgeIndex,
+      from: fromId,
+      to: toId,
+      ...(link.label ? { label: link.label, shortLabel } : {}),
+      ...(sourceTone ? { tone: sourceTone } : {}),
       dashed: link.dashed !== false,
       path: routed.path,
       anchorX: routed.lx,
