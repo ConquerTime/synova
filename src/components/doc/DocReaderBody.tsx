@@ -165,6 +165,7 @@ export function DocReaderBody({
         onCaptureSection={onCaptureSection}
         weakAnchorIds={weakAnchorIds}
         palaceEntry={{ weakSpots, onOpenPalace }}
+        enableReadingLightbox
       />
     </div>
   );
