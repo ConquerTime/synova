@@ -6,6 +6,7 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import { Link2Off } from 'lucide-react';
 import { rehypePlugins, remarkPlugins } from '@/lib/markdown-plugins';
 import { MermaidDiagram } from './MermaidDiagram';
+import { markdownImageSrc } from '@/lib/kb/markdown-asset';
 import { docHref } from '@/lib/kb/ui-meta';
 
 function resolveClientRelativeDocId(fromRelPath: string, rawHref: string): string | null {
@@ -202,6 +203,17 @@ export function buildMarkdownComponents({
           <Link2Off className="h-3 w-3" />
           <span>{children}</span>
         </span>
+      );
+    },
+    img({ src, alt }) {
+      return (
+        // 本地配图走知识库只读接口；外链与 data URI 保持原样。
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={markdownImageSrc(currentRelPath, src)}
+          alt={typeof alt === 'string' ? alt : ''}
+          className="my-3 h-auto max-w-full rounded-md border border-[var(--line-hairline)]"
+        />
       );
     },
     code: MermaidFenceCode,
