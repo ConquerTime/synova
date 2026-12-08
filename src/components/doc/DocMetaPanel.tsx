@@ -1,12 +1,19 @@
 'use client';
 
-import { Clock, FileCode2, ListTree } from 'lucide-react';
-import { formatRelativeTime } from '@/lib/kb/ui-meta';
+import Link from 'next/link';
+import { Clock, FileCode2, ListTree, Sparkles } from 'lucide-react';
+import { useKb } from '@/components/KbProvider';
+import { buildSprintLinksForDoc } from '@/lib/kb/interview-bridge';
+import { docHref, formatRelativeTime } from '@/lib/kb/ui-meta';
 import type { KbDocDetail } from '@/lib/kb/types';
 import { RouteMembershipCard } from './RouteMembershipCard';
 
 export function DocMetaPanel({ doc }: { doc: KbDocDetail }) {
+  const { corpus } = useKb();
   const isHtml = doc.kind === 'html';
+  const sprintLinks = isHtml
+    ? []
+    : buildSprintLinksForDoc(doc.id, { docs: corpus?.docs, edges: corpus?.edges });
 
   return (
     <div className="space-y-5">
@@ -48,6 +55,30 @@ export function DocMetaPanel({ doc }: { doc: KbDocDetail }) {
       </div>
 
       {!isHtml && <RouteMembershipCard docId={doc.id} />}
+
+      {sprintLinks.length > 0 && (
+        <section className="rounded-xl border border-violet-200 bg-violet-50/60 p-3.5">
+          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-violet-900">
+            <Sparkles className="h-3.5 w-3.5" />
+            关联面试冲刺
+          </div>
+          <ul className="space-y-1">
+            {sprintLinks.map((sprint) => (
+              <li key={sprint.id}>
+                <Link
+                  href={docHref(sprint.id)}
+                  className="flex items-center justify-between gap-2 rounded px-1.5 py-1 text-xs text-violet-900 hover:bg-violet-100"
+                >
+                  <span className="truncate">{sprint.title}</span>
+                  <span className="shrink-0 text-[10px] text-violet-700">
+                    {sprint.matchedDocCount ?? 0} 篇关联
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {doc.excerpt && (
         <div className="rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-3.5">

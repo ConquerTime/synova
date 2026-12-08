@@ -126,6 +126,57 @@ export function isDocReviewEnabled(docId, learningState) {
   return !(record && record.reviewEnabled === false);
 }
 
+function activePlanCoreDocIds(plans, learningState) {
+  const ids = new Set();
+  for (const plan of plans ?? []) {
+    if (!plan) continue;
+    const progress = getPlanProgress(learningState, plan.id);
+    if (resolvePlanStatus(plan, progress) !== 'active') continue;
+    for (const stage of plan.stages ?? []) {
+      for (const doc of stage?.coreDocs ?? []) {
+        if (doc && doc.docId && !doc.broken) ids.add(doc.docId);
+      }
+    }
+  }
+  return ids;
+}
+
+/**
+ * Shared standalone (孤点) predicate — the single implementation used by the
+ * App (`src/lib/kb/learning-model.ts` re-export) and `synova study brief`.
+ *
+ * A standalone candidate is an `inbox`/`digesting` Markdown document living in
+ * `sources/` or `wiki/` (never `wiki/_maps/`), that is not a core doc of any
+ * active plan and whose derived learning status is still not started or in
+ * progress. Documents already learned/archived — including legacy review-state
+ * docs with `reviewCount > 0` — never enter the queue.
+ *
+ * Ordered newest-first by `mtimeMs`, with a stable id-ascending tie-break.
+ */
+export function selectStandaloneDocs(input = {}) {
+  const docs = Array.isArray(input.docs) ? input.docs : [];
+  const learningState = input.learningState;
+  const reviewState = input.reviewState;
+  const activeCoreIds = activePlanCoreDocIds(input.plans, learningState);
+  return docs
+    .filter((doc) => {
+      if (!doc || doc.kind !== 'md') return false;
+      if (doc.layer !== 'sources' && doc.layer !== 'wiki') return false;
+      const relPath =
+        typeof doc.relPath === 'string' ? doc.relPath.replace(/\\/g, '/') : '';
+      if (relPath.startsWith('wiki/_maps/')) return false;
+      if (doc.status !== 'inbox' && doc.status !== 'digesting') return false;
+      if (activeCoreIds.has(doc.id)) return false;
+      const derived = deriveDocLearningStatus(doc.id, learningState, reviewState);
+      return derived === 'not_started' || derived === 'in_progress';
+    })
+    .sort((a, b) => {
+      const mtimeDelta = (Number(b.mtimeMs) || 0) - (Number(a.mtimeMs) || 0);
+      if (mtimeDelta !== 0) return mtimeDelta;
+      return String(a.id).localeCompare(String(b.id));
+    });
+}
+
 function withDocs(state, docs, updatedAt) {
   return { ...state, docs, updatedAt };
 }

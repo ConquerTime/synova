@@ -94,8 +94,16 @@ interface KbContextValue {
   copyHandoffPrompt: (ids?: string[], status?: 'open' | 'active') => Promise<string>;
   copyStudyContext: (ids?: string[]) => Promise<string>;
   queueDrawerOpen: boolean;
-  queueDrawerFilter: { relPath?: string; itemId?: string } | null;
-  openQueueDrawer: (filter?: { relPath?: string; itemId?: string }) => void;
+  queueDrawerFilter: {
+    relPath?: string;
+    itemId?: string;
+    kindFilter?: 'all' | 'study' | 'revision';
+  } | null;
+  openQueueDrawer: (filter?: {
+    relPath?: string;
+    itemId?: string;
+    kindFilter?: 'all' | 'study' | 'revision';
+  }) => void;
   closeQueueDrawer: () => void;
 }
 
@@ -123,6 +131,7 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
   const [queueDrawerFilter, setQueueDrawerFilter] = useState<{
     relPath?: string;
     itemId?: string;
+    kindFilter?: 'all' | 'study' | 'revision';
   } | null>(null);
 
   const flashNotice = useCallback((msg: string) => {
@@ -222,7 +231,11 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const openQueueDrawer = useCallback((filter?: { relPath?: string; itemId?: string }) => {
+  const openQueueDrawer = useCallback((filter?: {
+    relPath?: string;
+    itemId?: string;
+    kindFilter?: 'all' | 'study' | 'revision';
+  }) => {
     setQueueDrawerFilter(filter ?? null);
     setQueueDrawerOpen(true);
   }, []);

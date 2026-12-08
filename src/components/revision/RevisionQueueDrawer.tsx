@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   CheckCircle2,
@@ -397,6 +397,12 @@ export function RevisionQueueDrawer() {
   const [closedOpen, setClosedOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  // 入口可预置「伴学疑问与笔记」等过滤；不传 kindFilter 时保持既有持久行为。
+  useEffect(() => {
+    const initial = queueDrawerFilter?.kindFilter;
+    if (initial) setKindFilter(initial);
+  }, [queueDrawerFilter]);
 
   const items = revisionQueue?.items ?? [];
   const relPathFilter = queueDrawerFilter?.relPath ?? null;

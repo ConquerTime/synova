@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ClipboardCopy, Loader2, NotebookPen, Wrench, X } from 'lucide-react';
 import { useKb } from '@/components/KbProvider';
 import { describeAnchor } from '@/lib/kb/revision-queue/anchors';
@@ -33,6 +34,7 @@ export function RevisionCaptureDialog({
   planId = null,
   defaultNote = '',
   aiSnapshot = null,
+  defaultMode,
   title = '记录修订项',
   onClose,
 }: {
@@ -42,6 +44,8 @@ export function RevisionCaptureDialog({
   planId?: string | null;
   defaultNote?: string;
   aiSnapshot?: RevisionAiSnapshot | null;
+  /** 孤点快学等入口可强制默认进入「伴学疑问 / 笔记」模式。 */
+  defaultMode?: CaptureMode;
   title?: string;
   onClose: () => void;
 }) {
@@ -55,14 +59,14 @@ export function RevisionCaptureDialog({
 
   useEffect(() => {
     if (!open) return;
-    const nextMode = initialCaptureMode(planId, Boolean(aiSnapshot));
+    const nextMode = defaultMode ?? initialCaptureMode(planId, Boolean(aiSnapshot));
     setMode(nextMode);
     setNote(defaultNote);
     setIntent(initialCaptureIntent(nextMode, doc.layer));
     setTargetPath('');
     setError('');
     setBusy(false);
-  }, [open, planId, aiSnapshot, defaultNote, doc.layer, anchor.kind, anchor.quote, anchor.heading]);
+  }, [open, planId, aiSnapshot, defaultMode, defaultNote, doc.layer, anchor.kind, anchor.quote, anchor.heading]);
 
   if (!open) return null;
 
@@ -108,15 +112,15 @@ export function RevisionCaptureDialog({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+  const dialog = (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
       <button
         type="button"
         aria-label="关闭"
         onClick={onClose}
         className="absolute inset-0 bg-slate-900/25"
       />
-      <div className="relative w-full max-w-lg rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl">
+      <div className="relative max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-[var(--ink-primary)]">{title}</h2>
@@ -280,4 +284,9 @@ export function RevisionCaptureDialog({
       </div>
     </div>
   );
+
+  // 渲染到 body：避免被阅读页顶栏的 sticky / backdrop-blur 包含块限制，
+  // 修正从孤点栏打开时弹窗位置与层级被压在页面内容里的问题。
+  if (typeof document === 'undefined') return null;
+  return createPortal(dialog, document.body);
 }

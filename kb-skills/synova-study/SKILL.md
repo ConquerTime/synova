@@ -54,6 +54,16 @@ synova study brief --plan <planId-or-slug> --json
 开场包包含：活跃计划的双进度、当前阶段、待完成实践检查点、待处理的
 `question` / `note` 条目、关联文档的活跃 H2/Mermaid 弱点，以及 `journal` / `lab_ref`。
 
+`--json` 输出还同时带出两块优先攻坚信息：
+
+- `standalone`：待消化孤点总数与列表（不在任何活跃计划中的 `sources/` / `wiki/`
+  单篇资料；已学完、已归档与旧数据 `reviewCount > 0` 的文档不会出现）。可建议用户
+  在 App 阅读页用「消化完成 · 加入定期复习」或「读完归档 · 不入复习」快速收口。
+- `interviewGaps`：修订队列中 `channel` 为 `interview-debrief` 且仍为
+  `open` / `needs-info` 的面试复盘短板，直接按题目与卡壳上下文安排带练。
+
+开场时优先处理 `weakSpots` 与 `interviewGaps`，再按 `standalone` 收口积压资料。
+
 ### 3. 费曼答疑与理解核对
 
 优先处理队列里的伴学疑问或笔记：

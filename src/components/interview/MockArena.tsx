@@ -9,7 +9,10 @@ import {
   Clock,
   Copy,
   Eye,
+  Flag,
   History,
+  ListChecks,
+  Loader2,
   Play,
   RotateCcw,
   Send,
@@ -18,6 +21,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useKb } from '@/components/KbProvider';
+import { buildInterviewCardBridgeAction } from '@/lib/kb/interview-bridge';
 import {
   fetchInterviewSessions,
   saveInterviewSession,
@@ -63,9 +67,27 @@ export function MockArena({
     duration?: number
   ) => Promise<void>;
 }) {
-  const { aiStatus, aiOverride, setSettingsOpen } = useKb();
+  const {
+    aiStatus,
+    aiOverride,
+    setSettingsOpen,
+    corpus,
+    revisionQueue,
+    createRevisionItem,
+    rateDoc,
+    updateDocLearning,
+  } = useKb();
 
   const [sessions, setSessions] = useState<MockSession[]>([]);
+  const [bridgeBusyKey, setBridgeBusyKey] = useState<string | null>(null);
+  const [bridgeNotice, setBridgeNotice] = useState<Record<string, string>>({});
+
+  const docsById = useMemo(
+    () => new Map((corpus?.docs ?? []).map((doc) => [doc.id, doc])),
+    [corpus]
+  );
+  const cardsById = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
+  const activeQueueItems = revisionQueue?.items ?? [];
 
   // Preset selection options
   const [stressProject, setStressProject] = useState<ProjectSlug>('');
@@ -377,6 +399,68 @@ export function MockArena({
     setCoachCopied(false);
   };
 
+  const bridgeForCard = (cardId: string) => {
+    const card = cardsById.get(cardId);
+    if (!card) return null;
+    return buildInterviewCardBridgeAction(card, docsById, corpus?.reviewState);
+  };
+
+  const noticeKey = (cardId: string, action: 'weak' | 'queue') => `${cardId}:${action}`;
+
+  const setBridgeFeedback = (cardId: string, action: 'weak' | 'queue', message: string) => {
+    setBridgeNotice((prev) => ({ ...prev, [noticeKey(cardId, action)]: message }));
+  };
+
+  const runBridgeWeak = async (cardId: string) => {
+    const bridge = bridgeForCard(cardId);
+    if (!bridge) return;
+    const busyKey = noticeKey(cardId, 'weak');
+    setBridgeBusyKey(busyKey);
+    try {
+      if (bridge.needsEnroll) {
+        await updateDocLearning({
+          docId: bridge.docId,
+          status: 'learned',
+          reviewEnabled: true,
+          enrollReview: true,
+        });
+      }
+      await rateDoc(bridge.docId, 'again');
+      setBridgeFeedback(cardId, 'weak', '已标为复习弱点，今日进入到期复习');
+    } catch (err) {
+      setBridgeFeedback(
+        cardId,
+        'weak',
+        err instanceof Error ? err.message : '标为复习弱点失败'
+      );
+    } finally {
+      setBridgeBusyKey(null);
+    }
+  };
+
+  const runBridgeQueue = async (cardId: string) => {
+    const bridge = bridgeForCard(cardId);
+    if (!bridge) return;
+    const busyKey = noticeKey(cardId, 'queue');
+    setBridgeBusyKey(busyKey);
+    try {
+      const created = await createRevisionItem(bridge.queueInput);
+      setBridgeFeedback(
+        cardId,
+        'queue',
+        created.deduped ? '该题已在伴学待补队列中' : '已送入伴学待补队列（面试复盘）'
+      );
+    } catch (err) {
+      setBridgeFeedback(
+        cardId,
+        'queue',
+        err instanceof Error ? err.message : '送入伴学队列失败'
+      );
+    } finally {
+      setBridgeBusyKey(null);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Top Bar: Unified AI Mode Status */}
@@ -454,7 +538,21 @@ export function MockArena({
           </div>
 
           <div className="divide-y divide-[var(--line-hairline)] rounded-lg border border-[var(--line-hairline)]">
-            {finishedSession.turns.map((t, i) => (
+            {finishedSession.turns.map((t, i) => {
+              const bridge = bridgeForCard(t.cardId);
+              const isWeak = t.selfRating === 'gap' || t.selfRating === 'partial';
+              const alreadyQueued = bridge
+                ? activeQueueItems.some(
+                    (item) =>
+                      item.dedupeKey === bridge.queueInput.dedupeKey &&
+                      (item.status === 'open' ||
+                        item.status === 'needs-info' ||
+                        item.status === 'applied')
+                  )
+                : false;
+              const weakNotice = bridgeNotice[noticeKey(t.cardId, 'weak')];
+              const queueNotice = bridgeNotice[noticeKey(t.cardId, 'queue')];
+              return (
               <div key={i} className="space-y-1.5 p-3.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-[var(--ink-primary)]">
@@ -491,8 +589,54 @@ export function MockArena({
                     </div>
                   </details>
                 )}
+                {isWeak && bridge ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50/70 p-2">
+                    <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-semibold text-violet-900">
+                      <Flag className="h-3.5 w-3.5" />
+                      回流到学习 / 复习
+                    </span>
+                    <button
+                      type="button"
+                      disabled={bridgeBusyKey === noticeKey(t.cardId, 'weak')}
+                      onClick={() => void runBridgeWeak(t.cardId)}
+                      className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                    >
+                      {bridgeBusyKey === noticeKey(t.cardId, 'weak') ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Flag className="h-3 w-3" />
+                      )}
+                      标为复习弱点
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bridgeBusyKey === noticeKey(t.cardId, 'queue')}
+                      onClick={() => void runBridgeQueue(t.cardId)}
+                      className="inline-flex items-center gap-1 rounded-md border border-violet-200 bg-white px-2 py-1 text-[11px] font-medium text-violet-800 hover:bg-violet-50 disabled:opacity-50"
+                    >
+                      {bridgeBusyKey === noticeKey(t.cardId, 'queue') ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <ListChecks className="h-3 w-3" />
+                      )}
+                      送入伴学待补队列
+                    </button>
+                    {alreadyQueued && !queueNotice ? (
+                      <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-medium text-violet-800">
+                        已在伴学待补队列
+                      </span>
+                    ) : null}
+                    {weakNotice ? (
+                      <span className="text-[10px] text-red-700">{weakNotice}</span>
+                    ) : null}
+                    {queueNotice ? (
+                      <span className="text-[10px] text-violet-800">{queueNotice}</span>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       ) : activePreset && currentCard ? (

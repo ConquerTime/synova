@@ -21,7 +21,14 @@ export const CORE_LAYERS = ['sources', 'wiki', 'self', 'spaces'];
 export const REVISION_STATUSES = ['open', 'needs-info', 'applied', 'resolved', 'dismissed'];
 export const ACTIVE_STATUSES = ['open', 'needs-info', 'applied'];
 export const CLOSED_STATUSES = ['resolved', 'dismissed'];
-export const REVISION_CHANNELS = ['doc-reader', 'ai-recall', 'health-ledger', 'cli', 'manual'];
+export const REVISION_CHANNELS = [
+  'doc-reader',
+  'ai-recall',
+  'health-ledger',
+  'interview-debrief',
+  'cli',
+  'manual',
+];
 export const REVISION_KINDS = ['revision', 'question', 'note'];
 export const REVISION_INTENTS = ['deepen', 'verify', 'distill-wiki', 'fix-link'];
 export const STUDY_INTENTS = ['explain', 'analogy', 'practice', 'check-understanding', 'pitfall-note'];
@@ -46,6 +53,7 @@ export const CHANNEL_LABELS = {
   'doc-reader': '文档阅读',
   'ai-recall': 'AI 抽测',
   'health-ledger': '健康台账',
+  'interview-debrief': '面试复盘',
   cli: '终端新增',
   manual: '手动新增',
 };
@@ -234,7 +242,13 @@ export function validateRevisionInput(input) {
   const relPath = normalizeKbRelPath(input.relPath);
   const layer = layerForPath(relPath);
   const docKind = docKindForPath(relPath);
-  const channel = REVISION_CHANNELS.includes(input.channel) ? input.channel : 'manual';
+  let channel = 'manual';
+  if (input.channel !== undefined && input.channel !== null && input.channel !== '') {
+    if (!REVISION_CHANNELS.includes(input.channel)) {
+      fail('invalid-channel', `未知的修订来源渠道：${input.channel}`);
+    }
+    channel = input.channel;
+  }
   const kind = REVISION_KINDS.includes(input.kind) ? input.kind : 'revision';
   const planId = cleanText(input.planId, 500) || null;
   const note = cleanText(input.note, 4000);
