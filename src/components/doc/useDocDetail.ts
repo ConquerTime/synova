@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useKb } from '@/components/KbProvider';
 import type { DocContextResponse } from '@/lib/kb/types';
+import { resolveDocDetailPhase } from '@/lib/kb/doc-detail-phase';
 
 const detailCache = new Map<string, DocContextResponse>();
 
@@ -22,11 +23,51 @@ export function clearDocDetailCache(): void {
   detailCache.clear();
 }
 
+interface DocDetailState {
+  /** 这份状态属于哪个 docId；null 表示还没有加载任何文档。 */
+  docId: string | null;
+  data: DocContextResponse | null;
+  /** 当前 docId 的最新一次请求是否已经结束（成功或失败）。 */
+  settled: boolean;
+  error: string;
+}
+
+const EMPTY_STATE: DocDetailState = {
+  docId: null,
+  data: null,
+  settled: false,
+  error: '',
+};
+
+/**
+ * 绘制前就能确定的状态：本次没有同步命中的会话缓存时返回 loading 状态，
+ * 因此第一次绘制不会落到失败分支。
+ */
+function resolveSyncState(
+  docId: string | null,
+  summary: { mtimeIso: string } | null,
+  corpusLoaded: boolean
+): DocDetailState {
+  if (!docId) return EMPTY_STATE;
+  if (summary) {
+    const cached = detailCache.get(cacheKey(docId, summary.mtimeIso));
+    if (cached) return { docId, data: cached, settled: true, error: '' };
+    return { docId, data: null, settled: false, error: '' };
+  }
+  if (!corpusLoaded) {
+    const cached = findCachedForDoc(docId);
+    if (cached) return { docId, data: cached, settled: true, error: '' };
+  }
+  return { docId, data: null, settled: false, error: '' };
+}
+
 export interface UseDocDetailResult {
   data: DocContextResponse | null;
   loading: boolean;
   refreshing: boolean;
   error: string;
+  /** 当前 docId 的最新一次请求是否已经结束；阶段判断需要它。 */
+  settled: boolean;
   refresh: () => Promise<void>;
 }
 
@@ -43,18 +84,26 @@ export function useDocDetail(docId: string | null): UseDocDetailResult {
     return corpus.docs.find((doc) => doc.id === docId) ?? null;
   }, [corpus, docId]);
 
-  const [state, setState] = useState<{
-    docId: string;
-    data: DocContextResponse;
-  } | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [entry, setEntry] = useState<DocDetailState>(EMPTY_STATE);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState('');
+
+  // docId 变化时在同一轮渲染里切到新文档的状态：有缓存直接 ready，
+  // 没有缓存就是 loading。不能等 effect 才清 error / 重置 settled。
+  const current =
+    entry.docId === docId
+      ? entry
+      : resolveSyncState(docId, summary, Boolean(corpus));
+
+  const data = current.docId === docId ? current.data : null;
+  const phase = resolveDocDetailPhase({
+    docId,
+    hasData: data !== null,
+    settled: current.settled,
+    error: current.error,
+  });
 
   const seqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
-
-  const data = state && state.docId === docId ? state.data : null;
 
   const fetchDetail = useCallback(
     async (targetDocId: string, options?: { silent?: boolean }) => {
@@ -65,7 +114,11 @@ export function useDocDetail(docId: string | null): UseDocDetailResult {
       abortRef.current = controller;
 
       if (options?.silent) setRefreshing(true);
-      else setLoading(true);
+      setEntry((prev) =>
+        prev.docId === targetDocId
+          ? { ...prev, settled: false, error: '' }
+          : { docId: targetDocId, data: null, settled: false, error: '' }
+      );
 
       try {
         const res = await fetch(`/api/doc?id=${encodeURIComponent(targetDocId)}`, {
@@ -79,16 +132,18 @@ export function useDocDetail(docId: string | null): UseDocDetailResult {
         const payload = (await res.json()) as DocContextResponse;
         if (seq !== seqRef.current) return;
         detailCache.set(cacheKey(targetDocId, payload.doc.mtimeIso), payload);
-        setState({ docId: targetDocId, data: payload });
-        setError('');
+        setEntry({ docId: targetDocId, data: payload, settled: true, error: '' });
       } catch (err) {
+        // 被取消或被更新的请求既不算结束，也不写错误。
         if (controller.signal.aborted || seq !== seqRef.current) return;
-        setError(err instanceof Error ? err.message : '加载文档失败');
+        const message = err instanceof Error ? err.message : '加载文档失败';
+        setEntry((prev) =>
+          prev.docId === targetDocId
+            ? { ...prev, settled: true, error: message }
+            : { docId: targetDocId, data: null, settled: true, error: message }
+        );
       } finally {
-        if (seq === seqRef.current) {
-          setLoading(false);
-          setRefreshing(false);
-        }
+        if (seq === seqRef.current) setRefreshing(false);
       }
     },
     []
@@ -98,10 +153,8 @@ export function useDocDetail(docId: string | null): UseDocDetailResult {
     if (!docId) {
       abortRef.current?.abort();
       seqRef.current += 1;
-      setState(null);
-      setLoading(false);
+      setEntry(EMPTY_STATE);
       setRefreshing(false);
-      setError('');
       return;
     }
 
@@ -113,10 +166,8 @@ export function useDocDetail(docId: string | null): UseDocDetailResult {
     if (summary) {
       const cached = detailCache.get(cacheKey(docId, summary.mtimeIso));
       if (cached) {
-        setState({ docId, data: cached });
-        setLoading(false);
+        setEntry({ docId, data: cached, settled: true, error: '' });
         setRefreshing(false);
-        setError('');
         return;
       }
     } else if (!corpus) {
@@ -124,24 +175,20 @@ export function useDocDetail(docId: string | null): UseDocDetailResult {
       // corpus-driven effect below will confirm the mtime afterwards.
       const cached = findCachedForDoc(docId);
       if (cached) {
-        setState({ docId, data: cached });
-        setLoading(false);
+        setEntry({ docId, data: cached, settled: true, error: '' });
         setRefreshing(false);
-        setError('');
         return;
       }
     }
 
     if (
       summary &&
-      state?.docId === docId &&
-      state.data.doc.mtimeIso === summary.mtimeIso
+      entry.docId === docId &&
+      entry.data?.doc.mtimeIso === summary.mtimeIso
     ) {
-      setLoading(false);
       return;
     }
 
-    setError('');
     void fetchDetail(docId);
     // State is read through the render closure on purpose: the effect is keyed
     // by document identity and mtime, not by every fetched payload.
@@ -161,9 +208,10 @@ export function useDocDetail(docId: string | null): UseDocDetailResult {
 
   return {
     data,
-    loading: loading && !data,
+    loading: phase === 'loading',
     refreshing,
-    error,
+    error: current.error,
+    settled: current.settled,
     refresh,
   };
 }

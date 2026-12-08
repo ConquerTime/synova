@@ -31,11 +31,12 @@ import { DocRouteStartCard } from './doc/DocRouteStartCard';
 import { HtmlDocPreview } from './doc/HtmlDocPreview';
 import { useDocDetail } from './doc/useDocDetail';
 import { useDocOutline } from './doc/useDocOutline';
+import { resolveDocDetailPhase } from '@/lib/kb/doc-detail-phase';
 import { useReadingProgress } from './doc/useReadingProgress';
 import { normalizeStudyMode, parseStudyMode } from '@/lib/kb/study-mode';
 import {
   buildRouteHref,
-  computeRouteProgress,
+  buildRouteView,
   getRouteProgress,
   parseRouteId,
   validRouteMembers,
@@ -256,7 +257,13 @@ export function DocReaderView({ docId }: { docId: string }) {
     corpus?.routes?.map((route) => route.id)
   );
 
-  const { data, loading, error, refresh } = useDocDetail(docId);
+  const { data, error, settled, refresh } = useDocDetail(docId);
+  const phase = resolveDocDetailPhase({
+    docId,
+    hasData: Boolean(data),
+    settled,
+    error,
+  });
 
   const currentDocId = data?.doc.id ?? null;
   const routes = corpus?.routes;
@@ -312,18 +319,19 @@ export function DocReaderView({ docId }: { docId: string }) {
     [activeRoute, router]
   );
 
-  const activeValidMembers = useMemo(
-    () => (activeRoute ? validRouteMembers(activeRoute) : []),
-    [activeRoute]
+  const activeRouteView = useMemo(
+    () =>
+      activeRoute
+        ? buildRouteView(
+            activeRoute,
+            getRouteProgress(routeState, activeRoute.id),
+            currentDocId
+          )
+        : null,
+    [activeRoute, routeState, currentDocId]
   );
-  const activeIndex = activeValidMembers.findIndex(
-    (member) => member.docId === currentDocId
-  );
-  const prevDocId = activeIndex > 0 ? activeValidMembers[activeIndex - 1].docId : null;
-  const nextDocId =
-    activeIndex >= 0 && activeIndex < activeValidMembers.length - 1
-      ? activeValidMembers[activeIndex + 1].docId
-      : null;
+  const prevDocId = activeRouteView?.prev?.docId ?? null;
+  const nextDocId = activeRouteView?.next?.docId ?? null;
 
   const goPrevRouteDoc = useCallback(() => {
     if (prevDocId) goToRouteDoc(prevDocId);
@@ -787,7 +795,7 @@ export function DocReaderView({ docId }: { docId: string }) {
     [data, createRevisionItem, openQueueDrawer]
   );
 
-  if (loading && !data) {
+  if (phase === 'loading' || phase === 'idle') {
     return (
       <div className="p-8 text-sm text-[var(--ink-secondary)]">
         正在加载《{docId}》…
@@ -795,7 +803,7 @@ export function DocReaderView({ docId }: { docId: string }) {
     );
   }
 
-  if (!data) {
+  if (phase === 'error') {
     return (
       <div className="mx-auto max-w-3xl p-8">
         <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">
@@ -812,6 +820,9 @@ export function DocReaderView({ docId }: { docId: string }) {
       </div>
     );
   }
+
+  // ready 阶段必有正文；这里只做类型收窄。
+  if (!data) return null;
 
   const { doc, neighbors, brokenLinks, reviewRecord } = data;
   const activeRevisionCount = countActiveItemsForDoc(revisionQueue?.items ?? [], doc.relPath);
@@ -1153,16 +1164,14 @@ export function DocReaderView({ docId }: { docId: string }) {
         </div>
       ) : null}
 
-      {!fullscreenActive && activeRoute && (
+      {!fullscreenActive && activeRouteView && (
         <DocRouteBar
-          route={activeRoute}
-          currentDocId={doc.id}
-          progress={getRouteProgress(routeState, activeRoute.id)}
+          view={activeRouteView}
           open={routeOpen}
           onToggleOpen={() => setRouteOpen((open) => !open)}
           onNavigate={goToRouteDoc}
           onSetCompleted={handleSetRouteCompleted}
-          onBackToMap={() => router.push(docHref(activeRoute.mapDocId))}
+          onBackToMap={() => router.push(docHref(activeRouteView.mapDocId))}
         />
       )}
 
@@ -1175,17 +1184,15 @@ export function DocReaderView({ docId }: { docId: string }) {
             : 'mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 gap-6 px-6 py-6 lg:grid-cols-12'
         }
       >
-        {fullscreenActive && activeRoute && (
+        {fullscreenActive && activeRouteView && (
           <div ref={fullscreenRouteBarRef} className="sticky top-0 z-20">
             <DocRouteBar
-              route={activeRoute}
-              currentDocId={doc.id}
-              progress={getRouteProgress(routeState, activeRoute.id)}
+              view={activeRouteView}
               open={routeOpen}
               onToggleOpen={() => setRouteOpen((open) => !open)}
               onNavigate={goToRouteDoc}
               onSetCompleted={handleSetRouteCompleted}
-              onBackToMap={() => router.push(docHref(activeRoute.mapDocId))}
+              onBackToMap={() => router.push(docHref(activeRouteView.mapDocId))}
               compact
             />
           </div>
@@ -1225,7 +1232,7 @@ export function DocReaderView({ docId }: { docId: string }) {
             />
           )}
 
-          {!isHtml && activeRoute && (
+          {!isHtml && activeRouteView && (
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-4 py-3 text-xs">
               <button
                 type="button"
@@ -1237,11 +1244,8 @@ export function DocReaderView({ docId }: { docId: string }) {
                 <span>上一篇</span>
               </button>
               <span className="text-[var(--ink-secondary)]">
-                第 {activeIndex + 1} / {activeValidMembers.length} 篇 · 已完成{' '}
-                {computeRouteProgress(
-                  activeRoute,
-                  getRouteProgress(routeState, activeRoute.id)
-                ).completed}
+                第 {activeRouteView.position} / {activeRouteView.total} 篇 · 已完成{' '}
+                {activeRouteView.completed}
               </span>
               <button
                 type="button"

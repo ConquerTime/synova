@@ -321,6 +321,89 @@ export function computeRouteProgress(
   };
 }
 
+export interface RouteViewMember extends KbRouteMember {
+  /** 断链成员不编号；其余按可打开成员顺序从 1 起。 */
+  number: number | null;
+  done: boolean;
+  current: boolean;
+}
+
+export interface RouteNeighbor {
+  docId: string;
+  title: string;
+}
+
+/**
+ * 一次推导阅读路线的全部呈现状态：成员编号、完成态、当前位置、
+ * 上一篇/下一篇与完成比。调用者（路线栏、页脚、快捷键）只消费该视图，
+ * 不再各自过滤断链成员或重算下标。
+ */
+export interface RouteView {
+  routeId: string;
+  mapDocId: string;
+  title: string;
+  /** 地图顺序的全部成员，包含断链占位。 */
+  members: RouteViewMember[];
+  /** 可打开成员数（不含断链）。 */
+  total: number;
+  completed: number;
+  ratio: number;
+  /** 当前文档在可打开成员中的 0-based 下标；不在路线内为 -1。 */
+  index: number;
+  /** 当前文档的 1-based 位置；不在路线内为 0。 */
+  position: number;
+  prev: RouteNeighbor | null;
+  next: RouteNeighbor | null;
+}
+
+export function buildRouteView(
+  route: KbRoute,
+  progress: ReadingRouteProgress,
+  currentDocId: string | null | undefined = null
+): RouteView {
+  const valid = validRouteMembers(route);
+  const completedIds = new Set(progress.completedDocIds);
+  const index = currentDocId
+    ? valid.findIndex((member) => member.docId === currentDocId)
+    : -1;
+
+  let number = 0;
+  const members: RouteViewMember[] = route.members.map((member) => {
+    const docId =
+      typeof member.docId === 'string' && !member.broken ? member.docId : null;
+    return {
+      ...member,
+      number: docId ? (number += 1) : null,
+      done: docId !== null && completedIds.has(docId),
+      current: docId !== null && docId === currentDocId,
+    };
+  });
+
+  const completed = valid.filter((member) =>
+    completedIds.has(member.docId)
+  ).length;
+  const toNeighbor = (
+    member: (typeof valid)[number] | undefined
+  ): RouteNeighbor | null =>
+    member ? { docId: member.docId, title: member.title } : null;
+
+  return {
+    routeId: route.id,
+    mapDocId: route.mapDocId,
+    title: route.title,
+    members,
+    total: valid.length,
+    completed,
+    ratio: valid.length > 0 ? completed / valid.length : 0,
+    index,
+    position: index >= 0 ? index + 1 : 0,
+    prev: toNeighbor(index > 0 ? valid[index - 1] : undefined),
+    next: toNeighbor(
+      index >= 0 && index < valid.length - 1 ? valid[index + 1] : undefined
+    ),
+  };
+}
+
 /** Resume at the last visited doc when it is still a member; otherwise the first. */
 export function resolveRouteResumeDocId(
   route: KbRoute,
