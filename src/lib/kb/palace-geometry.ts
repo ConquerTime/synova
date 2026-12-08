@@ -190,7 +190,7 @@ export interface PalaceGeometry {
   edges: PalaceEdgeLayout[];
 }
 
-export const PALACE_CANVAS_WIDTH = 680;
+export const PALACE_CANVAS_WIDTH = 820;
 const ROOF_BOTTOM = 40;
 const PILL_HEIGHT = 18;
 
@@ -270,13 +270,44 @@ function rectsOverlap(r1: PillRect, r2: PillRect, padX: number, padY: number): b
   );
 }
 
+interface StackCorridorInfo {
+  corridorYs: number[];
+  corridorHasPipe: boolean[];
+  floorOfRoom: Map<string, number>;
+  stairX: number;
+  stairW: number;
+  shaftLaneCursor: number;
+  corridorLaneCounts: Map<number, number>;
+}
+
+function nextCorridorLaneOffset(
+  stackInfo: StackCorridorInfo,
+  corridorIdx: number,
+  side: 'upper' | 'lower' | 'center'
+): number {
+  const hasPipe = Boolean(stackInfo.corridorHasPipe[corridorIdx]);
+  const key = corridorIdx * 10 + (side === 'upper' ? 1 : side === 'lower' ? 2 : 0);
+  const count = stackInfo.corridorLaneCounts.get(key) ?? 0;
+  stackInfo.corridorLaneCounts.set(key, count + 1);
+
+  if (hasPipe) {
+    // 有楼板过渡条时走过渡条上方或下方的专用线槽，不穿楼板文字
+    const base = side === 'upper' ? -12 : side === 'lower' ? 12 : -12;
+    const step = side === 'upper' ? -2.5 : 2.5;
+    return base + (count % 2) * step;
+  }
+  const offsets = [0, -4, 4, -7, 7];
+  return offsets[count % offsets.length];
+}
+
 function routeLink(
   palace: Palace,
   link: PalaceLink,
   boxes: Map<string, RawBox>,
   canvasW: number,
   canvasH: number,
-  laneOffsetY = 0
+  laneOffsetY = 0,
+  stackInfo?: StackCorridorInfo
 ): { path: string; lx: number; ly: number } | null {
   const fromId = String(link.from);
   const toId = String(link.to);
@@ -290,6 +321,83 @@ function routeLink(
   const bcy = b.y + b.h / 2;
   const dx = bcx - acx;
   const dy = bcy - acy;
+
+  // stack 布局专用：所有连线走楼层走廊 + 右侧楼梯动线井，实现 0 穿房
+  if (stackInfo && stackInfo.corridorYs.length > 0) {
+    const fFrom = stackInfo.floorOfRoom.get(fromId);
+    const fTo = stackInfo.floorOfRoom.get(toId);
+    if (fFrom !== undefined && fTo !== undefined) {
+      const floorDelta = Math.abs(fTo - fFrom);
+
+      // 1) 同层连线：进相邻楼层走廊绕行
+      if (floorDelta === 0) {
+        const useBelow = fFrom < stackInfo.corridorYs.length;
+        const corrIdx = useBelow ? fFrom : fFrom - 1;
+        const side = useBelow ? 'upper' : 'lower';
+        const corrY = stackInfo.corridorYs[corrIdx] + nextCorridorLaneOffset(stackInfo, corrIdx, side);
+        const sideOff = Math.min(34, a.w * 0.25);
+        const x1 = dx > 0 ? a.x + a.w - sideOff : a.x + sideOff;
+        const x2 = dx > 0 ? b.x + sideOff : b.x + b.w - sideOff;
+        const y1 = useBelow ? a.y + a.h : a.y;
+        const y2 = useBelow ? b.y + b.h + 2 : b.y - 2;
+        const path = `M ${x1} ${y1} L ${x1} ${corrY} L ${x2} ${corrY} L ${x2} ${y2}`;
+        return { path, lx: (x1 + x2) / 2, ly: corrY };
+      }
+
+      // 2) 相邻层连线：直接走两层之间的水平走廊，0 穿房
+      if (floorDelta === 1) {
+        const goingDown = fTo > fFrom;
+        const corrIdx = Math.min(fFrom, fTo);
+        const side = stackInfo.corridorHasPipe[corrIdx]
+          ? goingDown
+            ? 'upper'
+            : 'lower'
+          : 'center';
+        const corrY = stackInfo.corridorYs[corrIdx] + nextCorridorLaneOffset(stackInfo, corrIdx, side);
+        const x1 = acx;
+        const x2 = bcx;
+        const y1 = goingDown ? a.y + a.h : a.y;
+        const y2 = goingDown ? b.y - 2 : b.y + b.h + 2;
+        const path = `M ${x1} ${y1} L ${x1} ${corrY} L ${x2} ${corrY} L ${x2} ${y2}`;
+        return { path, lx: (x1 + x2) / 2, ly: corrY };
+      }
+
+      // 3) 跨 >= 2 层长距离连线：出房进最近走廊 -> 右侧楼梯动线井垂直分槽 -> 目标楼层走廊入房
+      const goingDown = fTo > fFrom;
+      const startCorrIdx = goingDown ? fFrom : fFrom - 1;
+      const endCorrIdx = goingDown ? fTo - 1 : fTo;
+      const startSide = goingDown ? 'upper' : 'lower';
+      const endSide = goingDown ? 'lower' : 'upper';
+
+      const corrY1 =
+        stackInfo.corridorYs[startCorrIdx] +
+        nextCorridorLaneOffset(stackInfo, startCorrIdx, startSide);
+      const corrY2 =
+        stackInfo.corridorYs[endCorrIdx] +
+        nextCorridorLaneOffset(stackInfo, endCorrIdx, endSide);
+
+      const slot = stackInfo.shaftLaneCursor;
+      stackInfo.shaftLaneCursor += 1;
+      // 楼梯井右侧预留 16px 给“楼梯动线井”竖排文字，左侧分槽排布垂直管线
+      const usableShaftW = Math.max(12, stackInfo.stairW - 22);
+      const laneStep = 5.5;
+      const maxSlots = Math.max(1, Math.floor(usableShaftW / laneStep));
+      const shaftX = Math.round((stackInfo.stairX + 6 + (slot % maxSlots) * laneStep) * 10) / 10;
+
+      const x1 = acx;
+      const y1 = goingDown ? a.y + a.h : a.y;
+      const x2 = bcx;
+      const y2 = goingDown ? b.y - 2 : b.y + b.h + 2;
+      const path = `M ${x1} ${y1} L ${x1} ${corrY1} L ${shaftX} ${corrY1} L ${shaftX} ${corrY2} L ${x2} ${corrY2} L ${x2} ${y2}`;
+
+      // 优先将短标锚定在无楼板管道文案的走廊段上
+      const preferEnd =
+        stackInfo.corridorHasPipe[startCorrIdx] && !stackInfo.corridorHasPipe[endCorrIdx];
+      const anchorY = preferEnd ? corrY2 : corrY1;
+      const anchorX = preferEnd ? (x2 + shaftX) / 2 : (x1 + shaftX) / 2;
+      return { path, lx: anchorX, ly: anchorY };
+    }
+  }
 
   if (Math.abs(dy) < 28) {
     // 同一水平行：绕进相邻走廊，避免连线与胶囊遮挡房间正文
@@ -417,14 +525,15 @@ export function computePalaceGeometry(palace: Palace): PalaceGeometry {
   };
 
   const layout = palace.layout || 'stack';
+  let stackInfo: StackCorridorInfo | undefined;
 
   if (layout === 'stack' && Array.isArray(palace.floors) && palace.floors.length > 0) {
     const railX = 22;
-    const railW = 54;
-    const roomStartX = 84;
-    const stairW = 28;
+    const railW = 64;
+    const roomStartX = railX + railW + 10;
+    const stairW = 44;
     const roomAreaW = W - roomStartX - stairW - 22;
-    const gapX = 10;
+    const gapX = 12;
     let curY = ROOF_BOTTOM + 12;
 
     const pipeAfterMap = new Map<number, { tone?: PalaceTone; label?: string }>();
@@ -433,6 +542,10 @@ export function computePalaceGeometry(palace: Palace): PalaceGeometry {
         pipeAfterMap.set(pipe.afterFloor, pipe);
       }
     }
+
+    const corridorYs: number[] = [];
+    const corridorHasPipe: boolean[] = [];
+    const floorOfRoom = new Map<string, number>();
 
     const topY = curY;
     palace.floors.forEach((fl, fi) => {
@@ -457,6 +570,7 @@ export function computePalaceGeometry(palace: Palace): PalaceGeometry {
       const zoneLabel = [fl.badge, fl.title].filter(Boolean).join(' · ');
       ids.forEach((id, idx) => {
         const rx = roomStartX + idx * (cellW + gapX);
+        floorOfRoom.set(id, fi);
         setBox(id, {
           x: rx,
           y: curY,
@@ -469,8 +583,11 @@ export function computePalaceGeometry(palace: Palace): PalaceGeometry {
       });
 
       const pipe = pipeAfterMap.get(fi);
+      const hasPipeLabel = Boolean(pipe?.label);
       if (fi < palace.floors!.length - 1) {
-        const slabY = curY + rowH + (pipe ? 15 : 8);
+        const slabY = curY + rowH + (hasPipeLabel ? 17 : 10);
+        corridorYs.push(slabY);
+        corridorHasPipe.push(hasPipeLabel);
         archLayers.push({
           type: 'slab',
           x: roomStartX,
@@ -480,16 +597,26 @@ export function computePalaceGeometry(palace: Palace): PalaceGeometry {
           label: pipe?.label ?? '',
         });
       }
-      curY += rowH + (pipe ? 30 : 16);
+      curY += rowH + (hasPipeLabel ? 34 : 20);
     });
 
+    const stairX = roomStartX + roomAreaW + 8;
     archLayers.push({
       type: 'stairwell',
-      x: roomStartX + roomAreaW + 6,
+      x: stairX,
       y: topY,
       w: stairW,
       h: Math.max(40, curY - topY - 12),
     });
+    stackInfo = {
+      corridorYs,
+      corridorHasPipe,
+      floorOfRoom,
+      stairX,
+      stairW,
+      shaftLaneCursor: 0,
+      corridorLaneCounts: new Map(),
+    };
     H = curY + 14;
   } else if (layout === 'wings' && palace.wings) {
     const wg = palace.wings;
@@ -637,7 +764,7 @@ export function computePalaceGeometry(palace: Palace): PalaceGeometry {
     const satH = 108;
     const yardY = northY + satH + 12;
     const yardH = 166;
-    const centerW = 296;
+    const centerW = 340;
     const centerH = 112;
     const centerX = (W - centerW) / 2;
     const centerY = yardY + (yardH - centerH) / 2;
@@ -858,15 +985,18 @@ export function computePalaceGeometry(palace: Palace): PalaceGeometry {
   const bandOffsets = [0, -7, 7, -13, 13];
 
   for (const link of palace.links ?? []) {
-    const base = routeLink(palace, link, boxes, W, H, 0);
+    const base = routeLink(palace, link, boxes, W, H, 0, stackInfo);
     if (!base) continue;
-    const bandKey = Math.round(base.ly / 22);
-    const count = bandCounts.get(bandKey) ?? 0;
-    bandCounts.set(bandKey, count + 1);
-    const routed =
-      count === 0
-        ? base
-        : (routeLink(palace, link, boxes, W, H, bandOffsets[count % bandOffsets.length]) ?? base);
+    let routed = base;
+    if (!stackInfo) {
+      const bandKey = Math.round(base.ly / 22);
+      const count = bandCounts.get(bandKey) ?? 0;
+      bandCounts.set(bandKey, count + 1);
+      routed =
+        count === 0
+          ? base
+          : (routeLink(palace, link, boxes, W, H, bandOffsets[count % bandOffsets.length]) ?? base);
+    }
 
     const edgeIndex = edges.length + 1;
     const shortLabel = link.label ? extractShortEdgeLabel(link.label) : '';

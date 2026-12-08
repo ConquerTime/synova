@@ -7,6 +7,7 @@ import {
   computePalaceGeometry,
   getPalaceToneStyle,
   measureSlabPillWidth,
+  measureTextPx,
   type PalaceArchLayer,
   type PalaceDoorSide,
   type PalaceEdgeLayout,
@@ -450,6 +451,8 @@ function ArchLayerItem({ layer }: { layer: PalaceArchLayer }) {
     for (let sy = layer.y + 12; sy < layer.y + layer.h - 10; sy += 12) {
       steps.push(sy);
     }
+    const dividerX = layer.x + Math.max(14, layer.w - 18);
+    const labelX = layer.x + layer.w - 9;
     return (
       <g>
         <rect
@@ -459,26 +462,36 @@ function ArchLayerItem({ layer }: { layer: PalaceArchLayer }) {
           height={layer.h}
           rx={4}
           fill="var(--bg-tint, #f4f4f5)"
-          fillOpacity={0.6}
+          fillOpacity={0.55}
           stroke="var(--line-hairline, #d4d4d8)"
+        />
+        {/* 左侧管线竖井分隔虚线：跨层连线走左侧竖井，右侧保留楼梯踏步与标识 */}
+        <line
+          x1={dividerX}
+          y1={layer.y + 4}
+          x2={dividerX}
+          y2={layer.y + layer.h - 4}
+          stroke="var(--line-hairline, #d4d4d8)"
+          strokeWidth={0.9}
+          strokeDasharray="3 3"
         />
         {steps.map((sy) => (
           <line
             key={sy}
-            x1={layer.x + 5}
+            x1={dividerX + 3}
             y1={sy}
-            x2={layer.x + layer.w - 5}
+            x2={layer.x + layer.w - 4}
             y2={sy}
             stroke="currentColor"
-            opacity={0.16}
-            strokeWidth={1.2}
+            opacity={0.14}
+            strokeWidth={1.1}
           />
         ))}
         <text
-          x={layer.x + layer.w / 2}
+          x={labelX}
           y={layer.y + layer.h / 2}
           textAnchor="middle"
-          fontSize={9}
+          fontSize={8.8}
           fill="#71717a"
           style={{ writingMode: 'vertical-rl' }}
         >
@@ -596,24 +609,29 @@ function RoomNode({
   const rad = node.isCenter ? 14 : 6;
   const statusKind: 'ok' | 'blur' | null = clean ? 'ok' : weak ? 'blur' : null;
 
-  const locusFont = node.width < 210 ? 11.2 : 12.2;
-  const locusAvail = node.width - 46 - (statusKind ? 24 : 4);
-  const textSafeW = room.scene
-    ? Math.max(node.width - 78, node.width * 0.62)
-    : node.width - 20;
-  const y2 = node.y + (node.height >= 100 ? 50 : node.height >= 82 ? 45 : 43);
-  const y3 = node.y + (node.height >= 100 ? 72 : node.height >= 82 ? 66 : 60);
+  const locusFont = node.width < 220 ? 11.4 : 12.2;
+  const linkBadgeReserve = linkBadge ? Math.ceil(measureTextPx(linkBadge, 9.5)) + 10 : 0;
+  const statusReserve = statusKind ? 24 : 0;
+  const locusAvail = Math.max(48, node.width - 46 - Math.max(statusReserve, linkBadgeReserve));
 
-  const scScale = node.height >= 100 ? 0.96 : 0.78;
+  const scScale = node.height >= 100 ? 0.86 : 0.72;
   const scW = 64 * scScale;
   const scH = 48 * scScale;
   const scX = node.x + node.width - scW - 7;
   const scY = node.y + node.height - scH - 5;
 
-  const tFont = node.width < 210 ? 11.2 : 12;
+  // 主标题位于中上部，不与右下角线稿重叠，可享完整卡片宽度；副标题避让右下角线稿
+  const titleSafeW = node.width - 20;
+  const cueSafeW = room.scene
+    ? Math.max(node.width - scW - 18, node.width * 0.66)
+    : node.width - 20;
+  const y2 = node.y + (node.height >= 100 ? 49 : node.height >= 82 ? 44 : 42);
+  const y3 = node.y + (node.height >= 100 ? 71 : node.height >= 82 ? 65 : 59);
+
+  const tFont = node.width < 220 ? 11.4 : 12;
   const badgeW =
     room.badge && node.height >= 94
-      ? Math.min(textSafeW, Math.max(82, room.badge.length * 10 + 16))
+      ? Math.min(cueSafeW, Math.max(82, room.badge.length * 10 + 16))
       : 0;
 
   return (
@@ -684,7 +702,7 @@ function RoomNode({
         <g
           className="mp-room-scene"
           transform={`translate(${scX.toFixed(1)},${scY.toFixed(1)}) scale(${scScale})`}
-          opacity={selected ? 0.48 : 0.26}
+          opacity={selected ? 0.42 : 0.2}
           pointerEvents="none"
         >
           <SceneProp scene={room.scene} color={tone.c} />
@@ -761,7 +779,7 @@ function RoomNode({
           <rect
             x={node.x + 10}
             y={y2 - 14}
-            width={Math.min(textSafeW, 166)}
+            width={Math.min(cueSafeW, 166)}
             height={22}
             rx={5}
             fill="var(--bg-tint, #e4e4e7)"
@@ -770,7 +788,7 @@ function RoomNode({
             strokeWidth={1}
           />
           <text
-            x={node.x + 10 + Math.min(textSafeW, 166) / 2}
+            x={node.x + 10 + Math.min(cueSafeW, 166) / 2}
             y={y2 + 1}
             textAnchor="middle"
             fontSize={10.2}
@@ -789,11 +807,11 @@ function RoomNode({
             fontWeight={800}
             fill={tone.c}
           >
-            {clipText(room.svgTitle || room.techTitle, textSafeW, tFont)}
+            {clipText(room.svgTitle || room.techTitle, titleSafeW, tFont)}
           </text>
           {room.shortCue && node.height >= 70 && (
             <text x={node.x + 10} y={y3} fontSize={10.2} fill="#71717a">
-              {clipText(room.shortCue, textSafeW, 10.2)}
+              {clipText(room.shortCue, cueSafeW, 10.2)}
             </text>
           )}
           {room.badge && node.height >= 94 && badgeW > 0 && (
@@ -1075,7 +1093,7 @@ export function PalaceBlueprint({
           fontWeight={700}
           fill="currentColor"
         >
-          {clipText(palace.roofLabel || `▲ ${palace.title} ▲`, 470, 11.8)}
+          {clipText(palace.roofLabel || `▲ ${palace.title} ▲`, 580, 11.8)}
         </text>
 
         {/* 建筑结构层（庭院回廊 / 楼层标尺 / 楼板管道 / 楼梯井 / 传送带） */}
@@ -1100,22 +1118,22 @@ export function PalaceBlueprint({
           );
         })}
 
-        {/* 背景因果连线层：默认沉底在房间下方，避免遮挡正文 */}
+        {/* 背景因果连线层：走廊与竖井走线默认沉底，零穿房且不挡正文 */}
         {backgroundEdges.length > 0 && (
           <g className="mp-links-bg-layer" pointerEvents="none">
             {backgroundEdges.map(({ edge, idx }) => {
               const style = edge.tone ? getPalaceToneStyle(edge.tone) : null;
               const col = style ? style.c : '#71717a';
-              const bgOpacity = showAllLinks ? (hasAnyFocus ? 0.22 : 0.52) : hasAnyFocus ? 0.1 : 0.2;
+              const bgOpacity = showAllLinks ? (hasAnyFocus ? 0.26 : 0.68) : hasAnyFocus ? 0.12 : 0.3;
               return (
                 <path
                   key={`link-bg-${edge.from}-${edge.to}-${idx}`}
                   d={edge.path}
                   fill="none"
                   stroke={col}
-                  strokeWidth={showAllLinks ? 1.4 : 1.2}
+                  strokeWidth={showAllLinks ? 1.5 : 1.3}
                   strokeDasharray={edge.dashed ? '4 3' : undefined}
-                  markerEnd={showAllLinks ? markerForTone(edge.tone) : undefined}
+                  markerEnd={markerForTone(edge.tone)}
                   opacity={bgOpacity}
                 />
               );

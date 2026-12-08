@@ -196,3 +196,89 @@ test('compact edge labels avoid slab transition pills and carry 1-based indexes'
     assert.equal(overlapSlab, false, `连线标签 ${edge.index} 不应与楼板过渡标签重叠`);
   });
 });
+
+function parseOrthogonalSegments(path: string): Array<[number, number, number, number]> {
+  const pts: Array<[number, number]> = [];
+  const re = /[ML]\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(path)) !== null) {
+    pts.push([Number(match[1]), Number(match[2])]);
+  }
+  const segs: Array<[number, number, number, number]> = [];
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    segs.push([pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]]);
+  }
+  return segs;
+}
+
+function segmentCrossesBoxInterior(
+  seg: [number, number, number, number],
+  box: { x: number; y: number; width: number; height: number }
+): boolean {
+  const [x1, y1, x2, y2] = seg;
+  const eps = 1;
+  const minX = box.x + eps;
+  const maxX = box.x + box.width - eps;
+  const minY = box.y + eps;
+  const maxY = box.y + box.height - eps;
+
+  if (Math.abs(x1 - x2) < 0.01) {
+    // 垂直线段
+    const lo = Math.min(y1, y2);
+    const hi = Math.max(y1, y2);
+    return x1 > minX && x1 < maxX && hi > minY && lo < maxY;
+  }
+  if (Math.abs(y1 - y2) < 0.01) {
+    // 水平线段
+    const lo = Math.min(x1, x2);
+    const hi = Math.max(x1, x2);
+    return y1 > minY && y1 < maxY && hi > minX && lo < maxX;
+  }
+  return false;
+}
+
+test('stack layout routes cross-floor links through corridors and stairwell with zero room crossings', () => {
+  const palace = asPalace('stack');
+  palace.floors = [
+    { badge: '4F', title: '顶层', tone: 'amber', rooms: ['overview'] },
+    { badge: '3F', title: '中上', tone: 'violet', rooms: ['ingest', 'index'] },
+    { badge: '2F', title: '中下', tone: 'blue', rooms: ['retrieve', 'rerank'] },
+    { badge: '1F', title: '底层', tone: 'rose', rooms: ['eval'] },
+  ];
+  palace.pipes = [
+    { afterFloor: 0, tone: 'blue', label: '顶层到中上过渡 →' },
+    { afterFloor: 2, tone: 'rose', label: '中下到底层过渡 ↓' },
+  ];
+  palace.links = [
+    { from: 'overview', to: 'eval', label: '跨三层下行：走楼梯井' },
+    { from: 'eval', to: 'overview', label: '跨三层上行：回溯顶层' },
+    { from: 'ingest', to: 'rerank', label: '相邻层斜连：走楼层走廊' },
+    { from: 'ingest', to: 'index', label: '同层横向：走相邻走廊' },
+  ] as PalaceLink[];
+
+  const geometry = computePalaceGeometry(palace);
+  const stairwell = geometry.archLayers.find((layer) => layer.type === 'stairwell');
+  assert.ok(stairwell && stairwell.type === 'stairwell');
+
+  const shaftXs: number[] = [];
+  for (const edge of geometry.edges) {
+    const segs = parseOrthogonalSegments(edge.path);
+    assert.ok(segs.length >= 3, `连线 ${edge.index} 应为正交多段线`);
+    for (const seg of segs) {
+      for (const node of geometry.nodes) {
+        assert.equal(
+          segmentCrossesBoxInterior(seg, node),
+          false,
+          `连线 ${edge.index} (${edge.from} -> ${edge.to}) 不得穿过房间 ${node.roomId}`
+        );
+      }
+      if (Math.abs(seg[0] - seg[2]) < 0.01 && seg[0] >= stairwell.x && seg[0] <= stairwell.x + stairwell.w) {
+        shaftXs.push(seg[0]);
+      }
+    }
+  }
+
+  // 两条跨多层连线均应进入楼梯井，且分配到不同垂直轨道
+  assert.equal(shaftXs.length, 2);
+  assert.notEqual(shaftXs[0], shaftXs[1]);
+});
