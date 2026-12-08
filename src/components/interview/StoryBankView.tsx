@@ -3,6 +3,7 @@
 import { BookMarked, HelpCircle } from 'lucide-react';
 import type { ProvenanceEntry, StarStory } from '@/lib/interview/types';
 import { STORY_PROVENANCE_META } from '@/lib/interview/story-provenance';
+import { normalizeStoryList } from '@/lib/interview/view-normalizers';
 import { InterviewMarkdown } from './InterviewMarkdown';
 import { ProvenanceBadge } from './ProvenanceBadge';
 
@@ -45,7 +46,9 @@ function storyProvenanceEntry(story: StarStory): ProvenanceEntry {
 }
 
 export function StoryBankView({ stories }: { stories: StarStory[] }) {
-  if (stories.length === 0) {
+  const safeStories = normalizeStoryList(stories);
+
+  if (safeStories.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-[var(--line-hairline)] bg-[var(--bg-surface)] p-8 text-center">
         <BookMarked className="mx-auto h-6 w-6 text-[var(--ink-secondary)]" />
@@ -69,7 +72,7 @@ export function StoryBankView({ stories }: { stories: StarStory[] }) {
         </p>
       </div>
 
-      {stories.map((story) => {
+      {safeStories.map((story) => {
         const meta = STORY_PROVENANCE_META[story.provenanceTier];
         return (
           <article

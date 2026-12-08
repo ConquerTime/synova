@@ -282,13 +282,13 @@ export function InterviewStudioShell() {
     {
       id: 'stories',
       label: '故事库',
-      desc: `${corpus.stories.length} 个 STAR 故事 · A/B/C/D 溯源`,
+      desc: `${(corpus.stories ?? []).length} 个 STAR 故事 · A/B/C/D 溯源`,
       icon: BookMarked,
     },
     {
       id: 'debriefs',
       label: '面试复盘',
-      desc: `${corpus.debriefs.length} 场真实复盘 · 优先级与薄弱点`,
+      desc: `${(corpus.debriefs ?? []).length} 场真实复盘 · 优先级与薄弱点`,
       icon: ClipboardList,
     },
   ];
@@ -471,9 +471,11 @@ export function InterviewStudioShell() {
         />
       )}
 
-      {activeTab === 'stories' && <StoryBankView stories={corpus.stories} />}
+      {activeTab === 'stories' && <StoryBankView stories={corpus.stories ?? []} />}
 
-      {activeTab === 'debriefs' && <InterviewDebriefsView debriefs={corpus.debriefs} />}
+      {activeTab === 'debriefs' && (
+        <InterviewDebriefsView debriefs={corpus.debriefs ?? []} />
+      )}
 
       <InterviewCommandPalette
         open={interviewPaletteOpen}

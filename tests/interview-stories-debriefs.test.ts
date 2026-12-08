@@ -8,6 +8,10 @@ import { parseDebriefsDirectory } from '../src/lib/interview/parsers/debriefs-pa
 import { parseStoryBank } from '../src/lib/interview/parsers/stories-parser';
 import { InterviewStore } from '../src/lib/interview/store';
 import { classifyStoryProvenance } from '../src/lib/interview/story-provenance';
+import {
+  normalizeDebriefList,
+  normalizeStoryList,
+} from '../src/lib/interview/view-normalizers';
 import { makeTempKb, removeTempKb } from './helpers/kb-fixtures';
 
 const STORY_BANK = `# STAR+R 故事库
@@ -421,4 +425,40 @@ stated_priorities: 42
   } finally {
     removeTempKb(kb);
   }
+});
+
+test('normalizeStoryList / normalizeDebriefList defend against legacy or undefined payloads', () => {
+  assert.deepEqual(normalizeStoryList(undefined), []);
+  assert.deepEqual(normalizeStoryList(null), []);
+  assert.deepEqual(normalizeStoryList('bad'), []);
+  assert.deepEqual(normalizeDebriefList(undefined), []);
+  assert.deepEqual(normalizeDebriefList({}), []);
+
+  // 旧缓存只有 followUpPrompts、缺少 followUpMarkdown 与其他字段时不得抛错
+  const [legacyStory] = normalizeStoryList([
+    { id: 'story-1', title: '旧缓存故事', situational: '背景', followUpPrompts: ['旧追问'] },
+  ]);
+  assert.equal(legacyStory.followUpMarkdown, '');
+  assert.equal(legacyStory.task, '');
+  assert.deepEqual(legacyStory.scenes, []);
+  assert.equal(legacyStory.provenanceTier, 'C');
+  assert.equal(legacyStory.provenanceRaw, '');
+
+  const [emptyStory] = normalizeStoryList([undefined]);
+  assert.equal(emptyStory.id, 'story-1');
+  assert.equal(emptyStory.title, '未命名故事');
+  assert.equal(emptyStory.followUpMarkdown, '');
+  assert.deepEqual(emptyStory.scenes, []);
+
+  const [legacyDebrief] = normalizeDebriefList([{ id: 'd1', company: '示例公司 G' }]);
+  assert.equal(legacyDebrief.outcome, 'unknown');
+  assert.deepEqual(legacyDebrief.statedPriorities, []);
+  assert.deepEqual(legacyDebrief.related, []);
+  assert.equal(legacyDebrief.sections.nextSteps, '');
+  assert.equal(legacyDebrief.bodyMarkdown, '');
+
+  const [nullDebrief] = normalizeDebriefList([null]);
+  assert.equal(nullDebrief.id, 'debrief-1');
+  assert.equal(nullDebrief.company, '');
+  assert.equal(nullDebrief.outcome, 'unknown');
 });

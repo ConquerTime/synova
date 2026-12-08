@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, ClipboardList, Quote } from 'lucide-react';
 import type { DebriefOutcome, InterviewDebrief } from '@/lib/interview/types';
+import { normalizeDebriefList } from '@/lib/interview/view-normalizers';
 import { InterviewMarkdown } from './InterviewMarkdown';
 
 const OUTCOME_META: Record<DebriefOutcome, { label: string; className: string }> = {
@@ -16,9 +17,10 @@ const OUTCOME_META: Record<DebriefOutcome, { label: string; className: string }>
 };
 
 export function InterviewDebriefsView({ debriefs }: { debriefs: InterviewDebrief[] }) {
-  const [expandedId, setExpandedId] = useState<string | null>(debriefs[0]?.id ?? null);
+  const safeDebriefs = normalizeDebriefList(debriefs);
+  const [expandedId, setExpandedId] = useState<string | null>(safeDebriefs[0]?.id ?? null);
 
-  if (debriefs.length === 0) {
+  if (safeDebriefs.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-[var(--line-hairline)] bg-[var(--bg-surface)] p-8 text-center">
         <ClipboardList className="mx-auto h-6 w-6 text-[var(--ink-secondary)]" />
@@ -37,11 +39,11 @@ export function InterviewDebriefsView({ debriefs }: { debriefs: InterviewDebrief
         <h2 className="text-base font-bold text-[var(--ink-primary)]">真实面试复盘</h2>
         <p className="text-xs text-[var(--ink-secondary)]">
           只读解析 <code className="font-mono">self/interviews/*.md</code> · 按日期倒序 ·{' '}
-          {debriefs.length} 场
+          {safeDebriefs.length} 场
         </p>
       </div>
 
-      {debriefs.map((debrief) => {
+      {safeDebriefs.map((debrief) => {
         const expanded = expandedId === debrief.id;
         const outcome = OUTCOME_META[debrief.outcome];
         return (
