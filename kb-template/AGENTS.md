@@ -31,7 +31,7 @@
 | `self/` | **个人·经历与资产**（`self/profile.md` 简历口径、工作项目复盘、STAR 故事库、真实面试复盘 `self/interviews/`、学习日志） | **最高事实口径（Ground Truth）**：**严禁 AI 编造、扩写或推测**项目指标、角色职责、上线数据与作者归属；不确定的数字标明出处或留白 | 个人 Ground Truth |
 | `spaces/` | **场景工作台**（阶段学习计划、面试冲刺包、分享提纲） | **投影层，只引不抄**：通过标准相对路径引用前三层节点完成组装，不把 `wiki/` 或 `self/` 的大段正文再复制一遍；面试冲刺场景投影可含轻量轮次映射与倒排时间表 | 派生视图 |
 
-`.kb/` 为 Companion App 侧车目录（存放 `review-state.json` 的 FSRS 复习记录、`ai-sessions/` 抽测记录等），AI **不要手动修改 `.kb/` 内部 JSON**，所有知识内容只写 `.md`。
+`.kb/` 为 Companion App 侧车目录（存放 `review-state.json` 的 FSRS 复习记录、`learning-state.json` 的学习态与计划进度、`revision-queue.json` 伴学/修订队列、`ai-sessions/` 抽测记录等），AI **不要手动修改 `.kb/` 内部 JSON**，统一经由 `synova queue` / `synova plan` / `synova study` 读写，所有知识内容只写 `.md`。
 
 ### 面试闭环目录约定（CRITICAL）
 
@@ -136,6 +136,24 @@ related:                         # 横向关联 / 个人实战落地（wiki <-> 
 
 - **边界**：成员可来自任意层；第一版不含 `.html` 原始资料；断链会以占位显示，请通过健康台账修复；没有该节或该节为空的地图不生成路线。
 - **唯一口径**：同一地图里若还有周次表、编号表等说明性内容，**以 `## 阅读路线` 为路线顺序的唯一口径**，其他内容只作补充说明。
+
+### 4. 阶段性学习计划（`spaces/study-plans/`）与伴学工作流
+
+- **职责解耦**：`wiki/_maps/` 的 `## 阅读路线` 是常青知识拓扑与参考顺序；`spaces/study-plans/*.md` 是阶段性执行计划。两者并存，不互相替代。
+- **显式 `## 学习阶段`**：需要 App `/plans` 工作台与 `synova plan` 命令识别的计划，用 `## 学习阶段` 到下一个 H1/H2 之间的 `###` 声明阶段：
+  - 上游资料：`- 资料：` / `- 上游：` 后的相对路径链接，或指向 `sources/` 的链接；
+  - 核心学习项：有序列表或任务列表中每个条目的**首个相对 `.md` 链接**，构成线性顺序；断链保留占位、不编号、不计入进度分母；
+  - 实践检查点：没有 `.md` 链接的任务列表项，key 形如 `1.1`。
+- **兼容模式**：没有 `## 学习阶段` 的旧计划会回退到 `map` 的 `## 阅读路线` 或 `related` 中的 `wiki/` / `self/` 链接，App 以轻提示标注；建议逐步补齐显式阶段。
+- **可选 Frontmatter**：`plan_status: active | paused | completed`、`journal`（学习日志相对路径）、`lab_ref`（仓外实验仓逻辑名，严禁绝对路径）、`map`（关联主题地图相对路径）。缺省 `plan_status` 由 `status` 推断：`stale → paused`、`evergreen → completed`、其余 `active`。
+- **学新与复习正交**：阅读中把文档标记「学完并加入复习」会写入 `.kb/learning-state.json`，并对尚无 FSRS 评分的文档激活次日到期；未学文档绝不进入复习到期队列。学习推进度与复习稳固度（分母仅计已学文档）在 `/plans` 与 `synova plan show` 中分开呈现。
+- **伴学反馈桥**：阅读页的伴学疑问/笔记与文档修订共用 `.kb/revision-queue.json`，条目带 `kind: revision | question | note` 与可选 `planId`。外部伴学 Agent 的推荐流：
+  1. `synova study brief --json` 读取开场状态包；
+  2. 用费曼解释、类比、带练或理解核对回应 `question` / `note` 条目；
+  3. 实验与最小复现放在仓外，证据回填 `self/journal/`；
+  4. `synova queue apply <id>` 回写处理结果，`synova plan check ... --status learned` 打卡学完，`synova plan checkpoint ... --key 1.1 --done` 勾选实践项；
+  5. 缺少事实或意图不清时用 `synova queue ask <id>` 追问，不阻断其余条目。
+- **公开技能**：`synova-study` 技能随 `synova sync --write` 分发到 `.agents/skills/synova-study/`，详细步骤见该技能 `SKILL.md`。
 
 ---
 

@@ -377,6 +377,65 @@ export function extractStages(markdown, fromRelPath, resolveLink) {
   return stages;
 }
 
+/**
+ * Reads ordered route members from a map's `## 阅读路线` section.
+ * Mirrors ADR-0002: top-level ordered list items, first relative `.md` link,
+ * duplicates keep the first occurrence, broken links stay as placeholders.
+ */
+export function extractRouteMembers(markdown, fromRelPath, resolveLink) {
+  const lines = String(markdown ?? '').replace(/\r\n/g, '\n').split('\n');
+  const members = [];
+  const seen = new Set();
+  let inSection = false;
+  let inFence = false;
+  let itemLines = null;
+
+  const flush = () => {
+    if (!itemLines) return;
+    const text = itemLines.join('\n');
+    itemLines = null;
+    const links = extractLinks(text).filter((link) => /\.md$/i.test(link.rawTarget));
+    if (links.length === 0) return;
+    const ref = resolveRef(fromRelPath, links[0].rawTarget, resolveLink);
+    if (!ref || ref.kind !== 'md') return;
+    const key = ref.docId ?? `raw:${links[0].rawTarget}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    members.push({ ...ref, label: links[0].label, rawTarget: links[0].rawTarget });
+  };
+
+  for (const line of lines) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+
+    const heading = line.match(/^ {0,3}(#{1,2})\s+(.+)$/);
+    if (heading) {
+      flush();
+      if (inSection) break;
+      const title = heading[2].replace(/\*\*/g, '').trim();
+      if (heading[1].length === 2 && title === '阅读路线') inSection = true;
+      continue;
+    }
+    if (!inSection) continue;
+
+    const orderedItem = line.match(/^ {0,3}\d+\.\s+(.*)$/);
+    if (orderedItem) {
+      flush();
+      itemLines = [orderedItem[1]];
+      continue;
+    }
+    if (itemLines) {
+      if (/^\s+\S/.test(line) || line.trim() === '') itemLines.push(line);
+      else flush();
+    }
+  }
+  flush();
+  return members;
+}
+
 /** Builds the single compatibility stage used when `## 学习阶段` is absent. */
 export function buildFallbackStage(members, title = FALLBACK_STAGE_TITLE) {
   const coreDocs = [];

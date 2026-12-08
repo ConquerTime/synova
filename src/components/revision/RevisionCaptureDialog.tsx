@@ -1,23 +1,45 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Loader2, X } from 'lucide-react';
+import { ClipboardCopy, Loader2, NotebookPen, Wrench, X } from 'lucide-react';
 import { useKb } from '@/components/KbProvider';
 import { describeAnchor } from '@/lib/kb/revision-queue/anchors';
-import type { RevisionAnchor, RevisionAiSnapshot, RevisionIntent } from '@/lib/kb/revision-queue/types';
+import type {
+  RevisionAnchor,
+  RevisionAiSnapshot,
+  RevisionIntent,
+  RevisionKind,
+} from '@/lib/kb/revision-queue/types';
 import type { KbDocDetail } from '@/lib/kb/types';
 
-const INTENT_OPTIONS: Array<{ value: RevisionIntent; label: string }> = [
+type CaptureMode = 'study' | 'revision';
+
+const STUDY_INTENTS: Array<{ value: RevisionIntent; label: string }> = [
+  { value: 'explain', label: '求通俗解释' },
+  { value: 'analogy', label: '求类比对比' },
+  { value: 'practice', label: '求实践题 / 带练' },
+  { value: 'check-understanding', label: '核对我的理解' },
+  { value: 'pitfall-note', label: '记录笔记 / 踩坑' },
+];
+
+const REVISION_INTENTS: Array<{ value: RevisionIntent; label: string }> = [
   { value: 'deepen', label: '补充深化' },
   { value: 'verify', label: '修正核实' },
   { value: 'distill-wiki', label: '提炼进 wiki' },
   { value: 'fix-link', label: '修复链接' },
 ];
 
+const KIND_LABELS: Record<RevisionKind, string> = {
+  revision: '文档修订',
+  question: '伴学疑问',
+  note: '伴学笔记',
+};
+
 export function RevisionCaptureDialog({
   open,
   doc,
   anchor,
+  planId = null,
   defaultNote = '',
   aiSnapshot = null,
   title = '记录修订项',
@@ -26,12 +48,14 @@ export function RevisionCaptureDialog({
   open: boolean;
   doc: KbDocDetail;
   anchor: RevisionAnchor;
+  planId?: string | null;
   defaultNote?: string;
   aiSnapshot?: RevisionAiSnapshot | null;
   title?: string;
   onClose: () => void;
 }) {
-  const { createRevisionItem, openQueueDrawer } = useKb();
+  const { createRevisionItem, openQueueDrawer, copyHandoffPrompt, copyStudyContext } = useKb();
+  const [mode, setMode] = useState<CaptureMode>('study');
   const [note, setNote] = useState(defaultNote);
   const [intent, setIntent] = useState<RevisionIntent | null>(null);
   const [targetPath, setTargetPath] = useState('');
@@ -40,25 +64,43 @@ export function RevisionCaptureDialog({
 
   useEffect(() => {
     if (!open) return;
+    setMode(planId && !aiSnapshot ? 'study' : 'revision');
     setNote(defaultNote);
     setIntent(doc.layer === 'sources' ? 'distill-wiki' : null);
     setTargetPath('');
     setError('');
     setBusy(false);
-  }, [open, defaultNote, doc.layer, anchor.kind, anchor.quote, anchor.heading]);
+  }, [open, planId, aiSnapshot, defaultNote, doc.layer, anchor.kind, anchor.quote, anchor.heading]);
 
   if (!open) return null;
 
   const isHtml = doc.kind === 'html';
   const isSources = doc.layer === 'sources';
+  const intentOptions = mode === 'study' ? STUDY_INTENTS : REVISION_INTENTS;
+  const kind: RevisionKind =
+    mode === 'revision' ? 'revision' : intent === 'pitfall-note' ? 'note' : 'question';
 
-  const submit = async () => {
+  const switchMode = (next: CaptureMode) => {
+    setMode(next);
+    setIntent((prev) => {
+      if (!prev) return prev;
+      const allowed = (next === 'study' ? STUDY_INTENTS : REVISION_INTENTS).some(
+        (option) => option.value === prev
+      );
+      return allowed ? prev : null;
+    });
+    setError('');
+  };
+
+  const submit = async (copyAfterSave: boolean) => {
     if (busy) return;
     setBusy(true);
     setError('');
     try {
-      await createRevisionItem({
+      const created = await createRevisionItem({
         channel: 'doc-reader',
+        kind,
+        planId: planId ?? null,
         relPath: doc.relPath,
         note,
         anchor,
@@ -67,6 +109,11 @@ export function RevisionCaptureDialog({
         aiSnapshot,
       });
       onClose();
+      if (copyAfterSave) {
+        if (mode === 'study') await copyStudyContext([created.item.id]);
+        else await copyHandoffPrompt([created.item.id]);
+        return;
+      }
       openQueueDrawer({ relPath: doc.relPath });
     } catch (err) {
       setError(err instanceof Error ? err.message : '加入修订队列失败');
@@ -89,20 +136,55 @@ export function RevisionCaptureDialog({
             <h2 className="text-sm font-semibold text-[var(--ink-primary)]">{title}</h2>
             <p className="mt-1 text-[11px] text-[var(--ink-secondary)]">
               {doc.relPath} · {doc.layer} 层{isHtml ? ' · HTML 原始资料' : ''}
+              {planId ? ` · 计划 ${planId}` : ''}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭修订项捕获"
+            aria-label="关闭捕获弹窗"
             className="rounded p-1 text-[var(--ink-secondary)] hover:bg-[var(--bg-tint)]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
+        <div className="mt-3 inline-flex w-full rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-1 text-[11px] font-medium">
+          <button
+            type="button"
+            onClick={() => switchMode('study')}
+            aria-pressed={mode === 'study'}
+            className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2.5 py-1.5 transition ${
+              mode === 'study'
+                ? 'bg-white text-blue-800 shadow-2xs'
+                : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+            }`}
+          >
+            <NotebookPen className="h-3.5 w-3.5" />
+            伴学疑问 / 笔记
+          </button>
+          <button
+            type="button"
+            onClick={() => switchMode('revision')}
+            aria-pressed={mode === 'revision'}
+            className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2.5 py-1.5 transition ${
+              mode === 'revision'
+                ? 'bg-white text-violet-800 shadow-2xs'
+                : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+            }`}
+          >
+            <Wrench className="h-3.5 w-3.5" />
+            修订文档
+          </button>
+        </div>
+
         <div className="mt-3 rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-[11px] text-[var(--ink-secondary)]">
-          <div className="font-medium text-[var(--ink-primary)]">已捕获锚点</div>
+          <div className="flex items-center gap-1.5 font-medium text-[var(--ink-primary)]">
+            已捕获锚点
+            <span className="rounded border border-[var(--line-hairline)] bg-white px-1 py-0.5 text-[10px] font-normal">
+              {KIND_LABELS[kind]}
+            </span>
+          </div>
           <div className="mt-0.5 break-words">{describeAnchor(anchor)}</div>
           {anchor.contextBefore || anchor.contextAfter ? (
             <div className="mt-1 break-words text-slate-500">
@@ -130,18 +212,22 @@ export function RevisionCaptureDialog({
             value={note}
             onChange={(event) => setNote(event.target.value)}
             placeholder={
-              isHtml
-                ? '例如：把这篇原始资料的核心结论提炼进 wiki 对比专题'
-                : '例如：这里缺一组正反对比，补上取舍边界'
+              mode === 'study'
+                ? '例如：这里为什么先标红再消红？想听一个生活化类比'
+                : isHtml
+                  ? '例如：把这篇原始资料的核心结论提炼进 wiki 对比专题'
+                  : '例如：这里缺一组正反对比，补上取舍边界'
             }
             className="mt-1 w-full resize-none rounded-lg border border-[var(--line-hairline)] bg-white px-3 py-2 text-xs font-normal text-[var(--ink-primary)] focus:border-blue-600 focus:outline-none"
           />
         </label>
 
         <div className="mt-2.5">
-          <div className="text-[11px] font-medium text-[var(--ink-primary)]">快捷意图（可选）</div>
+          <div className="text-[11px] font-medium text-[var(--ink-primary)]">
+            {mode === 'study' ? '伴学意图（可选）' : '快捷意图（可选）'}
+          </div>
           <div className="mt-1 flex flex-wrap gap-1.5">
-            {INTENT_OPTIONS.map((option) => (
+            {intentOptions.map((option) => (
               <button
                 key={option.value}
                 type="button"
@@ -158,7 +244,7 @@ export function RevisionCaptureDialog({
           </div>
         </div>
 
-        {isSources ? (
+        {isSources && mode === 'revision' ? (
           <label className="mt-3 block text-[11px] font-medium text-[var(--ink-primary)]">
             目标 wiki 路径（可选）
             <input
@@ -179,7 +265,7 @@ export function RevisionCaptureDialog({
           </div>
         ) : null}
 
-        <div className="mt-4 flex items-center justify-end gap-2">
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
@@ -190,11 +276,19 @@ export function RevisionCaptureDialog({
           <button
             type="button"
             disabled={busy || !note.trim()}
-            onClick={() => void submit()}
+            onClick={() => void submit(false)}
+            className="rounded-lg border border-[var(--line-hairline)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-tint)] disabled:opacity-50"
+          >
+            存入收件箱
+          </button>
+          <button
+            type="button"
+            disabled={busy || !note.trim()}
+            onClick={() => void submit(true)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50"
           >
-            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            <span>加入修订队列</span>
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ClipboardCopy className="h-3.5 w-3.5" />}
+            <span>存入并复制{mode === 'study' ? '伴学' : '交接'}上下文</span>
           </button>
         </div>
       </div>

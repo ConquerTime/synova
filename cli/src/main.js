@@ -1,7 +1,9 @@
 import { runDoctor } from './commands/doctor.js';
 import { runInit } from './commands/init.js';
+import { runPlan } from './commands/plan.js';
 import { runQueue } from './commands/queue.js';
 import { runStart } from './commands/start.js';
+import { runStudy } from './commands/study.js';
 import { runSync } from './commands/sync.js';
 import { runUpdate } from './commands/update.js';
 import { HELP_TEXT, parseCliArgs } from './lib/args.js';
@@ -36,6 +38,10 @@ export async function main(argv, ctx = {}) {
         return await runDoctor(parsed.options, commandCtx);
       case 'queue':
         return await runQueue(parsed.positionals, parsed.options, commandCtx);
+      case 'plan':
+        return await runPlan(parsed.positionals, parsed.options, commandCtx);
+      case 'study':
+        return await runStudy(parsed.positionals, parsed.options, commandCtx);
       default:
         throw new CliError(`未知命令：${parsed.command}`);
     }

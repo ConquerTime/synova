@@ -92,6 +92,7 @@ interface KbContextValue {
   ) => Promise<RevisionItemView>;
   clearClosedRevisions: () => Promise<number>;
   copyHandoffPrompt: (ids?: string[], status?: 'open' | 'active') => Promise<string>;
+  copyStudyContext: (ids?: string[]) => Promise<string>;
   queueDrawerOpen: boolean;
   queueDrawerFilter: { relPath?: string; itemId?: string } | null;
   openQueueDrawer: (filter?: { relPath?: string; itemId?: string }) => void;
@@ -301,6 +302,32 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
         flashNotice(`已复制 ${data.count ?? 0} 条修订项的交接 Prompt`);
       } catch {
         flashNotice('交接 Prompt 已生成，但剪贴板不可用');
+      }
+      return data.prompt;
+    },
+    [flashNotice]
+  );
+
+  const copyStudyContext = useCallback(
+    async (ids?: string[]) => {
+      const res = await fetch('/api/revision-queue/study-prompt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(ids && ids.length > 0 ? { ids } : {}),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        prompt?: string;
+        message?: string;
+        count?: number;
+      };
+      if (!res.ok || typeof data.prompt !== 'string') {
+        throw new Error(data.message || `生成伴学上下文失败（HTTP ${res.status}）`);
+      }
+      try {
+        await navigator.clipboard.writeText(data.prompt);
+        flashNotice(`已复制 ${data.count ?? 0} 条伴学上下文`);
+      } catch {
+        flashNotice('伴学上下文已生成，但剪贴板不可用');
       }
       return data.prompt;
     },
@@ -596,6 +623,7 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
         transitionRevision,
         clearClosedRevisions,
         copyHandoffPrompt,
+        copyStudyContext,
         queueDrawerOpen,
         queueDrawerFilter,
         openQueueDrawer,

@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { CliError } from './errors.js';
 import { MIN_NODE_MAJOR } from './node-version.js';
 
-export const COMMANDS = ['init', 'start', 'update', 'sync', 'doctor', 'queue'];
+export const COMMANDS = ['init', 'start', 'update', 'sync', 'doctor', 'queue', 'plan', 'study'];
 
 const HELP_FLAG = { help: { type: 'boolean', short: 'h' } };
 const VERSION_FLAG = { version: { type: 'boolean', short: 'v' } };
@@ -58,11 +58,33 @@ const OPTION_SPECS = {
     'heading-id': { type: 'string' },
     quote: { type: 'string' },
     intent: { type: 'string' },
+    kind: { type: 'string' },
+    plan: { type: 'string' },
     target: { type: 'string' },
     channel: { type: 'string' },
     summary: { type: 'string' },
     files: { type: 'string' },
     question: { type: 'string' },
+  },
+  plan: {
+    ...HELP_FLAG,
+    ...VERSION_FLAG,
+    kb: { type: 'string' },
+    json: { type: 'boolean' },
+    status: { type: 'string' },
+    doc: { type: 'string' },
+    key: { type: 'string' },
+    index: { type: 'string' },
+    done: { type: 'boolean' },
+    undone: { type: 'boolean' },
+    'enroll-review': { type: 'boolean' },
+  },
+  study: {
+    ...HELP_FLAG,
+    ...VERSION_FLAG,
+    kb: { type: 'string' },
+    json: { type: 'boolean' },
+    plan: { type: 'string' },
   },
 };
 
@@ -75,13 +97,24 @@ export const HELP_TEXT = `Synova · 星脑 CLI
   synova sync [options]         对比并同步 AGENTS.md / skills
   synova doctor [options]       检查 Node、KB、配置、运行时与端口
   synova queue <子命令>         离线读写修订队列（修订项交接）
+  synova plan <子命令>          离线查看与推进学习计划
+  synova study brief            聚合学习计划、待处理伴学条目与弱点作为开场包
 
 queue 子命令:
-  synova queue list             列出修订项（--status / --path 过滤，--json）
+  synova queue list             列出修订项（--status / --path / --kind / --plan，--json）
   synova queue show <id>        查看单条修订项详情与四层护栏（--json）
-  synova queue add <文档>       为指定文档新增修订项（--note 必填，--json）
+  synova queue add <文档>       为指定文档新增修订项（--note 必填，--kind / --plan，--json）
   synova queue apply <id>       Agent 完成后上报变更摘要与改动文件
   synova queue ask <id>         Agent 缺少事实或意图歧义时提交追问
+
+plan 子命令:
+  synova plan list              列出学习计划（--status active|paused|completed|all，--json）
+  synova plan show <计划>       查看计划阶段、双进度与检查点（--json）
+  synova plan check <计划>      更新文档学习态（--doc 相对路径 --status learned|in_progress|...）
+  synova plan checkpoint <计划> 勾选/取消实践检查点（--key 1.1 或 --index 1.1，--done/--undone）
+
+study 子命令:
+  synova study brief            聚合活跃计划进度、当前阶段、待处理伴学条目与弱点（--plan，--json）
 
 通用:
   -h, --help      显示帮助
@@ -124,12 +157,30 @@ queue 选项:
   --heading <标题>             section / selection 锚点的小节标题
   --heading-id <id>            section / selection 锚点的稳定标题 ID
   --quote <摘录>               selection 锚点的原文摘录
-  --intent <芯片>              可选快捷意图：deepen / verify / distill-wiki / fix-link
+  --intent <芯片>              可选意图：deepen / verify / distill-wiki / fix-link / explain / analogy / practice / check-understanding / pitfall-note
+  --kind <类型>                add/list 过滤：revision / question / note
+  --plan <计划>                add/list 过滤：关联学习计划 id 或 slug
   --target <wiki 路径>         sources 修订项的目标 wiki 文档
   --channel <渠道>             add 来源渠道（默认 cli）
   --summary <文本>             apply 必填：变更摘要
   --files <a.md,b.md>          apply 可选：改动文件列表
   --question <文本>            ask 必填：追问问题
+
+plan 选项:
+  --kb <path>                  知识库根目录
+  --json                       输出机器可读 JSON
+  --status <状态>              list 过滤：active / paused / completed / all
+  --doc <相对路径>             check 必填：核心文档相对路径
+  --status <学习态>            check 必填：learned / in_progress / not_started / archived
+  --enroll-review              check 标记 learned 时激活次日 FSRS 复习
+  --key <检查点>               checkpoint 必填：如 1.1（也可用 --index）
+  --index <阶段.序号>          checkpoint 的 ckey 等价写法
+  --done / --undone            checkpoint 勾选或取消
+
+study 选项:
+  --kb <path>                  知识库根目录
+  --json                       输出机器可读 JSON
+  --plan <计划>                只聚合指定计划（id 或 slug）
 
 环境变量:
   KB_ROOT                      KB 根目录（低于 --kb，高于当前目录）
@@ -209,11 +260,35 @@ function normalizeOptions(command, values) {
         headingId: values['heading-id'],
         quote: values.quote,
         intent: values.intent,
+        kind: values.kind,
+        plan: values.plan,
         target: values.target,
         channel: values.channel,
         summary: values.summary,
         files: values.files,
         question: values.question,
+      };
+    case 'plan':
+      return {
+        help: Boolean(values.help),
+        version: Boolean(values.version),
+        kb: values.kb,
+        json: Boolean(values.json),
+        status: values.status,
+        doc: values.doc,
+        key: values.key,
+        index: values.index,
+        done: Boolean(values.done),
+        undone: Boolean(values.undone),
+        enrollReview: Boolean(values['enroll-review']),
+      };
+    case 'study':
+      return {
+        help: Boolean(values.help),
+        version: Boolean(values.version),
+        kb: values.kb,
+        json: Boolean(values.json),
+        plan: values.plan,
       };
     default:
       throw new CliError(`未知命令：${command}`);
@@ -266,6 +341,18 @@ export function parseCliArgs(argv) {
     if (positionals.length < 1 || positionals.length > 2) {
       throw new CliError('queue 需要子命令：list / show / add / apply / ask', {
         hint: '运行 synova --help 查看 queue 用法。',
+      });
+    }
+  } else if (command === 'plan') {
+    if (positionals.length < 1 || positionals.length > 2) {
+      throw new CliError('plan 需要子命令：list / show / check / checkpoint', {
+        hint: '运行 synova --help 查看 plan 用法。',
+      });
+    }
+  } else if (command === 'study') {
+    if (positionals.length !== 1 || positionals[0] !== 'brief') {
+      throw new CliError('study 仅支持子命令：brief', {
+        hint: '运行 synova --help 查看 study 用法。',
       });
     }
   } else if (command !== 'init' && positionals.length > 0) {

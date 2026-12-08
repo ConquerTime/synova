@@ -1529,6 +1529,7 @@ export function DocReaderView({ docId }: { docId: string }) {
         open={Boolean(captureDraft)}
         doc={doc}
         anchor={captureDraft?.anchor ?? { kind: 'document' }}
+        planId={activePlan?.id ?? null}
         defaultNote={captureDraft?.defaultNote}
         aiSnapshot={captureDraft?.aiSnapshot ?? null}
         title={captureDraft?.title}

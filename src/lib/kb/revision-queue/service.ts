@@ -1,4 +1,5 @@
 import * as queueCoreModule from '../../../../cli/src/lib/revision-queue/core.js';
+import type { StudyPlan } from '../types';
 import type {
   RevisionAnchor,
   RevisionCreateInput,
@@ -18,6 +19,7 @@ import type {
  * the App strongly typed.
  */
 export interface RevisionQueueCore {
+  emptyQueue(now?: Date): RevisionQueueFile;
   loadQueueFile(
     kbRoot: string,
     now?: Date
@@ -44,7 +46,7 @@ export interface RevisionQueueCore {
   queueCounts(items: RevisionItem[]): RevisionQueueCounts;
   filterRevisionItems(
     items: RevisionItem[],
-    filters?: { status?: string; relPath?: string; includeClosed?: boolean }
+    filters?: { status?: string; relPath?: string; includeClosed?: boolean; kind?: string; planId?: string }
   ): RevisionItem[];
   guardrailsForItem(item: Pick<RevisionItem, 'layer' | 'docKind'>): RevisionGuardrails;
   anchorSummary(anchor: RevisionAnchor): string;
@@ -56,8 +58,22 @@ export interface RevisionQueueCore {
     options?: { timeoutMs?: number }
   ): Promise<T>;
   renderBatchHandoffPrompt(items: RevisionItem[]): string;
+  renderStudyBatchContext(
+    entries: Array<{
+      item: RevisionItem;
+      meta?: {
+        planId?: string | null;
+        planTitle?: string;
+        stageTitle?: string;
+        journal?: string;
+        labRef?: string;
+        docTitle?: string;
+      };
+    }>
+  ): string;
   STATUS_LABELS: Record<string, string>;
   CHANNEL_LABELS: Record<string, string>;
+  KIND_LABELS: Record<string, string>;
   INTENT_LABELS: Record<string, string>;
   RevisionQueueError: new (code: string, message: string) => Error & { code: string };
 }
@@ -70,6 +86,7 @@ export function toItemView(item: RevisionItem): RevisionItemView {
     docId: queueCore.docIdFromRelPath(item.relPath),
     statusLabel: queueCore.STATUS_LABELS[item.status] ?? item.status,
     channelLabel: queueCore.CHANNEL_LABELS[item.channel] ?? item.channel,
+    kindLabel: queueCore.KIND_LABELS[item.kind ?? 'revision'] ?? item.kind ?? 'revision',
     intentLabel: item.intent ? queueCore.INTENT_LABELS[item.intent] ?? item.intent : null,
     anchorLabel: queueCore.anchorSummary(item.anchor),
     guardrails: queueCore.guardrailsForItem(item),
@@ -82,7 +99,7 @@ export function readQueue(kbRoot: string) {
 
 export function listQueue(
   kbRoot: string,
-  filters: { status?: string; relPath?: string; includeClosed?: boolean } = {}
+  filters: { status?: string; relPath?: string; includeClosed?: boolean; kind?: string; planId?: string } = {}
 ) {
   const loaded = queueCore.loadQueueFile(kbRoot);
   const items = queueCore.filterRevisionItems(loaded.queue.items, filters);
@@ -157,6 +174,41 @@ export async function clearClosedQueueItems(kbRoot: string) {
       updatedAt: queue.updatedAt,
     };
   });
+}
+
+/**
+ * Structured companion-tutoring context for one or more queue items.
+ * Plan/stage/journal metadata is resolved by the caller (API handler), keeping
+ * the formatter pure and shared with the CLI.
+ */
+export function buildStudyContextForItems(
+  items: RevisionItem[],
+  plans: StudyPlan[],
+  docTitles: Map<string, string>
+) {
+  const entries = items.map((item) => {
+    const docId = queueCore.docIdFromRelPath(item.relPath);
+    const plan = item.planId ? plans.find((candidate) => candidate.id === item.planId) : undefined;
+    const stage = plan?.stages.find((candidate) =>
+      candidate.coreDocs.some((doc) => doc.docId === docId)
+    );
+    return {
+      item,
+      meta: {
+        planId: item.planId,
+        planTitle: plan?.title,
+        stageTitle: stage?.title,
+        journal: plan?.journal ?? undefined,
+        labRef: plan?.labRef ?? undefined,
+        docTitle: docTitles.get(docId),
+      },
+    };
+  });
+  return {
+    prompt: queueCore.renderStudyBatchContext(entries),
+    ids: items.map((item) => item.id),
+    count: items.length,
+  };
 }
 
 export function buildHandoffPrompt(
