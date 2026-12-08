@@ -18,7 +18,10 @@ import type {
   DocStatus,
   FsrsRatingKey,
   KbCorpusResponse,
+  LearningDocUpdateInput,
+  LearningStateFile,
   LocalOpenMode,
+  PlanProgressUpdateInput,
   WeakSpotMarkInput,
   WeakSpotResolvedBy,
 } from '@/lib/kb/types';
@@ -45,6 +48,10 @@ interface KbContextValue {
   settingsOpen: boolean;
   setSettingsOpen: React.Dispatch<React.SetStateAction<boolean>>;
   refreshCorpus: (notice?: string) => Promise<void>;
+  learningState: LearningStateFile | null;
+  refreshLearning: () => Promise<void>;
+  updateDocLearning: (input: LearningDocUpdateInput) => Promise<{ enrolled: boolean }>;
+  updatePlanProgress: (input: PlanProgressUpdateInput) => Promise<void>;
   kbSettings: KbSettingsPayload | null;
   kbSettingsError: string;
   refreshKbSettings: () => Promise<void>;
@@ -107,6 +114,7 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [kbSettings, setKbSettings] = useState<KbSettingsPayload | null>(null);
   const [kbSettingsError, setKbSettingsError] = useState('');
+  const [learningState, setLearningState] = useState<LearningStateFile | null>(null);
   const [revisionQueue, setRevisionQueue] = useState<RevisionQueueResponse | null>(null);
   const [revisionQueueLoading, setRevisionQueueLoading] = useState(true);
   const [revisionQueueError, setRevisionQueueError] = useState('');
@@ -130,6 +138,7 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as KbCorpusResponse;
         setCorpus(data);
+        setLearningState(data.learningState ?? null);
         // 存储键按 kbRoot 命名空间隔离：切换后必须让 route store 从新键
         // 重载，不能让上一个 KB 的路线进度残留在快照里。
         if (setReadingRouteKbRoot(data.kbRoot)) {
@@ -145,6 +154,54 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
     },
     [flashNotice]
   );
+
+  const refreshLearning = useCallback(async () => {
+    try {
+      const res = await fetch('/api/learning', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { learningState?: LearningStateFile };
+      if (data.learningState) setLearningState(data.learningState);
+    } catch {
+      // 学习态增量刷新失败不阻塞其余工作台；下一次 SSE 或手动刷新会重试。
+    }
+  }, []);
+
+  const updateDocLearning = useCallback(
+    async (input: LearningDocUpdateInput) => {
+      const res = await fetch('/api/learning/doc', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        learningState?: LearningStateFile;
+        enrolled?: boolean;
+        message?: string;
+      };
+      if (!res.ok || !data.learningState) {
+        throw new Error(data.message || `更新学习进度失败（HTTP ${res.status}）`);
+      }
+      setLearningState(data.learningState);
+      return { enrolled: Boolean(data.enrolled) };
+    },
+    []
+  );
+
+  const updatePlanProgress = useCallback(async (input: PlanProgressUpdateInput) => {
+    const res = await fetch('/api/learning/plan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      learningState?: LearningStateFile;
+      message?: string;
+    };
+    if (!res.ok || !data.learningState) {
+      throw new Error(data.message || `更新学习计划失败（HTTP ${res.status}）`);
+    }
+    setLearningState(data.learningState);
+  }, []);
 
   const refreshRevisionQueue = useCallback(async () => {
     try {
@@ -364,6 +421,9 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
           // Queue changes refresh only the local queue state; the Markdown index
           // and corpus must not rebuild for a sidecar file.
           void refreshRevisionQueue();
+        } else if (msg.type === 'learning-updated') {
+          // 学习态侧车变更只增量刷新学习进度，不重建全库 Markdown 索引。
+          void refreshLearning();
         } else if (msg.type === 'kb-switched') {
           window.location.assign('/');
         }
@@ -375,7 +435,7 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
       es.close();
       setSseConnected(false);
     };
-  }, [refreshCorpus, refreshRevisionQueue]);
+  }, [refreshCorpus, refreshRevisionQueue, refreshLearning]);
 
   // Global Cmd/Ctrl+K shortcut for instant search
   useEffect(() => {
@@ -513,6 +573,10 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
         settingsOpen,
         setSettingsOpen,
         refreshCorpus,
+        learningState,
+        refreshLearning,
+        updateDocLearning,
+        updatePlanProgress,
         kbSettings,
         kbSettingsError,
         refreshKbSettings,

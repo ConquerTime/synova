@@ -27,6 +27,7 @@ import { DocStudyModeBar } from './doc/DocStudyModeBar';
 import { DocOutlineCard } from './doc/DocOutlineCard';
 import { DocFloatingOutline } from './doc/DocFloatingOutline';
 import { DocRouteBar } from './doc/DocRouteBar';
+import { DocPlanBar } from './doc/DocPlanBar';
 import { DocRouteStartCard } from './doc/DocRouteStartCard';
 import { HtmlDocPreview } from './doc/HtmlDocPreview';
 import { useDocDetail } from './doc/useDocDetail';
@@ -41,6 +42,9 @@ import {
   parseRouteId,
   validRouteMembers,
 } from '@/lib/kb/reading-route';
+import { parsePlanId } from '@/lib/kb/study-plan';
+import { derivePlanProgressFor } from '@/lib/kb/plan-view';
+import { learningModel } from '@/lib/kb/learning-model';
 import { useRouteProgress } from './doc/useRouteProgress';
 import { ContextDrawer } from './ContextDrawer';
 import { AiRecallPanel } from './AiRecallPanel';
@@ -245,6 +249,9 @@ export function DocReaderView({ docId }: { docId: string }) {
     revisionQueue,
     createRevisionItem,
     openQueueDrawer,
+    learningState,
+    updateDocLearning,
+    updatePlanProgress,
   } = useKb();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -252,10 +259,37 @@ export function DocReaderView({ docId }: { docId: string }) {
   const urlMode: StudyMode = parseStudyMode(searchParams.get('mode'));
   const initialPanel: RightPanel =
     searchParams.get('panel') === 'ai' ? 'ai' : 'context';
-  const routeId = parseRouteId(
-    searchParams.get('route'),
-    corpus?.routes?.map((route) => route.id)
+
+  // `?plan=` 优先于 `?route=`：有效计划模式下只渲染 DocPlanBar，不双栏叠放。
+  const planIdFromUrl = parsePlanId(
+    searchParams.get('plan'),
+    corpus?.plans?.map((plan) => plan.id)
   );
+  const activePlan = useMemo(
+    () =>
+      planIdFromUrl
+        ? (corpus?.plans ?? []).find((plan) => plan.id === planIdFromUrl) ?? null
+        : null,
+    [planIdFromUrl, corpus]
+  );
+  const planProgress = useMemo(
+    () =>
+      activePlan
+        ? derivePlanProgressFor(activePlan, {
+            learningState: learningState ?? corpus?.learningState,
+            reviewState: corpus?.reviewState,
+            dueIds: corpus?.dueIds,
+            weakSpots: corpus?.weakSpots,
+          })
+        : null,
+    [activePlan, learningState, corpus]
+  );
+  const routeId = activePlan
+    ? null
+    : parseRouteId(
+        searchParams.get('route'),
+        corpus?.routes?.map((route) => route.id)
+      );
 
   const { data, error, settled, refresh } = useDocDetail(docId);
   const phase = resolveDocDetailPhase({
@@ -310,6 +344,24 @@ export function DocReaderView({ docId }: { docId: string }) {
     if (!activeRouteId || !currentDocId) return;
     setRouteLastDoc(activeRouteId, currentDocId);
   }, [activeRouteId, currentDocId, setRouteLastDoc]);
+
+  // 进入计划内文档时自动记录 lastDocId；只在确实变化时写回，避免重置循环。
+  useEffect(() => {
+    if (!activePlan || !currentDocId) return;
+    if (!planProgress?.docs[currentDocId]) return;
+    const currentLast = learningModel.getPlanProgress(
+      learningState ?? corpus?.learningState ?? null,
+      activePlan.id
+    ).lastDocId;
+    if (currentLast === currentDocId) return;
+    void updatePlanProgress({
+      action: 'set-last-doc',
+      planId: activePlan.id,
+      docId: currentDocId,
+    }).catch(() => {
+      // 记录续读点失败不阻塞阅读；下次进入会重试。
+    });
+  }, [activePlan, currentDocId, planProgress, learningState, corpus, updatePlanProgress]);
 
   const goToRouteDoc = useCallback(
     (targetDocId: string) => {
@@ -396,6 +448,7 @@ export function DocReaderView({ docId }: { docId: string }) {
   const [rightPanel, setRightPanel] = useState<RightPanel>(initialPanel);
   const [copiedUri, setCopiedUri] = useState(false);
   const [ratingBusy, setRatingBusy] = useState(false);
+  const [planBusy, setPlanBusy] = useState(false);
   const [ratingNotice, setRatingNotice] = useState('');
   const [formatCheckOpen, setFormatCheckOpen] = useState(false);
   const [captureDraft, setCaptureDraft] = useState<{
@@ -904,6 +957,63 @@ export function DocReaderView({ docId }: { docId: string }) {
     }
   };
 
+  const handleMarkPlanLearned = async () => {
+    if (!activePlan) return;
+    setPlanBusy(true);
+    try {
+      const result = await updateDocLearning({
+        docId: doc.id,
+        status: 'learned',
+        planId: activePlan.id,
+        enrollReview: true,
+      });
+      await refresh();
+      flashRatingNotice(
+        result.enrolled ? '已标记学完并加入复习（次日到期）' : '已标记学完（已在复习队列）'
+      );
+    } catch (err) {
+      flashRatingNotice(err instanceof Error ? err.message : '标记学完失败');
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+
+  const handleUndoPlanLearned = async () => {
+    if (!activePlan) return;
+    setPlanBusy(true);
+    try {
+      await updateDocLearning({
+        docId: doc.id,
+        status: 'in_progress',
+        planId: activePlan.id,
+        enrollReview: false,
+      });
+      await refresh();
+      flashRatingNotice('已撤销学完，继续保留在计划中');
+    } catch (err) {
+      flashRatingNotice(err instanceof Error ? err.message : '撤销学完失败');
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+
+  const handleTogglePlanCheckpoint = async (key: string, done: boolean) => {
+    if (!activePlan) return;
+    setPlanBusy(true);
+    try {
+      await updatePlanProgress({
+        action: 'toggle-checkpoint',
+        planId: activePlan.id,
+        key,
+        done,
+      });
+    } catch (err) {
+      flashRatingNotice(err instanceof Error ? err.message : '更新实践检查点失败');
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+
   const activeWeakSpotCount = reconcileWeakSpots(
     doc.headingGroups,
     doc.mermaidBlocks,
@@ -1164,7 +1274,18 @@ export function DocReaderView({ docId }: { docId: string }) {
         </div>
       ) : null}
 
-      {!fullscreenActive && activeRouteView && (
+      {!fullscreenActive && activePlan && planProgress ? (
+        <DocPlanBar
+          plan={activePlan}
+          progress={planProgress}
+          docId={doc.id}
+          reviewRecord={reviewRecord}
+          busy={planBusy}
+          onMarkLearned={() => void handleMarkPlanLearned()}
+          onUndoLearned={() => void handleUndoPlanLearned()}
+          onToggleCheckpoint={(key, done) => void handleTogglePlanCheckpoint(key, done)}
+        />
+      ) : !fullscreenActive && activeRouteView ? (
         <DocRouteBar
           view={activeRouteView}
           open={routeOpen}
@@ -1173,7 +1294,7 @@ export function DocReaderView({ docId }: { docId: string }) {
           onSetCompleted={handleSetRouteCompleted}
           onBackToMap={() => router.push(docHref(activeRouteView.mapDocId))}
         />
-      )}
+      ) : null}
 
       {/* Main Reader + Right Drawer；全屏时同一 DOM 子树切为覆盖层，iframe 不重载 */}
       <div
@@ -1184,7 +1305,21 @@ export function DocReaderView({ docId }: { docId: string }) {
             : 'mx-auto grid w-full max-w-7xl flex-1 grid-cols-1 gap-6 px-6 py-6 lg:grid-cols-12'
         }
       >
-        {fullscreenActive && activeRouteView && (
+        {fullscreenActive && activePlan && planProgress ? (
+          <div ref={fullscreenRouteBarRef} className="sticky top-0 z-20">
+            <DocPlanBar
+              plan={activePlan}
+              progress={planProgress}
+              docId={doc.id}
+              reviewRecord={reviewRecord}
+              busy={planBusy}
+              compact
+              onMarkLearned={() => void handleMarkPlanLearned()}
+              onUndoLearned={() => void handleUndoPlanLearned()}
+              onToggleCheckpoint={(key, done) => void handleTogglePlanCheckpoint(key, done)}
+            />
+          </div>
+        ) : fullscreenActive && activeRouteView ? (
           <div ref={fullscreenRouteBarRef} className="sticky top-0 z-20">
             <DocRouteBar
               view={activeRouteView}
@@ -1196,7 +1331,7 @@ export function DocReaderView({ docId }: { docId: string }) {
               compact
             />
           </div>
-        )}
+        ) : null}
 
         <article
           ref={articleRef}
@@ -1208,7 +1343,7 @@ export function DocReaderView({ docId }: { docId: string }) {
               : 'min-w-0 lg:col-span-8'
           }
         >
-          {!isHtml && mapRoute && (
+          {!isHtml && mapRoute && !activePlan && (
             <DocRouteStartCard
               route={mapRoute}
               progress={getRouteProgress(routeState, mapRoute.id)}
@@ -1232,7 +1367,7 @@ export function DocReaderView({ docId }: { docId: string }) {
             />
           )}
 
-          {!isHtml && activeRouteView && (
+          {!isHtml && activeRouteView && !activePlan && (
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-4 py-3 text-xs">
               <button
                 type="button"

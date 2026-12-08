@@ -350,6 +350,20 @@ export interface PlanProgressSummary {
   docs: Record<string, PlanDocProgressView>;
 }
 
+export interface LearningDocUpdateInput {
+  docId: string;
+  status: DocLearningStatus;
+  reviewEnabled?: boolean;
+  planId?: string | null;
+  enrollReview?: boolean;
+}
+
+export type PlanProgressUpdateInput =
+  | { action: 'toggle-checkpoint'; planId: string; key: string; done: boolean }
+  | { action: 'set-last-doc'; planId: string; docId: string | null }
+  | { action: 'set-pin'; planId: string; pinned: boolean }
+  | { action: 'set-status'; planId: string; status: PlanStatus | null };
+
 export interface ReviewStateFile {
   version: number;
   updatedAt: string;

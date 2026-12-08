@@ -9,6 +9,7 @@ import {
   Clapperboard,
   Compass,
   ListChecks,
+  ListTodo,
   Mic,
   Network,
   PanelLeftClose,
@@ -173,6 +174,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       key: 'learn',
       title: 'Learn · 内化台',
       items: [
+        {
+          href: '/plans',
+          label: '学习计划',
+          icon: ListTodo,
+          active: pathname.startsWith('/plans'),
+        },
         {
           href: '/review',
           label: '复习中心',
