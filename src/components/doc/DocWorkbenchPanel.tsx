@@ -27,6 +27,7 @@ import { DocStudyModeBar } from './DocStudyModeBar';
 import { HtmlDocPreview } from './HtmlDocPreview';
 import { useDocDetail } from './useDocDetail';
 import { useReadingProgress } from './useReadingProgress';
+import { resolveDocDetailPhase } from '@/lib/kb/doc-detail-phase';
 import { buildStudyHref, normalizeStudyMode } from '@/lib/kb/study-mode';
 import { reconcileWeakSpots } from '@/lib/kb/weak-spots';
 import {
@@ -161,7 +162,13 @@ export function DocWorkbenchPanel({
     openMode,
     refreshCorpus,
   } = useKb();
-  const { data, loading, refreshing, error, refresh } = useDocDetail(docId);
+  const { data, refreshing, error, settled, refresh } = useDocDetail(docId);
+  const phase = resolveDocDetailPhase({
+    docId,
+    hasData: Boolean(data),
+    settled,
+    error,
+  });
 
   const [ratingBusy, setRatingBusy] = useState(false);
   const [ratingNotice, setRatingNotice] = useState('');
@@ -573,16 +580,16 @@ export function DocWorkbenchPanel({
         ref={scrollRef}
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        {!data && !error ? (
+        {phase === 'idle' || phase === 'loading' ? (
           <DocPanelSkeleton />
-        ) : !data ? (
+        ) : phase === 'error' ? (
           <DocPanelError
             docId={docId}
             message={error || '未知错误'}
             onRetry={handleRetry}
             onClose={onClose}
           />
-        ) : (
+        ) : data ? (
           <>
             {tab === 'read' &&
               (isHtml ? (
@@ -661,7 +668,7 @@ export function DocWorkbenchPanel({
               </div>
             )}
           </>
-        )}
+        ) : null}
       </div>
 
       {!isHtml && (
