@@ -658,8 +658,7 @@ export function DocReaderView({ docId }: { docId: string }) {
     fullscreen: fullscreenActive,
     rightPanelOpen,
   });
-  // 展开图标与右栏卡片首行同高（sticky top-28 + 卡片内边距 1rem = 8rem）；
-  // 顶栏换行变高时下移，避免图标藏在顶栏后面。
+  // 阅读区可见范围顶部：顶栏换行变高时下移，避免图标藏在顶栏后面。
   const panelToggleTop = Math.max(128, docHeaderHeight + 16);
   const outlinePresentation = resolveOutlinePresentation({
     isHtml,
@@ -1601,10 +1600,10 @@ export function DocReaderView({ docId }: { docId: string }) {
               : 'min-w-0 lg:col-span-12'
           }${chrome.proseMeasure === 'full' ? ' doc-prose-full' : ''}`}
         >
-          {/* 右栏收起后的展开图标：落在正文右侧留白内，随阅读滚动容器固定在右上角 */}
+          {/* 右栏收起后的展开图标：落在正文右侧留白内，上沿距正文卡片上边缘 10px；滚动时固定在阅读区右上角 */}
           {chrome.panelToggle === 'floating' && (
             <div
-              className="sticky z-10 flex h-0 justify-end"
+              className="sticky z-10 mt-2.5 -mb-2.5 flex h-0 justify-end"
               style={{ top: panelToggleTop }}
             >
               <button
