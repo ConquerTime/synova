@@ -586,6 +586,7 @@ export function DocReaderView({ docId }: { docId: string }) {
   const [viewportHydrated, setViewportHydrated] = useState(false);
   const [footerHeight, setFooterHeight] = useState<number | null>(null);
   const [fullscreenRouteBarHeight, setFullscreenRouteBarHeight] = useState(0);
+  const [docHeaderHeight, setDocHeaderHeight] = useState(0);
   const articleRef = useRef<HTMLElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   const footerRef = useRef<HTMLElement>(null);
@@ -657,6 +658,8 @@ export function DocReaderView({ docId }: { docId: string }) {
     fullscreen: fullscreenActive,
     rightPanelOpen,
   });
+  // 阅读区可见范围顶部：顶栏换行变高时下移，避免图标藏在顶栏后面。
+  const panelToggleTop = Math.max(128, docHeaderHeight + 16);
   const outlinePresentation = resolveOutlinePresentation({
     isHtml,
     effectiveMode,
@@ -734,6 +737,27 @@ export function DocReaderView({ docId }: { docId: string }) {
       persistDocFullscreen(false);
     }
   }, [fullscreen, effectiveMode]);
+
+  // 收起后的展开图标锚在阅读区可见范围顶部：窄屏顶栏会换行变高，需跟随测量。
+  useEffect(() => {
+    if (chrome.panelToggle !== 'floating' || fullscreenActive) return;
+    const header = headerRef.current;
+    if (!header) return;
+    const measure = () => {
+      setDocHeaderHeight(header.getBoundingClientRect().height);
+    };
+    measure();
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(measure)
+        : null;
+    observer?.observe(header);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [chrome.panelToggle, fullscreenActive, data]);
 
   // 窄屏非全屏下动态测量吸底复习栏高度，确保悬浮大纲在其换行时也不重叠。
   useEffect(() => {
@@ -1566,7 +1590,7 @@ export function DocReaderView({ docId }: { docId: string }) {
 
         <article
           ref={articleRef}
-          className={`relative ${
+          className={`${
             fullscreenActive
               ? isHtml
                 ? 'min-w-0 flex-1'
@@ -1576,18 +1600,23 @@ export function DocReaderView({ docId }: { docId: string }) {
               : 'min-w-0 lg:col-span-12'
           }${chrome.proseMeasure === 'full' ? ' doc-prose-full' : ''}`}
         >
-          {/* 右栏收起后的悬浮展开图标：放在正文区右上角，对齐收起前卡片顶部按钮行 */}
+          {/* 右栏收起后的展开图标：落在正文右侧留白内，上沿距正文卡片上边缘 10px；滚动时固定在阅读区右上角 */}
           {chrome.panelToggle === 'floating' && (
-            <button
-              type="button"
-              onClick={handleToggleRightPanel}
-              aria-label="展开右栏"
-              aria-controls="doc-right-panel"
-              title="展开右栏"
-              className="absolute right-4 top-4 z-10 inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line-hairline)] bg-white text-[var(--ink-primary)] shadow-sm transition hover:bg-[var(--bg-tint)]"
+            <div
+              className="sticky z-10 mt-2.5 -mb-2.5 flex h-0 justify-end"
+              style={{ top: panelToggleTop }}
             >
-              <PanelRightOpen className="h-4 w-4" />
-            </button>
+              <button
+                type="button"
+                onClick={handleToggleRightPanel}
+                aria-label="展开右栏"
+                aria-controls="doc-right-panel"
+                title="展开右栏"
+                className="-mr-2 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line-hairline)] bg-white text-[var(--ink-primary)] shadow-sm transition hover:bg-[var(--bg-tint)] sm:mr-0"
+              >
+                <PanelRightOpen className="h-4 w-4" />
+              </button>
+            </div>
           )}
 
           {!isHtml && mapRoute && !activePlan && (
