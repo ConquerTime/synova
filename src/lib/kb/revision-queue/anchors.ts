@@ -114,7 +114,9 @@ export function describeAnchor(anchor: RevisionAnchor): string {
   }
   const quote =
     anchor.quote && anchor.quote.length > 80 ? `${anchor.quote.slice(0, 80)}…` : anchor.quote ?? '';
-  return `正文选区摘录「${quote}」${anchor.heading ? `（最近小节「${anchor.heading}」）` : ''}`;
+  return `正文选区摘录「${quote}」${anchor.heading ? `（最近小节「${anchor.heading}」）` : ''}${
+    anchor.headingId ? `（#${anchor.headingId}）` : ''
+  }`;
 }
 
 /** Collapses whitespace and optionally drops inline capture-control labels. */

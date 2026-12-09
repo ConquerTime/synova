@@ -36,6 +36,7 @@ export function RevisionCaptureDialog({
   aiSnapshot = null,
   defaultMode,
   title = '记录修订项',
+  lockedKind,
   onClose,
 }: {
   open: boolean;
@@ -47,6 +48,8 @@ export function RevisionCaptureDialog({
   /** 孤点快学等入口可强制默认进入「伴学疑问 / 笔记」模式。 */
   defaultMode?: CaptureMode;
   title?: string;
+  /** 宫殿房间等入口固定条目类型，不再让用户切换疑问 / 修订。 */
+  lockedKind?: RevisionKind;
   onClose: () => void;
 }) {
   const { createRevisionItem, openQueueDrawer, copyHandoffPrompt, copyStudyContext } = useKb();
@@ -59,14 +62,18 @@ export function RevisionCaptureDialog({
 
   useEffect(() => {
     if (!open) return;
-    const nextMode = defaultMode ?? initialCaptureMode(planId, Boolean(aiSnapshot));
+    const nextMode = lockedKind
+      ? lockedKind === 'revision'
+        ? 'revision'
+        : 'study'
+      : defaultMode ?? initialCaptureMode(planId, Boolean(aiSnapshot));
     setMode(nextMode);
     setNote(defaultNote);
     setIntent(initialCaptureIntent(nextMode, doc.layer));
     setTargetPath('');
     setError('');
     setBusy(false);
-  }, [open, planId, aiSnapshot, defaultMode, defaultNote, doc.layer, anchor.kind, anchor.quote, anchor.heading]);
+  }, [open, planId, aiSnapshot, defaultMode, defaultNote, doc.layer, anchor.kind, anchor.quote, anchor.heading, lockedKind]);
 
   if (!open) return null;
 
@@ -74,7 +81,8 @@ export function RevisionCaptureDialog({
   const isSources = doc.layer === 'sources';
   const intentOptions = mode === 'study' ? STUDY_INTENT_OPTIONS : REVISION_INTENT_OPTIONS;
   const kind: RevisionKind =
-    mode === 'revision' ? 'revision' : intent === 'pitfall-note' ? 'note' : 'question';
+    lockedKind ??
+    (mode === 'revision' ? 'revision' : intent === 'pitfall-note' ? 'note' : 'question');
 
   const switchMode = (next: CaptureMode) => {
     setMode(next);
@@ -139,34 +147,36 @@ export function RevisionCaptureDialog({
           </button>
         </div>
 
-        <div className="mt-3 inline-flex w-full rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-1 text-[11px] font-medium">
-          <button
-            type="button"
-            onClick={() => switchMode('study')}
-            aria-pressed={mode === 'study'}
-            className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2.5 py-1.5 transition ${
-              mode === 'study'
-                ? 'bg-white text-blue-800 shadow-2xs'
-                : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-            }`}
-          >
-            <NotebookPen className="h-3.5 w-3.5" />
-            伴学疑问 / 笔记
-          </button>
-          <button
-            type="button"
-            onClick={() => switchMode('revision')}
-            aria-pressed={mode === 'revision'}
-            className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2.5 py-1.5 transition ${
-              mode === 'revision'
-                ? 'bg-white text-violet-800 shadow-2xs'
-                : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
-            }`}
-          >
-            <Wrench className="h-3.5 w-3.5" />
-            修订文档
-          </button>
-        </div>
+        {!lockedKind && (
+          <div className="mt-3 inline-flex w-full rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-1 text-[11px] font-medium">
+            <button
+              type="button"
+              onClick={() => switchMode('study')}
+              aria-pressed={mode === 'study'}
+              className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2.5 py-1.5 transition ${
+                mode === 'study'
+                  ? 'bg-white text-blue-800 shadow-2xs'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              <NotebookPen className="h-3.5 w-3.5" />
+              伴学疑问 / 笔记
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('revision')}
+              aria-pressed={mode === 'revision'}
+              className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2.5 py-1.5 transition ${
+                mode === 'revision'
+                  ? 'bg-white text-violet-800 shadow-2xs'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              修订文档
+            </button>
+          </div>
+        )}
 
         <div className="mt-3 rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-[11px] text-[var(--ink-secondary)]">
           <div className="flex items-center gap-1.5 font-medium text-[var(--ink-primary)]">

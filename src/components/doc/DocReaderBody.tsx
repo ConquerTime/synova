@@ -5,7 +5,7 @@ import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 import { MermaidRecallMode } from '@/components/MermaidRecallMode';
 import { OralClozeMode } from '@/components/OralClozeMode';
 import { OutlineRecallMode } from '@/components/OutlineRecallMode';
-import { PalaceMode } from '@/components/palace/PalaceMode';
+import { PalaceMode, type PalaceRoomCaptureRequest } from '@/components/palace/PalaceMode';
 import { reconcileWeakSpots } from '@/lib/kb/weak-spots';
 import type { PalaceDrillSource, PalaceTargetStates } from '@/lib/kb/palace-domain';
 import type {
@@ -41,6 +41,7 @@ export function DocReaderBody({
   palaceBreadcrumb = null,
   onOpenPalaceDoc,
   onDrillPalaceDoc,
+  onCaptureRoom,
 }: {
   doc: KbDocDetail;
   mode: StudyMode;
@@ -65,6 +66,7 @@ export function DocReaderBody({
   palaceBreadcrumb?: { href: string; label: string } | null;
   onOpenPalaceDoc?: (targetDocId: string) => void;
   onDrillPalaceDoc?: (targetDocId: string, source: PalaceDrillSource) => void;
+  onCaptureRoom?: (request: PalaceRoomCaptureRequest) => void;
 }) {
   // 按当前文档的锚点内容记住卡壳锚点集合：大纲高亮等阅读页状态重绘时
   // 不再每次新建一个 Set 而让原文 Markdown 渲染器整体失效。
@@ -162,6 +164,7 @@ export function DocReaderBody({
         palaceBreadcrumb={palaceBreadcrumb}
         onOpenPalaceDoc={onOpenPalaceDoc}
         onDrillPalaceDoc={onDrillPalaceDoc}
+        onCaptureRoom={onCaptureRoom}
       />
     );
   }

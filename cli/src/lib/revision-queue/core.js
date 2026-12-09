@@ -823,7 +823,9 @@ export function anchorSummary(anchor) {
     return `小节「${anchor.heading}」${anchor.headingId ? `（#${anchor.headingId}）` : ''}`;
   }
   const quote = truncate(anchor.quote, 120);
-  return `正文选区摘录「${quote}」${anchor.heading ? `（最近小节「${anchor.heading}」）` : ''}`;
+  const heading = anchor.heading ? `（最近小节「${anchor.heading}」）` : '';
+  const headingId = anchor.headingId ? `（#${anchor.headingId}）` : '';
+  return `正文选区摘录「${quote}」${heading}${headingId}`;
 }
 
 function guardrailLines(item) {

@@ -243,6 +243,21 @@ export function palaceRoomWeakSpotInput(
   };
 }
 
+/**
+ * 房间面板「提疑问 / 记修订」使用的锚点：仍是现有 selection 锚点，
+ * 摘录是房间的地点名与概念标题，`headingId` 携带 `palace:<palaceId>:<roomId>`。
+ */
+export function palaceRoomCaptureAnchor(
+  palace: Palace,
+  room: PalaceRoom
+): { kind: 'selection'; quote: string; headingId: string } {
+  return {
+    kind: 'selection',
+    quote: palaceRoomTitle(room),
+    headingId: palaceRoomWeakSpotKey(palace.id, room.id),
+  };
+}
+
 /** 本轮「秒记 / 模糊」占比给出的建议档位；写入仍由读者手动确认。 */
 export function suggestPalaceGrade(
   clean: number,

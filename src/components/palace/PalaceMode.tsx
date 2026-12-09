@@ -24,6 +24,7 @@ import {
 import {
   activePalaceRoomIds,
   defaultPalaceBlock,
+  palaceRoomCaptureAnchor,
   palaceRoomWeakSpotInput,
   palaceSceneLabel,
   suggestPalaceGrade,
@@ -51,6 +52,12 @@ const VIEW_TABS: ReadonlyArray<{ key: PalaceView; label: string; icon: typeof Bo
   { key: 'journey', label: '动线', icon: MapIcon },
   { key: 'quiz', label: '盲讲', icon: EyeOff },
 ];
+
+export interface PalaceRoomCaptureRequest {
+  kind: 'question' | 'revision';
+  quote: string;
+  headingId: string;
+}
 
 const GRADE_BUTTONS: ReadonlyArray<{
   key: FsrsRatingKey;
@@ -222,6 +229,7 @@ function RoomContent({
   badge = null,
   onReadDocRef,
   onDrillDocRef,
+  onCaptureRoom,
 }: {
   room: PalaceRoom;
   node: PalaceRoomLayout | null;
@@ -230,6 +238,7 @@ function RoomContent({
   badge?: PalaceRoomBadge | null;
   onReadDocRef?: (targetDocId: string) => void;
   onDrillDocRef?: (targetDocId: string) => void;
+  onCaptureRoom?: (kind: 'question' | 'revision') => void;
 }) {
   const tone = getPalaceToneStyle(room.tone ?? node?.tone);
   const roomNum = node ? node.index + 1 : 1;
@@ -320,6 +329,26 @@ function RoomContent({
           <PointText text={room.quizPrompt} />
         </div>
       )}
+
+      {onCaptureRoom && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line-hairline)] pt-3">
+          <span className="text-[11px] text-[var(--ink-secondary)]">离开宫殿前：</span>
+          <button
+            type="button"
+            onClick={() => onCaptureRoom('question')}
+            className="rounded-md border border-indigo-200 bg-white px-2.5 py-1 text-xs font-medium text-indigo-800 hover:bg-indigo-50"
+          >
+            提疑问
+          </button>
+          <button
+            type="button"
+            onClick={() => onCaptureRoom('revision')}
+            className="rounded-md border border-violet-200 bg-white px-2.5 py-1 text-xs font-medium text-violet-800 hover:bg-violet-50"
+          >
+            记修订
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -399,6 +428,7 @@ export function PalaceMode({
   palaceBreadcrumb = null,
   onOpenPalaceDoc,
   onDrillPalaceDoc,
+  onCaptureRoom,
 }: {
   doc: KbDocDetail;
   palaceView: PalaceView;
@@ -417,6 +447,8 @@ export function PalaceMode({
   palaceBreadcrumb?: { href: string; label: string } | null;
   onOpenPalaceDoc?: (targetDocId: string) => void;
   onDrillPalaceDoc?: (targetDocId: string, source: PalaceDrillSource) => void;
+  /** 房间面板的提疑问 / 记修订；由阅读页写入现有修订队列。 */
+  onCaptureRoom?: (request: PalaceRoomCaptureRequest) => void;
 }) {
   const blocks = useMemo(() => validPalaceBlocks(doc.palaceBlocks), [doc]);
   const [selectedId, setSelectedId] = useState<string | null>(
@@ -508,6 +540,16 @@ export function PalaceMode({
       docId: doc.id,
       view: palaceView,
       palaceId: palace.id,
+    });
+  };
+
+  const handleCaptureRoom = (room: PalaceRoom, kind: 'question' | 'revision') => {
+    if (!palace || !onCaptureRoom) return;
+    const anchor = palaceRoomCaptureAnchor(palace, room);
+    onCaptureRoom({
+      kind,
+      quote: anchor.quote,
+      headingId: anchor.headingId,
     });
   };
 
@@ -819,6 +861,11 @@ export function PalaceMode({
                       badge={roomBadges.get(selectedRoom.id) ?? null}
                       onReadDocRef={onOpenPalaceDoc}
                       onDrillDocRef={handleDrillDoc}
+                      onCaptureRoom={
+                        onCaptureRoom
+                          ? (kind) => handleCaptureRoom(selectedRoom, kind)
+                          : undefined
+                      }
                     />
                   ) : (
                     <p className="text-xs text-[var(--ink-secondary)]">
@@ -879,6 +926,11 @@ export function PalaceMode({
                     badge={roomBadges.get(journeyRoom.id) ?? null}
                     onReadDocRef={onOpenPalaceDoc}
                     onDrillDocRef={handleDrillDoc}
+                    onCaptureRoom={
+                      onCaptureRoom
+                        ? (kind) => handleCaptureRoom(journeyRoom, kind)
+                        : undefined
+                    }
                   />
                 </div>
               )}
@@ -899,6 +951,11 @@ export function PalaceMode({
                         badge={roomBadges.get(selectedRoom.id) ?? null}
                         onReadDocRef={onOpenPalaceDoc}
                         onDrillDocRef={handleDrillDoc}
+                        onCaptureRoom={
+                          onCaptureRoom
+                            ? (kind) => handleCaptureRoom(selectedRoom, kind)
+                            : undefined
+                        }
                       />
                       <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line-hairline)] pt-3">
                         <button
