@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { resolveDocReaderChrome } from '../src/lib/kb/doc-reader-chrome';
 
-test('右栏展开的原文阅读：保留 74ch 行宽，两个控件都在卡片上', () => {
+test('右栏展开的原文阅读：保留 74ch 行宽，大纲与全屏控件都在卡片上', () => {
   assert.deepEqual(
     resolveDocReaderChrome({
       mode: 'read',
@@ -13,12 +13,13 @@ test('右栏展开的原文阅读：保留 74ch 行宽，两个控件都在卡�
     {
       proseMeasure: 'measure',
       outlineControl: 'card',
+      fullscreenControl: 'card',
       panelToggle: 'card',
     }
   );
 });
 
-test('右栏收起（非全屏）：正文吃满文章宽度，只剩右侧悬浮展开图标', () => {
+test('右栏收起（非全屏）：正文吃满文章宽度，只剩正文区右上角的悬浮展开图标', () => {
   assert.deepEqual(
     resolveDocReaderChrome({
       mode: 'read',
@@ -29,12 +30,13 @@ test('右栏收起（非全屏）：正文吃满文章宽度，只剩右侧悬�
     {
       proseMeasure: 'full',
       outlineControl: 'none',
+      fullscreenControl: 'none',
       panelToggle: 'floating',
     }
   );
 });
 
-test('全屏阅读：正文全宽，不出现大纲控件，也不出现悬浮收起按钮', () => {
+test('全屏阅读：正文全宽，不出现大纲/全屏/悬浮收起控件', () => {
   assert.deepEqual(
     resolveDocReaderChrome({
       mode: 'read',
@@ -45,12 +47,13 @@ test('全屏阅读：正文全宽，不出现大纲控件，也不出现悬浮�
     {
       proseMeasure: 'full',
       outlineControl: 'none',
+      fullscreenControl: 'none',
       panelToggle: 'hidden',
     }
   );
 });
 
-test('HTML 资料页：右栏卡片可收起，但没有大纲按钮', () => {
+test('HTML 资料页：右栏卡片可收起、全屏按钮在卡片上，但没有大纲按钮', () => {
   assert.deepEqual(
     resolveDocReaderChrome({
       mode: 'read',
@@ -61,6 +64,7 @@ test('HTML 资料页：右栏卡片可收起，但没有大纲按钮', () => {
     {
       proseMeasure: 'measure',
       outlineControl: 'none',
+      fullscreenControl: 'card',
       panelToggle: 'card',
     }
   );
@@ -75,12 +79,13 @@ test('HTML 资料页：右栏卡片可收起，但没有大纲按钮', () => {
     {
       proseMeasure: 'full',
       outlineControl: 'none',
+      fullscreenControl: 'none',
       panelToggle: 'floating',
     }
   );
 });
 
-test('非原文学习模式：卡片仍可收起，但不出现大纲按钮', () => {
+test('非原文学习模式：卡片仍可收起，但不出现大纲与全屏按钮', () => {
   for (const mode of ['outline', 'mermaid', 'oral', 'palace'] as const) {
     assert.deepEqual(
       resolveDocReaderChrome({
@@ -92,6 +97,7 @@ test('非原文学习模式：卡片仍可收起，但不出现大纲按钮', ()
       {
         proseMeasure: 'measure',
         outlineControl: 'none',
+        fullscreenControl: 'none',
         panelToggle: 'card',
       }
     );
@@ -109,6 +115,7 @@ test('宫殿模式进入即收起：只给悬浮展开图标，展开后收起�
     {
       proseMeasure: 'full',
       outlineControl: 'none',
+      fullscreenControl: 'none',
       panelToggle: 'floating',
     }
   );
@@ -123,6 +130,7 @@ test('宫殿模式进入即收起：只给悬浮展开图标，展开后收起�
     {
       proseMeasure: 'measure',
       outlineControl: 'none',
+      fullscreenControl: 'none',
       panelToggle: 'card',
     }
   );
@@ -149,6 +157,7 @@ test('旧缓存文档缺少可选字段时仍能裁决出一份默认阅读 chro
     {
       proseMeasure: 'measure',
       outlineControl: 'card',
+      fullscreenControl: 'card',
       panelToggle: 'card',
     }
   );

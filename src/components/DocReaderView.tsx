@@ -733,9 +733,9 @@ export function DocReaderView({ docId }: { docId: string }) {
     }
   }, [fullscreen, effectiveMode]);
 
-  // 动态测量吸底复习栏高度：悬浮大纲与收起后的右栏展开图标都要避开它。
+  // 窄屏非全屏下动态测量吸底复习栏高度，确保悬浮大纲在其换行时也不重叠。
   useEffect(() => {
-    if (fullscreenActive || isHtml) return;
+    if (outlinePresentation !== 'floating' || fullscreenActive) return;
     const footer = footerRef.current;
     if (!footer) return;
     const measure = () => {
@@ -753,7 +753,7 @@ export function DocReaderView({ docId }: { docId: string }) {
       observer?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [fullscreenActive, isHtml]);
+  }, [outlinePresentation, fullscreenActive]);
 
   // 全屏下测量顶部紧凑栏高度（计划 / 路线 / 孤点），避免悬浮大纲遮挡。
   useEffect(() => {
@@ -1315,18 +1315,12 @@ export function DocReaderView({ docId }: { docId: string }) {
             </div>
 
             <div className="ml-auto flex min-w-0 items-center gap-2 text-[11px] text-[var(--ink-secondary)]">
-              <span
-                className="hidden min-w-0 max-w-md truncate font-mono lg:inline"
-                title={activeOpenUri}
-              >
-                {activeOpenUri}
-              </span>
               <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
                   onClick={() => void handleCopyUri()}
                   className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-[var(--line-hairline)] bg-white px-1.5 py-0.5 text-[10px] hover:bg-[var(--bg-tint)]"
-                  title={`复制 ${OPEN_MODE_META[openMode].label} 路径`}
+                  title={`复制 ${OPEN_MODE_META[openMode].label} 路径：${activeOpenUri}`}
                 >
                   {copiedUri ? (
                     <>
@@ -1420,20 +1414,7 @@ export function DocReaderView({ docId }: { docId: string }) {
                 </div>
               )}
 
-              {/* 大纲与收起控件随右栏卡片走，顶栏只保留阅读/学习入口 */}
-
-              {effectiveMode === 'read' && (
-                <button
-                  type="button"
-                  onClick={toggleFullscreen}
-                  aria-pressed={fullscreenActive}
-                  title="全屏阅读原文（Esc 退出）"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--line-hairline)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] transition hover:bg-[var(--bg-tint)]"
-                >
-                  <Maximize2 className="h-3.5 w-3.5 text-blue-600" />
-                  <span>全屏阅读</span>
-                </button>
-              )}
+              {/* 大纲、全屏与收起控件随右栏卡片走，顶栏只保留阅读/学习入口 */}
 
               {activeRevisionCount > 0 && (
                 <button
@@ -1571,7 +1552,7 @@ export function DocReaderView({ docId }: { docId: string }) {
 
         <article
           ref={articleRef}
-          className={`${
+          className={`relative ${
             fullscreenActive
               ? isHtml
                 ? 'min-w-0 flex-1'
@@ -1581,6 +1562,20 @@ export function DocReaderView({ docId }: { docId: string }) {
               : 'min-w-0 lg:col-span-12'
           }${chrome.proseMeasure === 'full' ? ' doc-prose-full' : ''}`}
         >
+          {/* 右栏收起后的悬浮展开图标：放在正文区右上角，对齐收起前卡片顶部按钮行 */}
+          {chrome.panelToggle === 'floating' && (
+            <button
+              type="button"
+              onClick={handleToggleRightPanel}
+              aria-label="展开右栏"
+              aria-controls="doc-right-panel"
+              title="展开右栏"
+              className="absolute right-4 top-4 z-10 inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line-hairline)] bg-white text-[var(--ink-primary)] shadow-sm transition hover:bg-[var(--bg-tint)]"
+            >
+              <PanelRightOpen className="h-4 w-4" />
+            </button>
+          )}
+
           {!isHtml && mapRoute && !activePlan && (
             <DocRouteStartCard
               route={mapRoute}
@@ -1690,17 +1685,30 @@ export function DocReaderView({ docId }: { docId: string }) {
                 ) : (
                   <span />
                 )}
-                <button
-                  type="button"
-                  onClick={handleToggleRightPanel}
-                  aria-label="收起右栏"
-                  aria-controls="doc-right-panel"
-                  title="收起右栏"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--line-hairline)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] transition hover:bg-[var(--bg-tint)]"
-                >
-                  <PanelRightClose className="h-3.5 w-3.5" />
-                  <span>收起</span>
-                </button>
+                <div className="ml-auto flex items-center gap-2">
+                  {chrome.fullscreenControl === 'card' && (
+                    <button
+                      type="button"
+                      onClick={toggleFullscreen}
+                      title="全屏阅读原文（Esc 退出）"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--line-hairline)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] transition hover:bg-[var(--bg-tint)]"
+                    >
+                      <Maximize2 className="h-3.5 w-3.5 text-blue-600" />
+                      <span>全屏阅读</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleToggleRightPanel}
+                    aria-label="收起右栏"
+                    aria-controls="doc-right-panel"
+                    title="收起右栏"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--line-hairline)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] transition hover:bg-[var(--bg-tint)]"
+                  >
+                    <PanelRightClose className="h-3.5 w-3.5" />
+                    <span>收起</span>
+                  </button>
+                </div>
               </div>
             )}
             {outlinePresentation === 'sidebar' && outlineVisible && (
@@ -1731,28 +1739,6 @@ export function DocReaderView({ docId }: { docId: string }) {
           </div>
         </aside>
       </div>
-
-      {/* 右栏收起后的悬浮展开图标：贴视口右侧，避开吸底复习栏与悬浮大纲 */}
-      {chrome.panelToggle === 'floating' && (
-        <button
-          type="button"
-          onClick={handleToggleRightPanel}
-          aria-label="展开右栏"
-          aria-controls="doc-right-panel"
-          title="展开右栏"
-          style={{
-            bottom: `${
-              computeFloatingOutlineBottomOffset({
-                fullscreenActive,
-                measuredFooterHeight: footerHeight,
-              }) + (outlinePresentation === 'floating' ? 48 : 0)
-            }px`,
-          }}
-          className="fixed right-4 z-40 inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--line-hairline)] bg-[var(--bg-surface)]/95 text-[var(--ink-primary)] shadow-md backdrop-blur transition hover:bg-[var(--bg-tint)]"
-        >
-          <PanelRightOpen className="h-4 w-4" />
-        </button>
-      )}
 
       {/* 全屏悬浮退出按钮（Esc 同效） */}
       {fullscreenActive && (
