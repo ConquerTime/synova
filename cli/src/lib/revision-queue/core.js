@@ -35,6 +35,18 @@ export const STUDY_INTENTS = ['explain', 'analogy', 'practice', 'check-understan
 export const INTENT_CHIPS = [...REVISION_INTENTS, ...STUDY_INTENTS];
 export const ANCHOR_KINDS = ['document', 'section', 'selection'];
 
+/** Intents that only want an answer; their handoff must forbid document edits. */
+export const ANSWER_ONLY_INTENTS = ['explain', 'analogy', 'practice', 'check-understanding'];
+
+export function isAnswerOnlyIntent(intent) {
+  return ANSWER_ONLY_INTENTS.includes(intent);
+}
+
+const ANSWER_ONLY_GUARDRAIL =
+  '- 只回答，不要修改任何文档：不要改 Markdown，也不要改 `sources/`、`wiki/`、`self/`、`spaces/` 下的文件。';
+const ANSWER_ONLY_BATCH_RULE =
+  '求通俗解释、求类比对比、求实践题 / 带练、核对我的理解 这四类意图只回答，不要修改任何文档；上报时不要带 `--files`。';
+
 export const KIND_LABELS = {
   revision: '备注',
   question: '伴学疑问',
@@ -874,6 +886,7 @@ export function renderItemHandoffPrompt(item) {
     if (item.anchor.contextAfter) lines.push(`- 下文：${item.anchor.contextAfter}`);
   }
   if (item.intent) lines.push(`- 快捷意图：${INTENT_LABELS[item.intent] ?? item.intent}`);
+  if (isAnswerOnlyIntent(item.intent)) lines.push(ANSWER_ONLY_GUARDRAIL);
   lines.push(`- 备注：${item.note}`);
   if (item.aiSnapshot) {
     const snapshot = item.aiSnapshot;
@@ -881,7 +894,7 @@ export function renderItemHandoffPrompt(item) {
     if (snapshot.answer) lines.push(`- 当轮回答：${snapshot.answer}`);
     if (snapshot.critique) lines.push(`- 当轮点评：${snapshot.critique}`);
   }
-  lines.push(...guardrailLines(item));
+  if (!isAnswerOnlyIntent(item.intent)) lines.push(...guardrailLines(item));
   if (item.changeSummary) lines.push(`- 上一轮变更摘要：${item.changeSummary}`);
   if (item.changedFiles?.length) {
     lines.push(`- 上一轮改动文件：${item.changedFiles.map((file) => `\`${file}\``).join('、')}`);
@@ -896,7 +909,9 @@ export function renderItemHandoffPrompt(item) {
     }
   }
   lines.push(
-    `- 完成后上报：\`synova queue apply ${item.id} --summary "<变更摘要>" --files "<改动的 .md 相对路径，逗号分隔>"\``
+    isAnswerOnlyIntent(item.intent)
+      ? `- 完成后上报：\`synova queue apply ${item.id} --summary "<回答了什么>"\``
+      : `- 完成后上报：\`synova queue apply ${item.id} --summary "<变更摘要>" --files "<改动的 .md 相对路径，逗号分隔>"\``
   );
   lines.push(`- 需要补充事实时：\`synova queue ask ${item.id} --question "<追问>"\``);
   return lines.join('\n');
@@ -933,7 +948,11 @@ export function renderBatchHandoffPrompt(items) {
       lines.push(renderItemHandoffPrompt(item), '');
     }
   }
-  lines.push(...HANDOFF_RULES);
+  const rules = [...HANDOFF_RULES];
+  if (items.some((item) => isAnswerOnlyIntent(item.intent))) {
+    rules.push(`7. ${ANSWER_ONLY_BATCH_RULE}`);
+  }
+  lines.push(...rules);
   return lines.join('\n').trimEnd();
 }
 
@@ -973,15 +992,18 @@ export function renderStudyItemContext(item, meta = {}) {
     if (item.anchor.contextAfter) lines.push(`- 下文：${item.anchor.contextAfter}`);
   }
   if (item.intent) lines.push(`- 伴学意图：${INTENT_LABELS[item.intent] ?? item.intent}`);
+  if (isAnswerOnlyIntent(item.intent)) lines.push(ANSWER_ONLY_GUARDRAIL);
   lines.push(`- 用户${item.kind === 'note' ? '笔记' : '疑问'}：${item.note}`);
   if (item.aiSnapshot) {
     if (item.aiSnapshot.question) lines.push(`- AI 抽测问题：${item.aiSnapshot.question}`);
     if (item.aiSnapshot.answer) lines.push(`- 当轮回答：${item.aiSnapshot.answer}`);
     if (item.aiSnapshot.critique) lines.push(`- 当轮点评：${item.aiSnapshot.critique}`);
   }
-  lines.push(...guardrailLines(item));
+  if (!isAnswerOnlyIntent(item.intent)) lines.push(...guardrailLines(item));
   lines.push(
-    `- 完成后上报：\`synova queue apply ${item.id} --summary "<已解答 / 已记录>"\``
+    isAnswerOnlyIntent(item.intent)
+      ? `- 完成后上报：\`synova queue apply ${item.id} --summary "<回答了什么>"\``
+      : `- 完成后上报：\`synova queue apply ${item.id} --summary "<已解答 / 已记录>"\``
   );
   if (planId && item.docKind === 'md') {
     lines.push(
@@ -1025,8 +1047,16 @@ export function renderStudyBatchContext(entries) {
       }
     }
   }
-  lines.push(...STUDY_HANDOFF_RULES);
+  lines.push(...buildStudyRules(entries));
   return lines.join('\n').trimEnd();
+}
+
+function buildStudyRules(entries) {
+  const rules = [...STUDY_HANDOFF_RULES];
+  if (entries.some((entry) => isAnswerOnlyIntent(entry.item?.intent))) {
+    rules.push(`6. ${ANSWER_ONLY_BATCH_RULE}`);
+  }
+  return rules;
 }
   export function filterRevisionItems(items, filters = {}) {
   const includeClosed = filters.includeClosed ?? true;

@@ -571,3 +571,102 @@ test('交接 Prompt 包含锚点、四层红线、追问/补充/打回历史与 
   assert.match(prompt, /不要自动执行 `git commit`/);
   assert.match(prompt, /不要手工编辑 `\.kb\/` 下的队列 JSON/);
 });
+
+const ANSWER_ONLY_INTENTS = ['explain', 'analogy', 'practice', 'check-understanding'];
+const DOC_INTENTS = ['deepen', 'verify', 'distill-wiki', 'fix-link'];
+
+test('答疑类意图的单条交接只回答且不改文档，文档类意图不受影响', () => {
+  const noEdit = /只回答，不要修改任何文档/;
+  for (const intent of ANSWER_ONLY_INTENTS) {
+    const item = queueCore.createRevisionItem({
+      channel: 'doc-reader',
+      kind: 'question',
+      relPath: 'wiki/topic/note.md',
+      intent,
+      note: `${intent} 的提问`,
+    });
+    const prompt = queueCore.renderBatchHandoffPrompt([item]);
+    assert.match(prompt, noEdit, intent);
+    assert.match(
+      prompt,
+      new RegExp(`synova queue apply ${item.id} --summary "<回答了什么>"`),
+      intent
+    );
+    assert.doesNotMatch(
+      prompt,
+      new RegExp(`synova queue apply ${item.id}[^\\n]*--files`),
+      intent
+    );
+    assert.doesNotMatch(prompt, /只修改目标文档/, intent);
+  }
+
+  for (const intent of DOC_INTENTS) {
+    const item = queueCore.createRevisionItem({
+      channel: 'doc-reader',
+      relPath: 'wiki/topic/note.md',
+      intent,
+      note: `${intent} 的修改`,
+    });
+    const prompt = queueCore.renderBatchHandoffPrompt([item]);
+    assert.doesNotMatch(prompt, noEdit, intent);
+    assert.match(prompt, new RegExp(`synova queue apply ${item.id}[^\\n]*--files`), intent);
+  }
+
+  const pitfall = queueCore.createRevisionItem({
+    channel: 'doc-reader',
+    kind: 'note',
+    relPath: 'wiki/topic/note.md',
+    intent: 'pitfall-note',
+    note: '记录一个踩坑',
+  });
+  assert.doesNotMatch(queueCore.renderBatchHandoffPrompt([pitfall]), noEdit);
+
+  const plain = queueCore.createRevisionItem({
+    channel: 'doc-reader',
+    relPath: 'wiki/topic/note.md',
+    note: '没选意图',
+  });
+  assert.doesNotMatch(queueCore.renderBatchHandoffPrompt([plain]), noEdit);
+});
+
+test('混合批量只给答疑条目加禁改，其余条目仍按文档交接', () => {
+  const answer = queueCore.createRevisionItem({
+    channel: 'doc-reader',
+    kind: 'question',
+    relPath: 'wiki/topic/note.md',
+    intent: 'explain',
+    note: '解释一下',
+  });
+  const doc = queueCore.createRevisionItem({
+    channel: 'doc-reader',
+    relPath: 'wiki/topic/note.md',
+    intent: 'deepen',
+    note: '补一段',
+  });
+  const prompt = queueCore.renderBatchHandoffPrompt([answer, doc]);
+
+  assert.equal((prompt.match(/^- 只回答，不要修改任何文档/gm) ?? []).length, 1);
+  assert.match(prompt, /这四类意图只回答，不要修改任何文档/);
+  assert.match(prompt, new RegExp(`synova queue apply ${answer.id}[^\\n]*<回答了什么>`));
+  assert.doesNotMatch(prompt, new RegExp(`synova queue apply ${answer.id}[^\\n]*--files`));
+  assert.match(prompt, new RegExp(`synova queue apply ${doc.id}[^\\n]*--files`));
+});
+
+test('四条答疑意图组成的批量：每条都禁改且整批只加一句纪律', () => {
+  const items = ANSWER_ONLY_INTENTS.map((intent) =>
+    queueCore.createRevisionItem({
+      channel: 'doc-reader',
+      kind: 'question',
+      relPath: 'wiki/topic/note.md',
+      intent,
+      note: `${intent} 的提问`,
+    })
+  );
+  const prompt = queueCore.renderBatchHandoffPrompt(items);
+  assert.equal((prompt.match(/^- 只回答，不要修改任何文档/gm) ?? []).length, 4);
+  assert.match(prompt, /这四类意图只回答，不要修改任何文档/);
+  for (const item of items) {
+    assert.match(prompt, new RegExp(`synova queue apply ${item.id} --summary "<回答了什么>"`));
+    assert.doesNotMatch(prompt, new RegExp(`synova queue apply ${item.id}[^\\n]*--files`));
+  }
+});
