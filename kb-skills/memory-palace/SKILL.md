@@ -39,6 +39,11 @@ Read [`SCHEMA.md`](SCHEMA.md) before authoring the JSON, then pick the matching 
   ```bash
   python3 .agents/skills/memory-palace/scripts/build_palace.py <spec.json> --write-md <target.md>
   ```
+  - After writing into Markdown, run the offline acceptance check with the shared palace validator:
+    ```bash
+    synova palace validate <target.md>
+    ```
+    It exits `0` and prints `OK:` when the block and every `docRef` resolve.
   - Respect KB layer boundaries (`AGENTS.md`): for read-only original archives in `sources/`, confirm with the user before editing or prefer writing the palace into the synthesized `wiki/` note.
   - To also preview immediately in chat (e.g. Orca inline visual), pass `-o <scratch.html>` in the same command.
 
@@ -54,4 +59,4 @@ Read [`SCHEMA.md`](SCHEMA.md) before authoring the JSON, then pick the matching 
   python3 .agents/skills/memory-palace/scripts/build_palace.py --validate-md <target.md>
   ```
 
-- **Done when**: `build_palace.py` exits `0` with `OK:` and zero validation errors (and HTML output, if generated, is under 512 KB).
+- **Done when**: `build_palace.py` exits `0` with `OK:` and zero validation errors, `synova palace validate <target.md>` exits `0` after a Markdown write, and HTML output, if generated, is under 512 KB.
