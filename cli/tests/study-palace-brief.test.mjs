@@ -4,7 +4,7 @@ import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { makeKb, makeTempDir, writeFile } from './helpers.mjs';
-import { palaceNote, validPalace } from './palace-helpers.mjs';
+import { palaceFence, palaceNote, validPalace } from './palace-helpers.mjs';
 
 const cliBin = fileURLToPath(new URL('../bin/synova.js', import.meta.url));
 const nodeMajor = Number.parseInt(process.versions.node.split('.')[0], 10);
@@ -211,5 +211,30 @@ test('study brief 缺复习记录时宫殿房间为空列表而不是报错，�
 
   const human = await runCli(['study', 'brief', '--kb', kb], { cwd: base, env });
   assert.equal(human.code, 0, human.stderr);
-  assert.match(`${human.stdout}${human.stderr}`, /记忆宫殿：\d+ 篇笔记有宫殿 · \d+ 个模糊房间/);
+  assert.match(`${human.stdout}${human.stderr}`, /记忆宫殿：\d+ 座宫殿 · \d+ 个模糊房间/);
+});
+
+test('study brief 人读统计把同一篇笔记的多座宫殿加总', { skip: node24Only }, async () => {
+  const base = makeTempDir('synova-brief-palace-count-');
+  const env = envFor(base);
+  const kb = makeKb(path.join(base, 'brain'));
+  writeFile(
+    path.join(kb, 'wiki/demo/twin.md'),
+    [
+      '---',
+      'title: 双宫殿笔记',
+      'status: inbox',
+      '---',
+      '# 双宫殿笔记',
+      '',
+      palaceFence(validPalace({ id: 'demo-palace-a', title: '示例宫殿 A' })),
+      '',
+      palaceFence(validPalace({ id: 'demo-palace-b', title: '示例宫殿 B' })),
+      '',
+    ].join('\n')
+  );
+
+  const human = await runCli(['study', 'brief', '--kb', kb], { cwd: base, env });
+  assert.equal(human.code, 0, human.stderr);
+  assert.match(`${human.stdout}${human.stderr}`, /记忆宫殿：2 座宫殿 · 0 个模糊房间/);
 });

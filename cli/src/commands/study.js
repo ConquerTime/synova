@@ -231,9 +231,10 @@ export async function runStudy(positionals, options, ctx = {}) {
   if (planSummaries.length === 0) {
     ui.print('当前没有活跃学习计划。');
   }
-  const palaceNoteCount = [...summarizedPalaces.values()].filter(
-    (info) => info.hasPalace
-  ).length;
+  const palaceCount = [...summarizedPalaces.values()].reduce(
+    (sum, info) => sum + info.palaceIds.length,
+    0
+  );
   const palaceFuzzyRoomCount = [...summarizedPalaces.values()].reduce(
     (sum, info) => sum + info.palaceRooms.length,
     0
@@ -260,7 +261,7 @@ export async function runStudy(positionals, options, ctx = {}) {
     }
   }
 
-  ui.print(`\n记忆宫殿：${palaceNoteCount} 篇笔记有宫殿 · ${palaceFuzzyRoomCount} 个模糊房间`);
+  ui.print(`\n记忆宫殿：${palaceCount} 座宫殿 · ${palaceFuzzyRoomCount} 个模糊房间`);
 
   ui.print(`\n待处理伴学条目：${pendingItems.length} 条`);
   for (const item of pendingItems) {
