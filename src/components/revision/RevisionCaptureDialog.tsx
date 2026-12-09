@@ -24,7 +24,7 @@ import type {
 import type { KbDocDetail } from '@/lib/kb/types';
 
 const KIND_LABELS: Record<RevisionKind, string> = {
-  revision: '文档修订',
+  revision: '备注',
   question: '伴学疑问',
   note: '伴学笔记',
 };
@@ -37,7 +37,7 @@ export function RevisionCaptureDialog({
   defaultNote = '',
   aiSnapshot = null,
   defaultMode,
-  title = '记录修订项',
+  title = '记录备注',
   lockedKind,
   onClose,
 }: {
@@ -127,14 +127,14 @@ export function RevisionCaptureDialog({
           onClose();
         } catch (sendErr) {
           const reason = sendErr instanceof Error ? sendErr.message : '发送到 Orca 失败';
-          setError(`已存入修订队列，但发送失败：${reason}。可改用复制，或到修订队列重试。`);
+          setError(`已存入备注队列，但发送失败：${reason}。可改用复制，或到备注队列重试。`);
         }
         return;
       }
       onClose();
       openQueueDrawer({ relPath: doc.relPath });
     } catch (err) {
-      setError(err instanceof Error ? err.message : '加入修订队列失败');
+      setError(err instanceof Error ? err.message : '加入备注队列失败');
     } finally {
       setBusy(false);
     }
@@ -218,7 +218,7 @@ export function RevisionCaptureDialog({
               }`}
             >
               <Wrench className="h-3.5 w-3.5" />
-              修订文档
+              备注
             </button>
           </div>
         )}
@@ -299,7 +299,7 @@ export function RevisionCaptureDialog({
               className="mt-1 w-full rounded-lg border border-[var(--line-hairline)] bg-white px-3 py-2 font-mono text-xs font-normal text-[var(--ink-primary)] focus:border-blue-600 focus:outline-none"
             />
             <span className="mt-1 block font-normal text-[var(--ink-secondary)]">
-              sources/ 修订项默认只做「消化 / 提炼」，不会修改原文；.html/.htm 仅整篇处理。
+              sources/ 备注默认只做「消化 / 提炼」，不会修改原文；.html/.htm 仅整篇处理。
             </span>
           </label>
         ) : null}
@@ -308,7 +308,7 @@ export function RevisionCaptureDialog({
           <div className="mt-3 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2">
             <OrcaBotPicker />
             <p className="mt-1 text-[10px] leading-relaxed text-violet-900">
-              发送会先存入修订队列，再把与复制相同的正文交给所选 bot 新开 chat；修订项状态与 Markdown 都不变。
+              发送会先存入备注队列，再把与复制相同的正文交给所选 bot 新开 chat；备注状态与 Markdown 都不变。
             </p>
           </div>
         ) : null}

@@ -345,7 +345,7 @@ function RoomContent({
             onClick={() => onCaptureRoom('revision')}
             className="rounded-md border border-violet-200 bg-white px-2.5 py-1 text-xs font-medium text-violet-800 hover:bg-violet-50"
           >
-            记修订
+            记备注
           </button>
         </div>
       )}

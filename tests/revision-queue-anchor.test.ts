@@ -108,12 +108,12 @@ test('源文档缺失判定与选区上下文摘取', () => {
 test('划词摘录折叠空白，仅在选区碰触捕获按钮时剥离控件文案', () => {
   assert.equal(normalizeSelectionQuote('  方案 A\n\t的取舍  '), '方案 A 的取舍');
   assert.equal(
-    normalizeSelectionQuote('方案对比记录修订项 正文', true),
+    normalizeSelectionQuote('方案对比记录备注 正文', true),
     '方案对比 正文'
   );
   assert.equal(
-    normalizeSelectionQuote('文档中的记录修订项是正常术语', false),
-    '文档中的记录修订项是正常术语'
+    normalizeSelectionQuote('文档中的记录备注是正常术语', false),
+    '文档中的记录备注是正常术语'
   );
 });
 

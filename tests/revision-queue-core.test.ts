@@ -556,7 +556,7 @@ test('交接 Prompt 包含锚点、四层红线、追问/补充/打回历史与 
   );
 
   const prompt = queueCore.renderBatchHandoffPrompt([sourcesItem, selfItem, htmlItem, dialogueItem]);
-  assert.match(prompt, /# Synova 修订队列 · 交接 Prompt/);
+  assert.match(prompt, /# Synova 备注队列 · 交接 Prompt/);
   assert.match(prompt, /## 文档 `sources\/articles\/raw\.md`/);
   assert.match(prompt, /正文选区摘录「外部文章正文」/);
   assert.match(prompt, /目标 wiki 路径：`wiki\/topic\/distilled\.md`/);

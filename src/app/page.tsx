@@ -109,7 +109,7 @@ export default function HomePage() {
             className="inline-flex items-center gap-1.5 rounded-full border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-medium text-violet-800 hover:bg-violet-100"
           >
             <ListChecks className="h-3.5 w-3.5" />
-            伴学与修订
+            伴学与备注
             <span className="tabular-nums rounded-full bg-white/80 px-1.5 py-0.5 text-[11px] font-semibold">
               {queueCount}
             </span>

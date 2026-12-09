@@ -27,7 +27,7 @@ function warnRecovery(ui, loaded) {
   if (loaded.recovered !== 'corrupt' && loaded.recovered !== 'partial') return;
   const label = loaded.recovered === 'corrupt' ? '损坏' : '包含无法识别的条目';
   ui.warn(
-    `修订队列文件${label}，已保留备份：${loaded.backup ?? '(备份失败，请手动检查 .kb/revision-queue.json)'}`
+    `备注队列文件${label}，已保留备份：${loaded.backup ?? '(备份失败，请手动检查 .kb/revision-queue.json)'}`
   );
 }
 
@@ -103,10 +103,10 @@ function runList(kbRoot, options, ui) {
     return 0;
   }
   ui.print(
-    `修订队列：待处理 ${counts.open}，待补充 ${counts['needs-info']}，待验收 ${counts.applied}，已关闭 ${counts.closed}（共 ${counts.total} 条）`
+    `备注队列：待处理 ${counts.open}，待补充 ${counts['needs-info']}，待验收 ${counts.applied}，已关闭 ${counts.closed}（共 ${counts.total} 条）`
   );
   if (items.length === 0) {
-    ui.print('没有匹配的修订项。');
+    ui.print('没有匹配的备注。');
     return 0;
   }
   for (const item of items) {
@@ -122,7 +122,7 @@ function runList(kbRoot, options, ui) {
 function findItemOrThrow(kbRoot, id) {
   const loaded = queueCore.loadQueueFile(kbRoot);
   const item = loaded.queue.items.find((candidate) => candidate.id === id);
-  if (!item) throw new queueCore.RevisionQueueError('not-found', `未找到修订项：${id}`);
+  if (!item) throw new queueCore.RevisionQueueError('not-found', `未找到备注：${id}`);
   return { loaded, item };
 }
 
@@ -135,7 +135,7 @@ function runShow(kbRoot, id, options, ui) {
     printJson(ui, { ok: true, item: view });
     return 0;
   }
-  ui.print(`修订项：${view.id}`);
+  ui.print(`备注：${view.id}`);
   ui.print(`状态：${view.statusLabel}（${view.status}）`);
   ui.print(`类型：${view.kindLabel}（${view.kind ?? 'revision'}）`);
   if (view.planId) ui.print(`学习计划：${view.planId}`);
@@ -225,10 +225,10 @@ function runAdd(kbRoot, docPath, options, ui) {
       return 0;
     }
     if (result.deduped) {
-      ui.warn(`该异常已有活跃修订项：${view.id}（未重复入队）`);
+      ui.warn(`该异常已有活跃备注：${view.id}（未重复入队）`);
       return 0;
     }
-    ui.ok(`已加入修订队列：${view.id}`);
+    ui.ok(`已加入备注队列：${view.id}`);
     ui.print(`  类型：${view.kindLabel}`);
     ui.print(`  源文档：${view.relPath}`);
     if (view.planId) ui.print(`  学习计划：${view.planId}`);

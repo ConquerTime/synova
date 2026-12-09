@@ -59,7 +59,7 @@ export function HealthLedgerDrawer({
       });
       openQueueDrawer({ relPath: input.relPath });
     } catch (err) {
-      setError(err instanceof Error ? err.message : '加入修订队列失败');
+      setError(err instanceof Error ? err.message : '加入备注队列失败');
     } finally {
       setBusyKey(null);
     }

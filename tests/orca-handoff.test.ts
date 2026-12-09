@@ -33,7 +33,7 @@ test('无命令、未选择或没有条目时不可发送', () => {
 test('标题按修订 / 伴学与范围生成，保持单行且封顶', () => {
   assert.equal(
     buildOrcaHandoffTitle('revision', ['wiki/topic/note.md']),
-    'Synova 修订 · wiki/topic/note.md'
+    'Synova 备注 · wiki/topic/note.md'
   );
   assert.equal(
     buildOrcaHandoffTitle('study', ['wiki/a.md', 'wiki/b.md', 'wiki/c.md']),

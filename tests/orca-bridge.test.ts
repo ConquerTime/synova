@@ -105,7 +105,7 @@ test('合法发送使用参数数组、新 chat 与正文临时文件', async ()
     {
       bots: [{ name: '学习伙伴' }],
       botName: '学习伙伴',
-      subject: 'Synova 修订 · wiki/topic/note.md',
+      subject: 'Synova 备注 · wiki/topic/note.md',
       body: '这是交接正文',
     },
     {
@@ -130,7 +130,7 @@ test('合法发送使用参数数组、新 chat 与正文临时文件', async ()
     '--chat',
     'new',
     '--subject',
-    'Synova 修订 · wiki/topic/note.md',
+    'Synova 备注 · wiki/topic/note.md',
   ]);
   assert.equal(captured!.args[10], '--body-file');
   assert.equal(captured!.body, '这是交接正文');
@@ -145,7 +145,7 @@ test('名称不在当次列表时拒绝且不启动进程', async () => {
         {
           bots: [{ name: 'CTO' }],
           botName: '学习伙伴',
-          subject: 'Synova 修订 · 1 篇',
+          subject: 'Synova 备注 · 1 篇',
           body: '正文',
         },
         {
@@ -194,7 +194,7 @@ test('发送失败时返回错误并清理正文文件', async () => {
         {
           bots: [{ name: 'CTO' }],
           botName: 'CTO',
-          subject: 'Synova 修订 · 1 篇',
+          subject: 'Synova 备注 · 1 篇',
           body: '正文',
         },
         {

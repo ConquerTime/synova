@@ -36,7 +36,7 @@ function itemSummary(item) {
   return {
     id: item.id,
     kind: item.kind ?? 'revision',
-    kindLabel: queueCore.KIND_LABELS[item.kind ?? 'revision'] ?? '文档修订',
+    kindLabel: queueCore.KIND_LABELS[item.kind ?? 'revision'] ?? '备注',
     planId: item.planId ?? null,
     relPath: item.relPath,
     docId: queueCore.docIdFromRelPath(item.relPath),

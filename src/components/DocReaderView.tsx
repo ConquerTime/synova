@@ -138,11 +138,11 @@ function headingLabel(heading: HTMLElement): string {
   return clone.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 }
 
-/** Plain prose text without the inline 「记录修订项」 capture-button labels. */
+/** Plain prose text without the inline 「记录备注」 capture-button labels. */
 function readableProseText(prose: Element): string {
   const raw = (prose as HTMLElement).innerText ?? prose.textContent ?? '';
   return raw
-    .split('记录修订项')
+    .split('记录备注')
     .join(' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -1004,7 +1004,7 @@ export function DocReaderView({ docId }: { docId: string }) {
         headingId: request.headingId,
       },
       lockedKind: request.kind,
-      title: request.kind === 'question' ? '房间提疑问' : '房间记修订',
+      title: request.kind === 'question' ? '房间提疑问' : '房间记备注',
     });
   }, []);
 
@@ -1020,11 +1020,11 @@ export function DocReaderView({ docId }: { docId: string }) {
           note,
           aiSnapshot: snapshot,
         });
-        setAnchorNotice(result.deduped ? '该修订项已在队列中' : '已沉淀为修订项');
+        setAnchorNotice(result.deduped ? '该备注已在队列中' : '已沉淀为备注');
         openQueueDrawer({ relPath: targetDoc.relPath });
         window.setTimeout(() => setAnchorNotice(''), 3000);
       } catch (err) {
-        setAnchorNotice(err instanceof Error ? err.message : '沉淀修订项失败');
+        setAnchorNotice(err instanceof Error ? err.message : '沉淀备注失败');
       }
     },
     [data, createRevisionItem, openQueueDrawer]
@@ -1434,7 +1434,7 @@ export function DocReaderView({ docId }: { docId: string }) {
                 <button
                   type="button"
                   onClick={() => openQueueDrawer({ relPath: doc.relPath })}
-                  title="打开修订队列并只看本篇"
+                  title="打开备注队列并只看本篇"
                   className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 transition hover:bg-amber-100"
                 >
                   <ListChecks className="h-3.5 w-3.5" />
@@ -1450,11 +1450,11 @@ export function DocReaderView({ docId }: { docId: string }) {
                     title: isHtml ? '整篇 HTML 资料' : '整篇文档',
                   })
                 }
-                title={isHtml ? 'HTML 原始资料仅支持整篇捕获，不修改原文' : '为整篇文档记录修订项'}
+                title={isHtml ? 'HTML 原始资料仅支持整篇捕获，不修改原文' : '为整篇文档记录备注'}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs font-medium text-violet-800 transition hover:bg-violet-100"
               >
                 <MessageSquarePlus className="h-3.5 w-3.5" />
-                <span>记录修订项</span>
+                <span>记录备注</span>
               </button>
 
               {!isHtml && (
@@ -1850,7 +1850,7 @@ export function DocReaderView({ docId }: { docId: string }) {
             className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-blue-800 shadow-lg hover:bg-blue-50"
           >
             <MessageSquarePlus className="h-3.5 w-3.5" />
-            记录修订项
+            记录备注
           </button>
         </div>
       ) : null}

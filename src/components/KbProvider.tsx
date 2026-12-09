@@ -279,7 +279,7 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
         message?: string;
       };
       if (!res.ok || !data.item) {
-        throw new Error(data.message || `创建修订项失败（HTTP ${res.status}）`);
+        throw new Error(data.message || `创建备注失败（HTTP ${res.status}）`);
       }
       await refreshRevisionQueue();
       return { item: data.item, deduped: Boolean(data.deduped) };
@@ -299,7 +299,7 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
         message?: string;
       };
       if (!res.ok || !data.item) {
-        throw new Error(data.message || `更新修订项失败（HTTP ${res.status}）`);
+        throw new Error(data.message || `更新备注失败（HTTP ${res.status}）`);
       }
       await refreshRevisionQueue();
       return data.item;
@@ -311,7 +311,7 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
     const res = await fetch('/api/revision-queue/clear-closed', { method: 'POST' });
     const data = (await res.json().catch(() => ({}))) as { removed?: number; message?: string };
     if (!res.ok) {
-      throw new Error(data.message || `清空已关闭修订项失败（HTTP ${res.status}）`);
+      throw new Error(data.message || `清空已关闭备注失败（HTTP ${res.status}）`);
     }
     await refreshRevisionQueue();
     return data.removed ?? 0;
@@ -334,7 +334,7 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
       }
       try {
         await navigator.clipboard.writeText(data.prompt);
-        flashNotice(`已复制 ${data.count ?? 0} 条修订项的交接 Prompt`);
+        flashNotice(`已复制 ${data.count ?? 0} 条备注的交接 Prompt`);
       } catch {
         flashNotice('交接 Prompt 已生成，但剪贴板不可用');
       }

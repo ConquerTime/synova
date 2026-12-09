@@ -62,7 +62,7 @@ export async function POST(req: Request) {
 
   if (!bot || !kind || ids.length === 0) {
     return json(
-      { error: 'invalid-input', message: '需要 bot、kind（revision/study）与至少一个修订项 id' },
+      { error: 'invalid-input', message: '需要 bot、kind（revision/study）与至少一个备注 id' },
       400
     );
   }
@@ -74,7 +74,7 @@ export async function POST(req: Request) {
     const items: RevisionItem[] = ids.map((id) => {
       const item = byId.get(id);
       if (!item) {
-        throw new queueCore.RevisionQueueError('not-found', `未找到修订项：${id}`);
+        throw new queueCore.RevisionQueueError('not-found', `未找到备注：${id}`);
       }
       return item;
     });

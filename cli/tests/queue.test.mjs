@@ -190,7 +190,7 @@ test('synova queue add / ask 与退出码契约', { skip: node24Only }, async ()
       env,
     });
     assert.equal(missing.code, 1);
-    assert.match(missing.stderr, /未找到修订项/);
+    assert.match(missing.stderr, /未找到备注/);
 
     const studio = await runCli(
       ['queue', 'add', 'studio/private/x.md', '--note', '越界', '--json', '--kb', kb],

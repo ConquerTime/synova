@@ -58,7 +58,7 @@ export function buildOrcaHandoffTitle(
   kind: OrcaHandoffKind,
   relPaths: string[]
 ): string {
-  const prefix = kind === 'study' ? 'Synova 伴学' : 'Synova 修订';
+  const prefix = kind === 'study' ? 'Synova 伴学' : 'Synova 备注';
   const paths = relPaths.map((relPath) => relPath.trim()).filter(Boolean);
   const scope = paths.length === 1 ? paths[0] : `${paths.length} 篇`;
   const singleLine = `${prefix} · ${scope}`
