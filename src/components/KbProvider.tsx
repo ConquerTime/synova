@@ -11,6 +11,13 @@ import type {
   RevisionQueueResponse,
   RevisionTransitionInput,
 } from '@/lib/kb/revision-queue/types';
+import {
+  canSendToOrca,
+  ORCA_HANDOFF_BOT_STORAGE_KEY,
+  resolveSelectedOrcaBot,
+  type OrcaBot,
+  type OrcaHandoffKind,
+} from '@/lib/kb/revision-queue/orca-handoff';
 import type {
   AiRuntimeOverride,
   AiStatusPayload,
@@ -93,6 +100,16 @@ interface KbContextValue {
   clearClosedRevisions: () => Promise<number>;
   copyHandoffPrompt: (ids?: string[], status?: 'open' | 'active') => Promise<string>;
   copyStudyContext: (ids?: string[]) => Promise<string>;
+  orcaHandoffAvailable: boolean;
+  orcaHandoffBots: OrcaBot[];
+  orcaHandoffError: string;
+  orcaSelectedBot: string | null;
+  setOrcaSelectedBot: (name: string) => void;
+  refreshOrcaHandoff: () => Promise<void>;
+  sendToOrca: (input: {
+    kind: OrcaHandoffKind;
+    ids: string[];
+  }) => Promise<{ title: string; count: number }>;
   queueDrawerOpen: boolean;
   queueDrawerFilter: {
     relPath?: string;
@@ -127,6 +144,11 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
   const [revisionQueue, setRevisionQueue] = useState<RevisionQueueResponse | null>(null);
   const [revisionQueueLoading, setRevisionQueueLoading] = useState(true);
   const [revisionQueueError, setRevisionQueueError] = useState('');
+  const [orcaHandoffAvailable, setOrcaHandoffAvailable] = useState(false);
+  const [orcaHandoffBots, setOrcaHandoffBots] = useState<OrcaBot[]>([]);
+  const [orcaHandoffError, setOrcaHandoffError] = useState('');
+  const [orcaBotsLoaded, setOrcaBotsLoaded] = useState(false);
+  const [orcaSelectedBot, setOrcaSelectedBotState] = useState<string | null>(null);
   const [queueDrawerOpen, setQueueDrawerOpen] = useState(false);
   const [queueDrawerFilter, setQueueDrawerFilter] = useState<{
     relPath?: string;
@@ -346,6 +368,117 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
     },
     [flashNotice]
   );
+
+  const refreshOrcaHandoff = useCallback(async () => {
+    try {
+      const statusRes = await fetch('/api/revision-queue/orca/status', { cache: 'no-store' });
+      const status = (await statusRes.json().catch(() => ({}))) as { available?: boolean };
+      if (!statusRes.ok) {
+        setOrcaHandoffAvailable(false);
+        setOrcaHandoffBots([]);
+        setOrcaBotsLoaded(false);
+        setOrcaHandoffError(`探测 Orca 命令失败（HTTP ${statusRes.status}）`);
+        return;
+      }
+      if (!status.available) {
+        setOrcaHandoffAvailable(false);
+        setOrcaHandoffBots([]);
+        setOrcaBotsLoaded(false);
+        setOrcaHandoffError('');
+        return;
+      }
+      setOrcaHandoffAvailable(true);
+      const botsRes = await fetch('/api/revision-queue/orca/bots', { cache: 'no-store' });
+      const data = (await botsRes.json().catch(() => ({}))) as {
+        bots?: OrcaBot[];
+        message?: string;
+      };
+      if (!botsRes.ok) {
+        setOrcaHandoffBots([]);
+        setOrcaBotsLoaded(false);
+        setOrcaHandoffError(data.message || `读取 Orca bot 列表失败（HTTP ${botsRes.status}）`);
+        return;
+      }
+      setOrcaHandoffBots(Array.isArray(data.bots) ? data.bots : []);
+      setOrcaBotsLoaded(true);
+      setOrcaHandoffError('');
+    } catch (err) {
+      setOrcaHandoffError(err instanceof Error ? err.message : '探测 Orca 失败');
+    }
+  }, []);
+
+  const setOrcaSelectedBot = useCallback((name: string) => {
+    const next = name.trim() ? name : null;
+    setOrcaSelectedBotState(next);
+    try {
+      if (next) window.localStorage.setItem(ORCA_HANDOFF_BOT_STORAGE_KEY, next);
+      else window.localStorage.removeItem(ORCA_HANDOFF_BOT_STORAGE_KEY);
+    } catch {
+      // Private mode: the selection still works for this session.
+    }
+  }, []);
+
+  const sendToOrca = useCallback(
+    async (input: { kind: OrcaHandoffKind; ids: string[] }) => {
+      const ids = Array.from(new Set(input.ids.filter(Boolean)));
+      if (!orcaSelectedBot) throw new Error('请先选择 Orca bot');
+      if (
+        !canSendToOrca({
+          available: orcaHandoffAvailable,
+          selected: orcaSelectedBot,
+          count: ids.length,
+          bots: orcaHandoffBots,
+        })
+      ) {
+        if (ids.length === 0) throw new Error('没有可发送的条目');
+        if (!orcaHandoffAvailable) throw new Error('未找到 orca 命令');
+        throw new Error('所选 Orca bot 不在当前列表中，请刷新后重新选择');
+      }
+      const res = await fetch('/api/revision-queue/orca/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bot: orcaSelectedBot, kind: input.kind, ids }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        title?: string;
+        count?: number;
+        message?: string;
+      };
+      if (!res.ok) {
+        // The list may have changed (bot paused or removed); refresh for the next try.
+        void refreshOrcaHandoff();
+        throw new Error(data.message || `发送到 Orca 失败（HTTP ${res.status}）`);
+      }
+      flashNotice(`已发送 ${data.count ?? ids.length} 条到 Orca bot「${orcaSelectedBot}」`);
+      return { title: String(data.title ?? ''), count: Number(data.count ?? ids.length) };
+    },
+    [orcaSelectedBot, orcaHandoffAvailable, orcaHandoffBots, refreshOrcaHandoff, flashNotice]
+  );
+
+  useEffect(() => {
+    try {
+      setOrcaSelectedBotState(window.localStorage.getItem(ORCA_HANDOFF_BOT_STORAGE_KEY));
+    } catch {
+      // Storage unavailable: start with no bot selected.
+    }
+    void refreshOrcaHandoff();
+  }, [refreshOrcaHandoff]);
+
+  useEffect(() => {
+    if (!orcaBotsLoaded) return;
+    setOrcaSelectedBotState((prev) => {
+      const next = resolveSelectedOrcaBot(prev, orcaHandoffBots);
+      if (next !== prev) {
+        try {
+          if (next) window.localStorage.setItem(ORCA_HANDOFF_BOT_STORAGE_KEY, next);
+          else window.localStorage.removeItem(ORCA_HANDOFF_BOT_STORAGE_KEY);
+        } catch {
+          // Storage unavailable; the in-memory selection stays authoritative.
+        }
+      }
+      return next;
+    });
+  }, [orcaBotsLoaded, orcaHandoffBots]);
 
   const refreshKbSettings = useCallback(async () => {
     try {
@@ -637,6 +770,13 @@ export function KbProvider({ children }: { children: React.ReactNode }) {
         clearClosedRevisions,
         copyHandoffPrompt,
         copyStudyContext,
+        orcaHandoffAvailable,
+        orcaHandoffBots,
+        orcaHandoffError,
+        orcaSelectedBot,
+        setOrcaSelectedBot,
+        refreshOrcaHandoff,
+        sendToOrca,
         queueDrawerOpen,
         queueDrawerFilter,
         openQueueDrawer,

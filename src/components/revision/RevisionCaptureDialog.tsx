@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ClipboardCopy, Loader2, NotebookPen, Wrench, X } from 'lucide-react';
+import { ClipboardCopy, Loader2, NotebookPen, Send, Wrench, X } from 'lucide-react';
 import { useKb } from '@/components/KbProvider';
+import { OrcaBotPicker } from '@/components/revision/OrcaBotPicker';
+import { canSendToOrca } from '@/lib/kb/revision-queue/orca-handoff';
 import { describeAnchor } from '@/lib/kb/revision-queue/anchors';
 import {
   initialCaptureIntent,
@@ -52,13 +54,24 @@ export function RevisionCaptureDialog({
   lockedKind?: RevisionKind;
   onClose: () => void;
 }) {
-  const { createRevisionItem, openQueueDrawer, copyHandoffPrompt, copyStudyContext } = useKb();
+  const {
+    createRevisionItem,
+    openQueueDrawer,
+    copyHandoffPrompt,
+    copyStudyContext,
+    orcaHandoffAvailable,
+    orcaHandoffBots,
+    orcaSelectedBot,
+    refreshOrcaHandoff,
+    sendToOrca,
+  } = useKb();
   const [mode, setMode] = useState<CaptureMode>('study');
   const [note, setNote] = useState(defaultNote);
   const [intent, setIntent] = useState<RevisionIntent | null>(null);
   const [targetPath, setTargetPath] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [savedId, setSavedId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -73,7 +86,13 @@ export function RevisionCaptureDialog({
     setTargetPath('');
     setError('');
     setBusy(false);
+    setSavedId(null);
   }, [open, planId, aiSnapshot, defaultMode, defaultNote, doc.layer, anchor.kind, anchor.quote, anchor.heading, lockedKind]);
+
+  // 打开弹窗时重新探测命令与 bot 列表，让暂停中的 bot 及时消失。
+  useEffect(() => {
+    if (open) void refreshOrcaHandoff();
+  }, [open, refreshOrcaHandoff]);
 
   if (!open) return null;
 
@@ -90,28 +109,29 @@ export function RevisionCaptureDialog({
     setError('');
   };
 
-  const submit = async (copyAfterSave: boolean) => {
+  const submit = async (action: 'queue' | 'copy' | 'send') => {
     if (busy) return;
     setBusy(true);
     setError('');
     try {
-      const created = await createRevisionItem({
-        channel: 'doc-reader',
-        kind,
-        planId: planId ?? null,
-        relPath: doc.relPath,
-        note,
-        anchor,
-        intent: intent ?? undefined,
-        targetPath: isSources && targetPath.trim() ? targetPath.trim() : undefined,
-        aiSnapshot,
-      });
-      onClose();
-      if (copyAfterSave) {
-        if (mode === 'study') await copyStudyContext([created.item.id]);
-        else await copyHandoffPrompt([created.item.id]);
+      const id = await ensureCreated();
+      if (action === 'copy') {
+        onClose();
+        if (mode === 'study') await copyStudyContext([id]);
+        else await copyHandoffPrompt([id]);
         return;
       }
+      if (action === 'send') {
+        try {
+          await sendToOrca({ kind: mode === 'study' ? 'study' : 'revision', ids: [id] });
+          onClose();
+        } catch (sendErr) {
+          const reason = sendErr instanceof Error ? sendErr.message : '发送到 Orca 失败';
+          setError(`已存入修订队列，但发送失败：${reason}。可改用复制，或到修订队列重试。`);
+        }
+        return;
+      }
+      onClose();
       openQueueDrawer({ relPath: doc.relPath });
     } catch (err) {
       setError(err instanceof Error ? err.message : '加入修订队列失败');
@@ -119,6 +139,31 @@ export function RevisionCaptureDialog({
       setBusy(false);
     }
   };
+
+  const ensureCreated = async (): Promise<string> => {
+    if (savedId) return savedId;
+    const created = await createRevisionItem({
+      channel: 'doc-reader',
+      kind,
+      planId: planId ?? null,
+      relPath: doc.relPath,
+      note,
+      anchor,
+      intent: intent ?? undefined,
+      targetPath: isSources && targetPath.trim() ? targetPath.trim() : undefined,
+      aiSnapshot,
+    });
+    setSavedId(created.item.id);
+    return created.item.id;
+  };
+
+  const sendEnabled =
+    canSendToOrca({
+      available: orcaHandoffAvailable,
+      selected: orcaSelectedBot,
+      count: 1,
+      bots: orcaHandoffBots,
+    }) && Boolean(note.trim());
 
   const dialog = (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
@@ -259,6 +304,15 @@ export function RevisionCaptureDialog({
           </label>
         ) : null}
 
+        {orcaHandoffAvailable ? (
+          <div className="mt-3 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2">
+            <OrcaBotPicker />
+            <p className="mt-1 text-[10px] leading-relaxed text-violet-900">
+              发送会先存入修订队列，再把与复制相同的正文交给所选 bot 新开 chat；修订项状态与 Markdown 都不变。
+            </p>
+          </div>
+        ) : null}
+
         {error ? (
           <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700">
             {error}
@@ -276,7 +330,7 @@ export function RevisionCaptureDialog({
           <button
             type="button"
             disabled={busy || !note.trim()}
-            onClick={() => void submit(false)}
+            onClick={() => void submit('queue')}
             className="rounded-lg border border-[var(--line-hairline)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-tint)] disabled:opacity-50"
           >
             存入收件箱
@@ -284,12 +338,24 @@ export function RevisionCaptureDialog({
           <button
             type="button"
             disabled={busy || !note.trim()}
-            onClick={() => void submit(true)}
+            onClick={() => void submit('copy')}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ClipboardCopy className="h-3.5 w-3.5" />}
             <span>存入并复制{mode === 'study' ? '伴学' : '交接'}上下文</span>
           </button>
+          {orcaHandoffAvailable ? (
+            <button
+              type="button"
+              disabled={busy || !sendEnabled}
+              onClick={() => void submit('send')}
+              title={orcaSelectedBot ? '先存入队列，再发送到所选 bot 的新 chat' : '请先选择 Orca bot'}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-violet-300 bg-violet-50 px-3 py-1.5 text-xs font-medium text-violet-800 hover:bg-violet-100 disabled:opacity-50"
+            >
+              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+              <span>存入并发送到 Orca</span>
+            </button>
+          ) : null}
         </div>
       </div>
     </div>

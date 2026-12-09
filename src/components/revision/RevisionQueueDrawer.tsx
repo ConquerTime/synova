@@ -11,10 +11,13 @@ import {
   FolderOpen,
   MessageCircleQuestion,
   RotateCcw,
+  Send,
   Trash2,
   X,
 } from 'lucide-react';
 import { useKb } from '@/components/KbProvider';
+import { OrcaBotPicker } from '@/components/revision/OrcaBotPicker';
+import { canSendToOrca } from '@/lib/kb/revision-queue/orca-handoff';
 import {
   batchPromptIds,
   groupRevisionItems,
@@ -65,10 +68,13 @@ function RevisionCard({
   fileExists,
   selected,
   busy,
+  showOrcaSend,
+  orcaSendEnabled,
   onToggleSelect,
   onJump,
   onCopy,
   onCopyStudy,
+  onSend,
   onTransition,
   onOpenFile,
   onOpenDoc,
@@ -80,10 +86,13 @@ function RevisionCard({
   fileExists: (relPath: string) => boolean;
   selected: boolean;
   busy: boolean;
+  showOrcaSend: boolean;
+  orcaSendEnabled: boolean;
   onToggleSelect: (id: string) => void;
   onJump: (item: RevisionItemView) => void;
   onCopy: (ids: string[]) => void;
   onCopyStudy: (ids: string[]) => void;
+  onSend: (kind: 'revision' | 'study', ids: string[]) => void;
   onTransition: (id: string, transition: RevisionTransitionInput) => Promise<boolean>;
   onOpenFile: (relPath: string) => void;
   onOpenDoc: (docId: string) => void;
@@ -308,23 +317,49 @@ function RevisionCard({
             {active ? (
               <>
                 {(item.kind ?? 'revision') === 'revision' ? (
-                  <button
-                    type="button"
-                    onClick={() => onCopy([item.id])}
-                    className="inline-flex items-center gap-1 rounded border border-[var(--line-hairline)] bg-white px-2 py-1 text-[11px] text-[var(--ink-primary)] hover:bg-[var(--bg-tint)]"
-                  >
-                    <ClipboardCopy className="h-3 w-3" />
-                    复制交接 Prompt
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onCopy([item.id])}
+                      className="inline-flex items-center gap-1 rounded border border-[var(--line-hairline)] bg-white px-2 py-1 text-[11px] text-[var(--ink-primary)] hover:bg-[var(--bg-tint)]"
+                    >
+                      <ClipboardCopy className="h-3 w-3" />
+                      复制交接 Prompt
+                    </button>
+                    {showOrcaSend ? (
+                      <button
+                        type="button"
+                        disabled={!orcaSendEnabled}
+                        onClick={() => onSend('revision', [item.id])}
+                        className="inline-flex items-center gap-1 rounded border border-violet-200 bg-violet-50 px-2 py-1 text-[11px] font-medium text-violet-800 hover:bg-violet-100 disabled:opacity-50"
+                      >
+                        <Send className="h-3 w-3" />
+                        发送到 Orca
+                      </button>
+                    ) : null}
+                  </>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => onCopyStudy([item.id])}
-                    className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] text-blue-800 hover:bg-blue-100"
-                  >
-                    <ClipboardCopy className="h-3 w-3" />
-                    复制伴学上下文
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onCopyStudy([item.id])}
+                      className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] text-blue-800 hover:bg-blue-100"
+                    >
+                      <ClipboardCopy className="h-3 w-3" />
+                      复制伴学上下文
+                    </button>
+                    {showOrcaSend ? (
+                      <button
+                        type="button"
+                        disabled={!orcaSendEnabled}
+                        onClick={() => onSend('study', [item.id])}
+                        className="inline-flex items-center gap-1 rounded border border-violet-200 bg-violet-50 px-2 py-1 text-[11px] font-medium text-violet-800 hover:bg-violet-100 disabled:opacity-50"
+                      >
+                        <Send className="h-3 w-3" />
+                        发送到 Orca
+                      </button>
+                    ) : null}
+                  </>
                 )}
                 {item.status === 'open' ? (
                   <button
@@ -389,6 +424,11 @@ export function RevisionQueueDrawer() {
     clearClosedRevisions,
     copyHandoffPrompt,
     copyStudyContext,
+    orcaHandoffAvailable,
+    orcaHandoffBots,
+    orcaSelectedBot,
+    refreshOrcaHandoff,
+    sendToOrca,
     openLocalFile,
   } = useKb();
   const router = useRouter();
@@ -397,12 +437,19 @@ export function RevisionQueueDrawer() {
   const [closedOpen, setClosedOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [sendBusy, setSendBusy] = useState(false);
+  const [sendError, setSendError] = useState('');
 
   // 入口可预置「伴学疑问与笔记」等过滤；不传 kindFilter 时保持既有持久行为。
   useEffect(() => {
     const initial = queueDrawerFilter?.kindFilter;
     if (initial) setKindFilter(initial);
   }, [queueDrawerFilter]);
+
+  // 每次打开都重新探测命令与 bot 列表，暂停中的 bot 不会留在选择器里。
+  useEffect(() => {
+    if (queueDrawerOpen) void refreshOrcaHandoff();
+  }, [queueDrawerOpen, refreshOrcaHandoff]);
 
   const items = revisionQueue?.items ?? [];
   const relPathFilter = queueDrawerFilter?.relPath ?? null;
@@ -436,6 +483,20 @@ export function RevisionQueueDrawer() {
   const globalClosedCount = items.filter(
     (item) => item.status === 'resolved' || item.status === 'dismissed'
   ).length;
+
+  // 发送按钮与对应复制按钮覆盖同一批修订项。
+  const selectedHandoffIds = batchPromptIds(visible, selected);
+  const allActiveIds = visible
+    .filter((item) => isActiveRevisionStatus(item.status))
+    .map((item) => item.id);
+  const sendEnabled = (count: number) =>
+    canSendToOrca({
+      available: orcaHandoffAvailable,
+      selected: orcaSelectedBot,
+      count,
+      busy: sendBusy,
+      bots: orcaHandoffBots,
+    });
 
   const toggleSelect = (id: string) => {
     setSelected((prev) => {
@@ -478,8 +539,8 @@ export function RevisionQueueDrawer() {
     }
   };
 
-  const copySelected = () => void copy(batchPromptIds(visible, selected));
-  const copyAllActive = () => void copy(visible.filter((item) => isActiveRevisionStatus(item.status)).map((item) => item.id));
+  const copySelected = () => void copy(selectedHandoffIds);
+  const copyAllActive = () => void copy(allActiveIds);
   const studyVisibleActiveIds = visible
     .filter((item) => (item.kind ?? 'revision') !== 'revision' && isActiveRevisionStatus(item.status))
     .map((item) => item.id);
@@ -494,6 +555,23 @@ export function RevisionQueueDrawer() {
       await copyStudyContext(unique);
     } catch (err) {
       setError(err instanceof Error ? err.message : '复制伴学上下文失败');
+    }
+  };
+
+  const send = async (kind: 'revision' | 'study', ids: string[]) => {
+    const unique = Array.from(new Set(ids));
+    if (unique.length === 0) {
+      setSendError(kind === 'study' ? '没有可发送的伴学条目' : '没有可发送的活跃修订项');
+      return;
+    }
+    setSendBusy(true);
+    setSendError('');
+    try {
+      await sendToOrca({ kind, ids: unique });
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : '发送到 Orca 失败');
+    } finally {
+      setSendBusy(false);
     }
   };
 
@@ -596,6 +674,7 @@ export function RevisionQueueDrawer() {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--line-hairline)] bg-[var(--bg-surface)] px-4 py-2">
+          <OrcaBotPicker className="w-full" />
           <button
             type="button"
             onClick={copySelected}
@@ -604,6 +683,17 @@ export function RevisionQueueDrawer() {
             <ClipboardCopy className="h-3.5 w-3.5" />
             复制所选交接 Prompt
           </button>
+          {orcaHandoffAvailable ? (
+            <button
+              type="button"
+              disabled={!sendEnabled(selectedHandoffIds.length)}
+              onClick={() => void send('revision', selectedHandoffIds)}
+              className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-[11px] font-medium text-violet-800 hover:bg-violet-100 disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" />
+              发送所选到 Orca
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={copyAllActive}
@@ -612,6 +702,17 @@ export function RevisionQueueDrawer() {
           >
             复制全部活跃项
           </button>
+          {orcaHandoffAvailable ? (
+            <button
+              type="button"
+              disabled={!sendEnabled(allActiveIds.length)}
+              onClick={() => void send('revision', allActiveIds)}
+              className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-[11px] font-medium text-violet-800 hover:bg-violet-100 disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" />
+              发送全部活跃项到 Orca
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => void copyStudy(studyVisibleActiveIds)}
@@ -622,6 +723,18 @@ export function RevisionQueueDrawer() {
             <ClipboardCopy className="h-3.5 w-3.5" />
             复制伴学上下文（{studyVisibleActiveIds.length}）
           </button>
+          {orcaHandoffAvailable ? (
+            <button
+              type="button"
+              disabled={!sendEnabled(studyVisibleActiveIds.length)}
+              onClick={() => void send('study', studyVisibleActiveIds)}
+              className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-[11px] font-medium text-violet-800 hover:bg-violet-100 disabled:opacity-50"
+              title="按当前筛选批量发送伴学上下文"
+            >
+              <Send className="h-3.5 w-3.5" />
+              发送伴学上下文到 Orca（{studyVisibleActiveIds.length}）
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => setSelected(new Set(visible.filter((item) => isActiveRevisionStatus(item.status)).map((item) => item.id)))}
@@ -643,6 +756,12 @@ export function RevisionQueueDrawer() {
         {error || revisionQueueError ? (
           <div className="mx-4 mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700">
             {error || revisionQueueError}
+          </div>
+        ) : null}
+
+        {sendError ? (
+          <div className="mx-4 mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700">
+            {sendError}
           </div>
         ) : null}
 
@@ -724,10 +843,13 @@ export function RevisionQueueDrawer() {
                             fileExists={fileExists}
                             selected={selected.has(item.id)}
                             busy={busy}
+                            showOrcaSend={orcaHandoffAvailable}
+                            orcaSendEnabled={sendEnabled(1)}
                             onToggleSelect={toggleSelect}
                             onJump={jumpTo}
                             onCopy={(ids) => void copy(ids)}
                             onCopyStudy={(ids) => void copyStudy(ids)}
+                            onSend={(kind, ids) => void send(kind, ids)}
                             onTransition={runTransition}
                             onOpenFile={(relPath) => void openLocalFile(relPath)}
                             onOpenDoc={openDoc}
