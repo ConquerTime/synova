@@ -1,5 +1,6 @@
 import { runDoctor } from './commands/doctor.js';
 import { runInit } from './commands/init.js';
+import { runPalace } from './commands/palace.js';
 import { runPlan } from './commands/plan.js';
 import { runQueue } from './commands/queue.js';
 import { runStart } from './commands/start.js';
@@ -42,6 +43,8 @@ export async function main(argv, ctx = {}) {
         return await runPlan(parsed.positionals, parsed.options, commandCtx);
       case 'study':
         return await runStudy(parsed.positionals, parsed.options, commandCtx);
+      case 'palace':
+        return await runPalace(parsed.positionals, parsed.options, commandCtx);
       default:
         throw new CliError(`未知命令：${parsed.command}`);
     }

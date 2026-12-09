@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { CliError } from './errors.js';
 import { MIN_NODE_MAJOR } from './node-version.js';
 
-export const COMMANDS = ['init', 'start', 'update', 'sync', 'doctor', 'queue', 'plan', 'study'];
+export const COMMANDS = ['init', 'start', 'update', 'sync', 'doctor', 'queue', 'plan', 'study', 'palace'];
 
 const HELP_FLAG = { help: { type: 'boolean', short: 'h' } };
 const VERSION_FLAG = { version: { type: 'boolean', short: 'v' } };
@@ -86,6 +86,12 @@ const OPTION_SPECS = {
     json: { type: 'boolean' },
     plan: { type: 'string' },
   },
+  palace: {
+    ...HELP_FLAG,
+    ...VERSION_FLAG,
+    kb: { type: 'string' },
+    json: { type: 'boolean' },
+  },
 };
 
 export const HELP_TEXT = `Synova · 星脑 CLI
@@ -99,6 +105,7 @@ export const HELP_TEXT = `Synova · 星脑 CLI
   synova queue <子命令>         离线读写修订队列（修订项交接）
   synova plan <子命令>          离线查看与推进学习计划
   synova study brief            聚合学习计划、待处理伴学条目与弱点作为开场包
+  synova palace validate        扫描知识库或指定范围的宫殿围栏（离线校验）
 
 queue 子命令:
   synova queue list             列出修订项（--status / --path / --kind / --plan，--json）
@@ -115,6 +122,9 @@ plan 子命令:
 
 study 子命令:
   synova study brief            聚合活跃计划进度、当前阶段、待处理伴学条目与弱点（--plan，--json）
+
+palace 子命令:
+  synova palace validate [路径] 校验宫殿围栏；不给路径扫整库，给文件或目录只扫该范围（--json）
 
 通用:
   -h, --help      显示帮助
@@ -181,6 +191,10 @@ study 选项:
   --kb <path>                  知识库根目录
   --json                       输出机器可读 JSON
   --plan <计划>                只聚合指定计划（id 或 slug）
+
+palace 选项:
+  --kb <path>                  知识库根目录
+  --json                       输出机器可读 JSON
 
 环境变量:
   KB_ROOT                      KB 根目录（低于 --kb，高于当前目录）
@@ -290,6 +304,13 @@ function normalizeOptions(command, values) {
         json: Boolean(values.json),
         plan: values.plan,
       };
+    case 'palace':
+      return {
+        help: Boolean(values.help),
+        version: Boolean(values.version),
+        kb: values.kb,
+        json: Boolean(values.json),
+      };
     default:
       throw new CliError(`未知命令：${command}`);
   }
@@ -353,6 +374,12 @@ export function parseCliArgs(argv) {
     if (positionals.length !== 1 || positionals[0] !== 'brief') {
       throw new CliError('study 仅支持子命令：brief', {
         hint: '运行 synova --help 查看 study 用法。',
+      });
+    }
+  } else if (command === 'palace') {
+    if (positionals.length < 1 || positionals.length > 2) {
+      throw new CliError('palace 需要子命令：validate [路径]', {
+        hint: '运行 synova --help 查看 palace 用法。',
       });
     }
   } else if (command !== 'init' && positionals.length > 0) {

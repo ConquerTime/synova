@@ -48,6 +48,11 @@ test('bundled SCHEMA.md documents exactly the shared scene and tone vocabulary',
   assert.deepEqual(sorted(documentedTones), sorted(PALACE_TONES));
 });
 
+test('bundled SKILL.md names synova palace validate as the post-write acceptance command', () => {
+  const skillDoc = readSkillFile('SKILL.md');
+  assert.match(skillDoc, /synova palace validate/);
+});
+
 test('bundled build_palace.py validates against the same scene and tone vocabulary', () => {
   const script = readSkillFile('scripts/build_palace.py');
 

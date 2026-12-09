@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useKb } from './KbProvider';
 import { DocReaderBody } from './doc/DocReaderBody';
+import type { PalaceRoomCaptureRequest } from './palace/PalaceMode';
 import { DocReviewBar } from './doc/DocReviewBar';
 import { DocStudyModeBar } from './doc/DocStudyModeBar';
 import { DocOutlineCard } from './doc/DocOutlineCard';
@@ -71,7 +72,7 @@ import {
   normalizeSelectionQuote,
   resolveAnchorLocation,
 } from '@/lib/kb/revision-queue/anchors';
-import type { RevisionAiSnapshot, RevisionAnchor } from '@/lib/kb/revision-queue/types';
+import type { RevisionAiSnapshot, RevisionAnchor, RevisionKind } from '@/lib/kb/revision-queue/types';
 import {
   computeFloatingOutlineBottomOffset,
   DOC_OUTLINE_NARROW_MEDIA_QUERY,
@@ -566,6 +567,7 @@ export function DocReaderView({ docId }: { docId: string }) {
     defaultNote?: string;
     aiSnapshot?: RevisionAiSnapshot | null;
     title?: string;
+    lockedKind?: RevisionKind;
   } | null>(null);
   const [selectionBar, setSelectionBar] = useState<{
     top: number;
@@ -977,6 +979,18 @@ export function DocReaderView({ docId }: { docId: string }) {
     setCaptureDraft({
       anchor: { kind: 'section', heading, ...(headingId ? { headingId } : {}) },
       title: `小节「${heading}」`,
+    });
+  }, []);
+
+  const handleCapturePalaceRoom = useCallback((request: PalaceRoomCaptureRequest) => {
+    setCaptureDraft({
+      anchor: {
+        kind: 'selection',
+        quote: request.quote,
+        headingId: request.headingId,
+      },
+      lockedKind: request.kind,
+      title: request.kind === 'question' ? '房间提疑问' : '房间记修订',
     });
   }, []);
 
@@ -1640,6 +1654,7 @@ export function DocReaderView({ docId }: { docId: string }) {
               palaceBreadcrumb={palaceBreadcrumb}
               onOpenPalaceDoc={handleOpenPalaceDoc}
               onDrillPalaceDoc={handleDrillPalaceDoc}
+              onCaptureRoom={handleCapturePalaceRoom}
             />
           )}
 
@@ -1816,6 +1831,7 @@ export function DocReaderView({ docId }: { docId: string }) {
         defaultNote={captureDraft?.defaultNote}
         aiSnapshot={captureDraft?.aiSnapshot ?? null}
         title={captureDraft?.title}
+        lockedKind={captureDraft?.lockedKind}
         onClose={() => setCaptureDraft(null)}
       />
     </div>

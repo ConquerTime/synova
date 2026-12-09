@@ -1,5 +1,6 @@
 import { CliError } from '../lib/errors.js';
 import { describeKbSource, inspectKb, resolveKbRoot } from '../lib/kb.js';
+import { scanPalaces } from '../lib/palace/scan.js';
 import { ui as defaultUi } from '../lib/ui.js';
 import * as queueCore from '../lib/revision-queue/core.js';
 import { loadLearningStateFile } from '../lib/learning-state/core.js';
@@ -94,6 +95,33 @@ export async function runStudy(positionals, options, ctx = {}) {
 
   const learningState = loadLearningStateFile(kbRoot).state;
   const reviewState = loadReviewState(kbRoot);
+
+  // 宫殿 id 来自与 `synova palace validate` 完全相同的共享扫描。
+  const palaceScan = scanPalaces({ kbRoot });
+  const palaceByFile = new Map(palaceScan.files.map((file) => [file.file, file]));
+  const palaceInfoFor = (relPath, docId) => {
+    const palaceIds = palaceByFile.get(relPath)?.palaceIds ?? [];
+    const weakSpots = docId ? reviewState.docs?.[docId]?.weakSpots : undefined;
+    const palaceRooms = weakSpots
+      ? Object.values(weakSpots)
+          .filter((spot) => spot && spot.kind === 'palace-room' && spot.status === 'active')
+          .map((spot) => ({
+            key: spot.key,
+            title: spot.titleSnapshot,
+            stuckCount: spot.stuckCount,
+          }))
+      : [];
+    return {
+      hasPalace: palaceIds.length > 0,
+      palaceIds,
+      palaceRooms,
+    };
+  };
+  const summarizedPalaces = new Map();
+  const recordPalace = (docId, info) => {
+    if (docId && !summarizedPalaces.has(docId)) summarizedPalaces.set(docId, info);
+  };
+
   const derived = plans
     .map((plan) => ({ plan, progress: derivePlanProgress(plan, { learningState, reviewState }) }))
     .filter((entry) => options.plan || entry.progress.status === 'active');
@@ -122,13 +150,18 @@ export async function runStudy(positionals, options, ctx = {}) {
       stages: plan.stages.map((stage) => ({
         index: stage.index,
         title: stage.title,
-        coreDocs: stage.coreDocs.map((doc) => ({
-          label: doc.label,
-          relPath: doc.relPath,
-          docId: doc.docId,
-          broken: doc.broken,
-          status: doc.docId ? progress.docs[doc.docId]?.status ?? 'not_started' : null,
-        })),
+        coreDocs: stage.coreDocs.map((doc) => {
+          const palaceInfo = palaceInfoFor(doc.relPath, doc.docId || null);
+          if (doc.docId && !doc.broken) recordPalace(doc.docId, palaceInfo);
+          return {
+            label: doc.label,
+            relPath: doc.relPath,
+            docId: doc.docId,
+            broken: doc.broken,
+            status: doc.docId ? progress.docs[doc.docId]?.status ?? 'not_started' : null,
+            ...palaceInfo,
+          };
+        }),
         checkpoints: stage.checkpoints,
       })),
     };
@@ -172,14 +205,19 @@ export async function runStudy(positionals, options, ctx = {}) {
     weakSpots,
     standalone: {
       total: standaloneDocs.length,
-      docs: standaloneDocs.map((doc) => ({
-        id: doc.id,
-        title: doc.title,
-        relPath: doc.relPath,
-        layer: doc.layer,
-        status: doc.status,
-        mtimeMs: doc.mtimeMs,
-      })),
+      docs: standaloneDocs.map((doc) => {
+        const palaceInfo = palaceInfoFor(doc.relPath, doc.id);
+        recordPalace(doc.id, palaceInfo);
+        return {
+          id: doc.id,
+          title: doc.title,
+          relPath: doc.relPath,
+          layer: doc.layer,
+          status: doc.status,
+          mtimeMs: doc.mtimeMs,
+          ...palaceInfo,
+        };
+      }),
     },
     interviewGaps,
   };
@@ -193,6 +231,14 @@ export async function runStudy(positionals, options, ctx = {}) {
   if (planSummaries.length === 0) {
     ui.print('当前没有活跃学习计划。');
   }
+  const palaceCount = [...summarizedPalaces.values()].reduce(
+    (sum, info) => sum + info.palaceIds.length,
+    0
+  );
+  const palaceFuzzyRoomCount = [...summarizedPalaces.values()].reduce(
+    (sum, info) => sum + info.palaceRooms.length,
+    0
+  );
   for (const plan of planSummaries) {
     ui.print(`\n计划：${plan.title}（${plan.status} · ${plan.structureMode}）`);
     ui.print(`  路径：${plan.relPath}`);
@@ -214,6 +260,8 @@ export async function runStudy(positionals, options, ctx = {}) {
       }
     }
   }
+
+  ui.print(`\n记忆宫殿：${palaceCount} 座宫殿 · ${palaceFuzzyRoomCount} 个模糊房间`);
 
   ui.print(`\n待处理伴学条目：${pendingItems.length} 条`);
   for (const item of pendingItems) {
