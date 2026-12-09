@@ -3,7 +3,7 @@ import path from 'node:path';
 import chokidar, { type FSWatcher } from 'chokidar';
 import MiniSearch from 'minisearch';
 import { QUEUE_DIR_REL, QUEUE_FILE_REL } from '../../../cli/src/lib/revision-queue/core.js';
-import { parseHtmlDoc, parseMarkdownDoc, MAX_HTML_BYTES, stripMarkdownFormatting, toPosixPath } from './parser';
+import { parseHtmlDoc, parseMarkdownDoc, MAX_HTML_BYTES, resolveRelativeDocId, stripMarkdownFormatting, toPosixPath } from './parser';
 import { ReviewStore } from './review-store';
 import { buildWeakSpotSummary } from './weak-spots';
 import { resolveKbRoot } from './kb-root-resolver';
@@ -11,6 +11,7 @@ import { parseStudyPlans } from './study-plan';
 import { learningCore, reviewDisabledDocIds } from './learning-state';
 import type {
   BrokenLink,
+  DocPalaceEntry,
   DomainCoverageRow,
   EdgeKind,
   KbCorpusResponse,
@@ -121,6 +122,7 @@ export class KbIndexManager {
   private plans: StudyPlan[] = [];
   private backlinksById = new Map<string, Set<string>>();
   private brokenLinks: BrokenLink[] = [];
+  private palaces: DocPalaceEntry[] = [];
   private searchIndex: MiniSearch<SearchDocumentRecord> | null = null;
   private updatedAt = new Date().toISOString();
 
@@ -282,6 +284,43 @@ export class KbIndexManager {
       doc.outboundCount = out.length;
       doc.backlinkCount = backs.size;
     }
+
+    // 领域总宫殿摘要：只保留合法宫殿，docRef 解析到真实文档才算成功；
+    // 缺失目标是断链，由上面的 rawLinks 流程统一进入健康台账。
+    const palaceEntries: DocPalaceEntry[] = [];
+    for (const doc of rawDocs) {
+      if (doc.kind !== 'md') continue;
+      const palaces = doc.palaceBlocks
+        .filter((block) => block.palace !== null)
+        .map((block) => {
+          const palace = block.palace!;
+          return {
+            id: palace.id,
+            title: palace.title,
+            rooms: palace.rooms.map((room) => {
+              const resolvedId = room.docRef
+                ? resolveRelativeDocId(doc.relPath, room.docRef).resolvedId
+                : null;
+              return {
+                id: room.id,
+                docRef: room.docRef ?? null,
+                docRefTargetId:
+                  resolvedId && docsMap.has(resolvedId) ? resolvedId : null,
+              };
+            }),
+          };
+        });
+      if (palaces.length === 0) continue;
+      palaceEntries.push({
+        docId: doc.id,
+        relPath: doc.relPath,
+        title: doc.title,
+        domain: doc.domain,
+        status: doc.status,
+        palaces,
+      });
+    }
+    this.palaces = palaceEntries;
 
     // Route members are derived only from theme maps under `wiki/_maps/`.
     // Other layers may contain the same H2 for human navigation, but they are
@@ -656,6 +695,7 @@ export class KbIndexManager {
       recentIds,
       routes: this.routes,
       weakSpots,
+      palaces: this.palaces,
       plans: this.plans,
       learningState,
     };

@@ -218,6 +218,30 @@ export interface PalaceBlock {
 
 export type PalaceView = 'explore' | 'journey' | 'quiz';
 
+/** 索引层为领域总宫殿与大厅提供的轻量房间摘要。 */
+export interface PalaceRoomBrief {
+  id: string;
+  docRef: string | null;
+  /** 已解析且确实存在的目标文档 id；断链为 null。 */
+  docRefTargetId: string | null;
+}
+
+export interface PalaceBrief {
+  id: string;
+  title: string;
+  rooms: PalaceRoomBrief[];
+}
+
+/** 一篇文档的合法宫殿摘要；大厅与房间徽标共用这一份解析结果。 */
+export interface DocPalaceEntry {
+  docId: string;
+  relPath: string;
+  title: string;
+  domain: string;
+  status: DocStatus;
+  palaces: PalaceBrief[];
+}
+
 export type WeakSpotKind = 'h2' | 'mermaid' | 'palace-room';
 export type WeakSpotStatus = 'active' | 'resolved';
 export type WeakSpotResolvedBy = 'ai' | 'manual';
@@ -562,6 +586,8 @@ export interface KbCorpusResponse {
   routes: KbRoute[];
   /** 派生轻量弱点汇总，避免首页与复习中心逐文档请求。 */
   weakSpots: WeakSpotSummary;
+  /** 含合法宫殿的 Markdown 文档摘要；docRef 已解析到存在目标或标记断链。 */
+  palaces: DocPalaceEntry[];
   /** `spaces/study-plans/*.md` 解析出的阶段性学习计划。 */
   plans: StudyPlan[];
   /** `.kb/learning-state.json` 的跨端学习状态侧车。 */

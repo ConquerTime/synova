@@ -801,6 +801,7 @@ export function parseMarkdownDoc(
   const status = inferStatus(layer, data.status);
   const tags = parseStringArray(data.tags);
 
+  const palaceBlocks: PalaceBlock[] = extractPalaceBlocks(bodyMarkdown);
   const rawLinks: RawLinkRef[] = [];
   const fmLinkGroups: Array<{ field: string; kind: EdgeKind }> = [
     { field: 'sources', kind: 'source' },
@@ -845,10 +846,30 @@ export function parseMarkdownDoc(
     }
   }
 
+  // 领域总宫殿的 docRef 与正文链接走同一条解析规则：合法目标成为出链/反链，
+  // 缺失目标进入既有断链列表。非法宫殿块没有 palace，不产生任何链接。
+  for (const block of palaceBlocks) {
+    if (!block.palace) continue;
+    for (const room of block.palace.rooms) {
+      if (!room.docRef) continue;
+      const { resolvedId, shouldTrack } = resolveRelativeDocId(
+        relPath,
+        room.docRef
+      );
+      if (shouldTrack) {
+        rawLinks.push({
+          rawTarget: room.docRef,
+          resolvedId,
+          kind: 'mention',
+          label: room.techTitle,
+        });
+      }
+    }
+  }
+
   const sections = extractHeadingSections(bodyMarkdown);
   const headingGroups = extractHeadingGroups(bodyMarkdown);
   const mermaidBlocks = extractMermaidBlocksWithContext(bodyMarkdown);
-  const palaceBlocks: PalaceBlock[] = extractPalaceBlocks(bodyMarkdown);
   const oralSegments = extractOralSegments(bodyMarkdown);
   const routeLinks = extractRouteLinks(bodyMarkdown, relPath);
 

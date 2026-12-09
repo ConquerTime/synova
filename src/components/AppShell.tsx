@@ -8,6 +8,7 @@ import {
   BookOpenCheck,
   Clapperboard,
   Compass,
+  Landmark,
   ListChecks,
   ListTodo,
   Mic,
@@ -179,6 +180,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           label: '学习计划',
           icon: ListTodo,
           active: pathname.startsWith('/plans'),
+        },
+        {
+          href: '/palace',
+          label: '记忆宫殿',
+          icon: Landmark,
+          active: pathname.startsWith('/palace'),
         },
         {
           href: '/review',

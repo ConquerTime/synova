@@ -1,11 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   BookOpen,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  CornerDownRight,
   Eye,
   EyeOff,
   Flag,
@@ -27,7 +29,14 @@ import {
   suggestPalaceGrade,
   validPalaceBlocks,
 } from '@/lib/kb/palace';
+import {
+  palaceRoomBadge,
+  type PalaceDrillSource,
+  type PalaceRoomBadge,
+  type PalaceTargetStates,
+} from '@/lib/kb/palace-domain';
 import type {
+  DocPalaceEntry,
   FsrsRatingKey,
   KbDocDetail,
   Palace,
@@ -145,16 +154,82 @@ function RoomHeaderTags({
   );
 }
 
+function RoomDocRefStatus({
+  badge,
+  onRead,
+  onDrill,
+}: {
+  badge: PalaceRoomBadge;
+  onRead?: (targetDocId: string) => void;
+  onDrill?: (targetDocId: string) => void;
+}) {
+  if (badge.kind === 'broken') {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 text-[11px] text-rose-800">
+        <span className="rounded border border-rose-300 bg-white px-1.5 py-0.5 font-bold">
+          断链
+        </span>
+        <span className="font-mono text-[10.5px]">{badge.rawTarget}</span>
+        <span className="text-rose-700">目标笔记不存在，已进入健康台账。</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="rounded border border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--ink-primary)]">
+        子笔记 {badge.learningLabel}
+      </span>
+      {badge.due && (
+        <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800">
+          到期
+        </span>
+      )}
+      {badge.weakCount > 0 && (
+        <span className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-rose-700">
+          卡壳 {badge.weakCount}
+        </span>
+      )}
+      {badge.canRead && badge.targetId && (
+        <button
+          type="button"
+          onClick={() => onRead?.(badge.targetId!)}
+          className="inline-flex items-center gap-1 rounded-md border border-indigo-300 bg-white px-2 py-1 text-[11px] font-medium text-indigo-800 hover:bg-indigo-50"
+        >
+          <BookOpen className="h-3 w-3" />
+          阅读笔记
+        </button>
+      )}
+      {badge.canDrill && badge.targetId && (
+        <button
+          type="button"
+          onClick={() => onDrill?.(badge.targetId!)}
+          className="inline-flex items-center gap-1 rounded-md border border-indigo-300 bg-indigo-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-indigo-700"
+        >
+          <CornerDownRight className="h-3 w-3" />
+          钻入子宫殿
+        </button>
+      )}
+    </div>
+  );
+}
+
 function RoomContent({
   room,
   node,
   mode = 'explore',
   totalRooms = 0,
+  badge = null,
+  onReadDocRef,
+  onDrillDocRef,
 }: {
   room: PalaceRoom;
   node: PalaceRoomLayout | null;
   mode?: PalaceView;
   totalRooms?: number;
+  badge?: PalaceRoomBadge | null;
+  onReadDocRef?: (targetDocId: string) => void;
+  onDrillDocRef?: (targetDocId: string) => void;
 }) {
   const tone = getPalaceToneStyle(room.tone ?? node?.tone);
   const roomNum = node ? node.index + 1 : 1;
@@ -162,6 +237,14 @@ function RoomContent({
   return (
     <div className="space-y-3">
       <RoomHeaderTags room={room} node={node} />
+
+      {badge && (
+        <RoomDocRefStatus
+          badge={badge}
+          onRead={onReadDocRef}
+          onDrill={onDrillDocRef}
+        />
+      )}
 
       <div>
         <h2 className="text-[15px] font-bold leading-snug text-[var(--ink-primary)]">
@@ -200,17 +283,6 @@ function RoomContent({
               </li>
             ))}
           </ul>
-        </div>
-      )}
-
-      {room.docRef && (
-        <div className="flex flex-wrap gap-1.5">
-          <span
-            className="inline-flex items-center rounded-md border border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--ink-primary)]"
-            title="关联文档路径"
-          >
-            📄 关联笔记: {room.docRef}
-          </span>
         </div>
       )}
 
@@ -322,6 +394,11 @@ export function PalaceMode({
   onRate,
   ratingBusy = false,
   initialPalaceId,
+  palaceEntry = null,
+  palaceTargetStates,
+  palaceBreadcrumb = null,
+  onOpenPalaceDoc,
+  onDrillPalaceDoc,
 }: {
   doc: KbDocDetail;
   palaceView: PalaceView;
@@ -332,6 +409,14 @@ export function PalaceMode({
   onRate?: (rating: FsrsRatingKey) => void;
   ratingBusy?: boolean;
   initialPalaceId?: string | null;
+  /** 当前文档的宫殿摘要；docRef 是否可读、可钻入由它决定。 */
+  palaceEntry?: DocPalaceEntry | null;
+  /** 目标笔记的学习态、到期与活跃卡壳，由 corpus 统一派生。 */
+  palaceTargetStates?: PalaceTargetStates;
+  /** 钻入子文档后显示的一键返回面包屑。 */
+  palaceBreadcrumb?: { href: string; label: string } | null;
+  onOpenPalaceDoc?: (targetDocId: string) => void;
+  onDrillPalaceDoc?: (targetDocId: string, source: PalaceDrillSource) => void;
 }) {
   const blocks = useMemo(() => validPalaceBlocks(doc.palaceBlocks), [doc]);
   const [selectedId, setSelectedId] = useState<string | null>(
@@ -376,6 +461,55 @@ export function PalaceMode({
     () => (palace ? computePalaceGeometry(palace) : null),
     [palace]
   );
+
+  useEffect(() => {
+    if (
+      initialPalaceId &&
+      blocks.some((candidate) => candidate.palace?.id === initialPalaceId)
+    ) {
+      setSelectedId(initialPalaceId);
+    }
+  }, [initialPalaceId, blocks]);
+
+  // docRef 徽标与大厅共用纯函数结果；无 docRef 的房间不生成徽标。
+  const roomBadges = useMemo(() => {
+    const map = new Map<string, PalaceRoomBadge>();
+    if (!palace) return map;
+    for (const room of palace.rooms) {
+      const badge = palaceRoomBadge(
+        palace.id,
+        room,
+        palaceEntry,
+        palaceTargetStates
+      );
+      if (badge) map.set(room.id, badge);
+    }
+    return map;
+  }, [palace, palaceEntry, palaceTargetStates]);
+
+  const linkBadges = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const [roomId, badge] of roomBadges) {
+      map.set(
+        roomId,
+        badge.kind === 'broken'
+          ? '断链'
+          : [badge.learningLabel, badge.due ? '到期' : null]
+              .filter(Boolean)
+              .join(' · ')
+      );
+    }
+    return map;
+  }, [roomBadges]);
+
+  const handleDrillDoc = (targetDocId: string) => {
+    if (!palace) return;
+    onDrillPalaceDoc?.(targetDocId, {
+      docId: doc.id,
+      view: palaceView,
+      palaceId: palace.id,
+    });
+  };
 
   const weakRoomIds = useMemo(
     () => (palace ? new Set(activePalaceRoomIds(palace, weakSpots)) : new Set<string>()),
@@ -499,6 +633,16 @@ export function PalaceMode({
 
   return (
     <div className="space-y-4">
+      {palaceBreadcrumb && (
+        <Link
+          href={palaceBreadcrumb.href}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-medium text-indigo-800 hover:bg-indigo-50"
+        >
+          <ChevronLeft className="h-3.5 w-3.5" />
+          返回 {palaceBreadcrumb.label}
+        </Link>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/60 px-4 py-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Landmark className="h-4 w-4 text-indigo-700" />
@@ -659,6 +803,7 @@ export function PalaceMode({
               weakRoomIds={weakRoomIds}
               cleanRoomIds={palaceView === 'quiz' ? cleanRoomIds : undefined}
               dimmedRoomIds={dimmedRoomIds}
+              linkBadges={linkBadges}
               onSelectRoom={handleSelectRoom}
             />
 
@@ -671,6 +816,9 @@ export function PalaceMode({
                       node={geometry?.roomsById[selectedRoom.id] ?? null}
                       mode="explore"
                       totalRooms={palace.rooms.length}
+                      badge={roomBadges.get(selectedRoom.id) ?? null}
+                      onReadDocRef={onOpenPalaceDoc}
+                      onDrillDocRef={handleDrillDoc}
                     />
                   ) : (
                     <p className="text-xs text-[var(--ink-secondary)]">
@@ -728,6 +876,9 @@ export function PalaceMode({
                     node={geometry?.roomsById[journeyRoom.id] ?? null}
                     mode="journey"
                     totalRooms={palace.rooms.length}
+                    badge={roomBadges.get(journeyRoom.id) ?? null}
+                    onReadDocRef={onOpenPalaceDoc}
+                    onDrillDocRef={handleDrillDoc}
                   />
                 </div>
               )}
@@ -745,6 +896,9 @@ export function PalaceMode({
                         node={geometry?.roomsById[selectedRoom.id] ?? null}
                         mode="quiz"
                         totalRooms={palace.rooms.length}
+                        badge={roomBadges.get(selectedRoom.id) ?? null}
+                        onReadDocRef={onOpenPalaceDoc}
+                        onDrillDocRef={handleDrillDoc}
                       />
                       <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line-hairline)] pt-3">
                         <button
