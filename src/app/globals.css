@@ -63,6 +63,11 @@
   max-width: none;
 }
 
+/* 右栏收起（卡片变宽）或全屏：正文跟随文章宽度，不再停在 74ch */
+.doc-prose-full .md-prose {
+  max-width: none;
+}
+
 .md-prose h1 {
   font-size: 1.55rem;
   font-weight: 700;
