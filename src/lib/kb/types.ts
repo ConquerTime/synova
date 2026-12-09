@@ -164,7 +164,8 @@ export interface PalaceCheatStripItem {
 }
 
 export interface PalaceCheatStrip {
-  title: string;
+  /** 可选：渲染层以 `title || '🧭 高频防混速查'` 回退。 */
+  title?: string;
   items: PalaceCheatStripItem[];
 }
 

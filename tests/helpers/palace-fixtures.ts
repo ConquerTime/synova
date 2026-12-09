@@ -120,7 +120,8 @@ export function basePalace(layout: FixtureLayout): Record<string, unknown> {
     id: `demo-${layout}-palace`,
     title: '示例索引流水线宫殿',
     layout,
-    ...PLACEMENTS[layout],
+    // 放置对象必须深拷贝：拒绝行测试会原地改字段，浅展开会让突变跨测试泄漏。
+    ...structuredClone(PLACEMENTS[layout]),
     links: [
       { from: 'ingest', to: 'index', label: '写入索引', tone: 'cyan' },
       { from: 'index', to: 'retrieve', label: '索引供召回', tone: 'violet' },

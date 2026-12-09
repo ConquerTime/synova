@@ -35,11 +35,11 @@ Embed validated JSON inside a ```` ```palace ```` fenced code block (Synova also
 | `spatialMnemonic` | No | string | One-line spatial recall hook shown above the SVG in Explore mode |
 | `journeyLabel` | No | string | Label for Journey button (e.g. `一单动线`, `职场排雷故事`) |
 | `journeyHint` | No | string | Hint shown above SVG in Journey mode |
-| `defaultRoomId` | No | string/int | Initial highlighted room id (defaults to `rooms[0].id`) |
+| `defaultRoomId` | No | string | Initial highlighted room id (defaults to `rooms[0].id`); string-only, must equal a string `rooms[].id` (integers are rejected by `synova palace validate`) |
 | `layout` | Yes | string | One of `stack`, `wings`, `hub`, `pipeline` |
 | `rooms` | Yes | array | 2–12 room objects (sweet spot: 6–9) |
 | `links` | No | array | Labeled causal connectors between rooms: `[{ from, to, label, tone?, dashed? }]` (recommended 2–5 key trade-off/flow arrows) |
-| `cheatStrip` | No | object | Optional bottom quick-comparison strip (`{ title, items: [{ title, tag?, tone?, body }] }`, 2–4 items) |
+| `cheatStrip` | No | object | Optional bottom quick-comparison strip (`{ title?, items: [{ title, tag?, tone?, body }] }`, 2–4 items; `title` is optional and falls back to a default heading) |
 
 ## Room object (`rooms[]`)
 
