@@ -94,6 +94,7 @@ import {
   resolveRightPanelModeChange,
   resolveRightPanelToggle,
 } from '@/lib/kb/doc-right-panel';
+import { resolveDocReaderChrome } from '@/lib/kb/doc-reader-chrome';
 import { reconcilePalaceWeakSpots, reconcileWeakSpots } from '@/lib/kb/weak-spots';
 import {
   buildLocalOpenUri,
@@ -576,6 +577,7 @@ export function DocReaderView({ docId }: { docId: string }) {
   const revisionParam = searchParams.get('revision');
   const handledRevisionRef = useRef<string | null>(null);
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const [canGoBack, setCanGoBack] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [isNarrow, setIsNarrow] = useState(false);
   const [floatingOutlineOpen, setFloatingOutlineOpen] = useState(false);
@@ -646,6 +648,13 @@ export function DocReaderView({ docId }: { docId: string }) {
 
   const hasOutline = !isHtml && (data?.doc.sections.length ?? 0) > 0;
   const floatingMode = fullscreenActive || isNarrow;
+  // 界面 chrome 单一裁决：正文行宽、大纲与收起控件的落点。
+  const chrome = resolveDocReaderChrome({
+    mode: effectiveMode,
+    isHtml,
+    fullscreen: fullscreenActive,
+    rightPanelOpen,
+  });
   const outlinePresentation = resolveOutlinePresentation({
     isHtml,
     effectiveMode,
@@ -670,6 +679,11 @@ export function DocReaderView({ docId }: { docId: string }) {
 
   useEffect(() => {
     setFormatCheckOpen(false);
+  }, [docId]);
+
+  // 返回按钮走浏览器历史；只有在确有上一页时才可用（单页打开时 length <= 1）。
+  useEffect(() => {
+    setCanGoBack(window.history.length > 1);
   }, [docId]);
 
   useEffect(() => {
@@ -719,9 +733,9 @@ export function DocReaderView({ docId }: { docId: string }) {
     }
   }, [fullscreen, effectiveMode]);
 
-  // 窄屏非全屏下动态测量吸底复习栏高度，确保悬浮大纲在其换行时也不重叠。
+  // 动态测量吸底复习栏高度：悬浮大纲与收起后的右栏展开图标都要避开它。
   useEffect(() => {
-    if (outlinePresentation !== 'floating' || fullscreenActive) return;
+    if (fullscreenActive || isHtml) return;
     const footer = footerRef.current;
     if (!footer) return;
     const measure = () => {
@@ -739,7 +753,7 @@ export function DocReaderView({ docId }: { docId: string }) {
       observer?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [outlinePresentation, fullscreenActive]);
+  }, [fullscreenActive, isHtml]);
 
   // 全屏下测量顶部紧凑栏高度（计划 / 路线 / 孤点），避免悬浮大纲遮挡。
   useEffect(() => {
@@ -1059,6 +1073,11 @@ export function DocReaderView({ docId }: { docId: string }) {
     applyRightPanelOpen(!rightPanelOpen);
   };
 
+  const handleGoBack = () => {
+    if (!canGoBack) return;
+    router.back();
+  };
+
   // 右栏收起时切换「脉络 / AI 抽测」自动展开并切换面板。
   const handleSelectRightPanel = (panel: RightPanel) => {
     setRightPanel(panel);
@@ -1250,12 +1269,22 @@ export function DocReaderView({ docId }: { docId: string }) {
         <div className="mx-auto flex max-w-7xl flex-col gap-2.5">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 lg:flex-nowrap">
             <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-              <Link
-                href={exploreHref}
-                title="返回知识网络并定位当前文档"
-                className="inline-flex items-center gap-1 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              <button
+                type="button"
+                onClick={handleGoBack}
+                disabled={!canGoBack}
+                title={canGoBack ? '返回浏览器上一页' : '没有可返回的上一页'}
+                className="inline-flex items-center gap-1 rounded border border-[var(--line-hairline)] bg-white px-1.5 py-0.5 font-medium text-[var(--ink-primary)] transition hover:bg-[var(--bg-tint)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
+                <span>返回</span>
+              </button>
+              <span className="text-slate-300">/</span>
+              <Link
+                href={exploreHref}
+                title="在知识网络中定位当前文档"
+                className="inline-flex items-center text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              >
                 <span>知识网络</span>
               </Link>
               <span className="text-slate-300">/</span>
@@ -1391,63 +1420,7 @@ export function DocReaderView({ docId }: { docId: string }) {
                 </div>
               )}
 
-              {/* 右栏显隐开关：HTML 资料页无模式栏/切换器时单独出现在同一位置 */}
-              <button
-                type="button"
-                onClick={handleToggleRightPanel}
-                aria-label={rightPanelOpen ? '收起右栏' : '展开右栏'}
-                aria-expanded={rightPanelOpen}
-                aria-controls="doc-right-panel"
-                title={rightPanelOpen ? '收起右栏' : '展开右栏'}
-                className="inline-flex items-center justify-center rounded-lg border border-[var(--line-hairline)] bg-white px-2.5 py-1.5 text-[var(--ink-primary)] transition hover:bg-[var(--bg-tint)]"
-              >
-                {rightPanelOpen ? (
-                  <PanelRightClose className="h-3.5 w-3.5" />
-                ) : (
-                  <PanelRightOpen className="h-3.5 w-3.5" />
-                )}
-              </button>
-
-              {!isHtml && effectiveMode === 'read' && (
-                <button
-                  ref={outlineButtonRef}
-                  type="button"
-                  onClick={() => {
-                    if (floatingMode) {
-                      toggleFloatingOutline();
-                      return;
-                    }
-                    // 右栏收起时先展开（写回偏好），再确保大纲可见。
-                    if (!rightPanelOpen) {
-                      applyRightPanelOpen(true);
-                      setOutlineOpen(true);
-                      persistOutlineOpen(true);
-                      return;
-                    }
-                    const next = !outlineOpen;
-                    setOutlineOpen(next);
-                    persistOutlineOpen(next);
-                  }}
-                  disabled={!hasOutline}
-                  aria-pressed={outlineVisible}
-                  aria-controls={outlineVisible ? 'doc-outline-panel' : undefined}
-                  title={
-                    hasOutline
-                      ? outlineVisible
-                        ? '隐藏大纲'
-                        : '显示大纲'
-                      : '本文档没有可导航的标题'
-                  }
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                    outlineVisible
-                      ? 'border-blue-200 bg-blue-50 text-blue-700'
-                      : 'border-[var(--line-hairline)] bg-white text-[var(--ink-primary)] hover:bg-[var(--bg-tint)]'
-                  }`}
-                >
-                  <ListTree className="h-3.5 w-3.5 text-blue-600" />
-                  <span>大纲</span>
-                </button>
-              )}
+              {/* 大纲与收起控件随右栏卡片走，顶栏只保留阅读/学习入口 */}
 
               {effectiveMode === 'read' && (
                 <button
@@ -1598,15 +1571,15 @@ export function DocReaderView({ docId }: { docId: string }) {
 
         <article
           ref={articleRef}
-          className={
+          className={`${
             fullscreenActive
               ? isHtml
                 ? 'min-w-0 flex-1'
                 : 'flex min-w-0 grow shrink-0 flex-col pb-20'
-              : rightPanelOpen
+              : chrome.panelToggle === 'card'
               ? 'min-w-0 lg:col-span-8'
               : 'min-w-0 lg:col-span-12'
-          }
+          }${chrome.proseMeasure === 'full' ? ' doc-prose-full' : ''}`}
         >
           {!isHtml && mapRoute && !activePlan && (
             <DocRouteStartCard
@@ -1673,12 +1646,63 @@ export function DocReaderView({ docId }: { docId: string }) {
         <aside
           id="doc-right-panel"
           className={
-            fullscreenActive || !rightPanelOpen
-              ? 'hidden'
-              : 'min-w-0 lg:col-span-4'
+            chrome.panelToggle === 'card'
+              ? 'min-w-0 lg:col-span-4'
+              : 'hidden'
           }
         >
           <div className="sticky top-28 min-w-0 overflow-hidden rounded-xl border border-[var(--line-hairline)] bg-[var(--bg-surface)] p-4 lg:max-h-[calc(100vh-12.5rem)] lg:overflow-y-auto">
+            {/* 右栏首行：大纲开关与收起都跟着它们控制的卡片走 */}
+            {chrome.panelToggle === 'card' && (
+              <div className="mb-3 flex items-center justify-between gap-2">
+                {chrome.outlineControl === 'card' ? (
+                  <button
+                    ref={outlineButtonRef}
+                    type="button"
+                    onClick={() => {
+                      if (floatingMode) {
+                        toggleFloatingOutline();
+                        return;
+                      }
+                      const next = !outlineOpen;
+                      setOutlineOpen(next);
+                      persistOutlineOpen(next);
+                    }}
+                    disabled={!hasOutline}
+                    aria-pressed={outlineVisible}
+                    aria-controls={outlineVisible ? 'doc-outline-panel' : undefined}
+                    title={
+                      hasOutline
+                        ? outlineVisible
+                          ? '隐藏大纲'
+                          : '显示大纲'
+                        : '本文档没有可导航的标题'
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                      outlineVisible
+                        ? 'border-blue-200 bg-blue-50 text-blue-700'
+                        : 'border-[var(--line-hairline)] bg-white text-[var(--ink-primary)] hover:bg-[var(--bg-tint)]'
+                    }`}
+                  >
+                    <ListTree className="h-3.5 w-3.5 text-blue-600" />
+                    <span>大纲</span>
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="button"
+                  onClick={handleToggleRightPanel}
+                  aria-label="收起右栏"
+                  aria-controls="doc-right-panel"
+                  title="收起右栏"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--line-hairline)] bg-white px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] transition hover:bg-[var(--bg-tint)]"
+                >
+                  <PanelRightClose className="h-3.5 w-3.5" />
+                  <span>收起</span>
+                </button>
+              </div>
+            )}
             {outlinePresentation === 'sidebar' && outlineVisible && (
               <DocOutlineCard
                 items={outline.items}
@@ -1707,6 +1731,28 @@ export function DocReaderView({ docId }: { docId: string }) {
           </div>
         </aside>
       </div>
+
+      {/* 右栏收起后的悬浮展开图标：贴视口右侧，避开吸底复习栏与悬浮大纲 */}
+      {chrome.panelToggle === 'floating' && (
+        <button
+          type="button"
+          onClick={handleToggleRightPanel}
+          aria-label="展开右栏"
+          aria-controls="doc-right-panel"
+          title="展开右栏"
+          style={{
+            bottom: `${
+              computeFloatingOutlineBottomOffset({
+                fullscreenActive,
+                measuredFooterHeight: footerHeight,
+              }) + (outlinePresentation === 'floating' ? 48 : 0)
+            }px`,
+          }}
+          className="fixed right-4 z-40 inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--line-hairline)] bg-[var(--bg-surface)]/95 text-[var(--ink-primary)] shadow-md backdrop-blur transition hover:bg-[var(--bg-tint)]"
+        >
+          <PanelRightOpen className="h-4 w-4" />
+        </button>
+      )}
 
       {/* 全屏悬浮退出按钮（Esc 同效） */}
       {fullscreenActive && (
