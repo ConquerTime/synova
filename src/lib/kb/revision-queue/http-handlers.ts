@@ -134,7 +134,7 @@ export function createQueueItemHandlers(deps?: QueueHandlerDeps) {
       const manager = managerFrom(deps);
       const { id } = await context.params;
       const item = getQueueItem(manager.kbRoot, id);
-      if (!item) return json({ error: 'not-found', message: `未找到修订项：${id}` }, 404);
+      if (!item) return json({ error: 'not-found', message: `未找到备注：${id}` }, 404);
       return json({ ok: true, item });
     } catch (err) {
       return errorResponse(err);
@@ -230,7 +230,7 @@ export function createQueueStudyPromptHandler(deps?: QueueHandlerDeps) {
         const byId = new Map(loaded.queue.items.map((item) => [item.id, item]));
         items = ids.map((id) => {
           const item = byId.get(id);
-          if (!item) throw new queueCore.RevisionQueueError('not-found', `未找到修订项：${id}`);
+          if (!item) throw new queueCore.RevisionQueueError('not-found', `未找到备注：${id}`);
           return item;
         });
       } else {

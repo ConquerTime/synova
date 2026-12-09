@@ -124,7 +124,7 @@ export function normalizeSelectionQuote(
   quote: string,
   stripCaptureControl = false
 ): string {
-  const raw = stripCaptureControl ? quote.split('记录修订项').join(' ') : quote;
+  const raw = stripCaptureControl ? quote.split('记录备注').join(' ') : quote;
   return raw.replace(/\s+/g, ' ').trim();
 }
 

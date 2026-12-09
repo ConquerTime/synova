@@ -242,7 +242,7 @@ test('synova study brief 聚合计划、伴学条目与弱点；queue 支持 --k
     const revisionBody = parseJson(revisionList.stdout);
     assert.equal(revisionBody.items.length, 1);
     assert.equal(revisionBody.items[0].id, 'rq_legacy');
-    assert.equal(revisionBody.items[0].kindLabel, '文档修订');
+    assert.equal(revisionBody.items[0].kindLabel, '备注');
 
     const planned = await runCli(
       ['queue', 'list', '--plan', 'demo', '--json', '--kb', kb],

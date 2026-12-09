@@ -154,7 +154,7 @@ test('queue add 校验 channel：拒绝非法渠道并接受 interview-debrief',
     { cwd: base, env }
   );
   assert.notEqual(rejected.code, 0);
-  assert.match(`${rejected.stdout}${rejected.stderr}`, /未知的修订来源渠道/);
+  assert.match(`${rejected.stdout}${rejected.stderr}`, /未知的备注来源渠道/);
 
   const accepted = await runCli(
     [

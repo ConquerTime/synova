@@ -225,7 +225,7 @@ export function buildHandoffPrompt(
     items = ids.map((id) => {
       const item = byId.get(id);
       if (!item) {
-        throw new queueCore.RevisionQueueError('not-found', `未找到修订项：${id}`);
+        throw new queueCore.RevisionQueueError('not-found', `未找到备注：${id}`);
       }
       return item;
     });

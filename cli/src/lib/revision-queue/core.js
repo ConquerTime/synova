@@ -35,8 +35,20 @@ export const STUDY_INTENTS = ['explain', 'analogy', 'practice', 'check-understan
 export const INTENT_CHIPS = [...REVISION_INTENTS, ...STUDY_INTENTS];
 export const ANCHOR_KINDS = ['document', 'section', 'selection'];
 
+/** Intents that only want an answer; their handoff must forbid document edits. */
+export const ANSWER_ONLY_INTENTS = ['explain', 'analogy', 'practice', 'check-understanding'];
+
+export function isAnswerOnlyIntent(intent) {
+  return ANSWER_ONLY_INTENTS.includes(intent);
+}
+
+const ANSWER_ONLY_GUARDRAIL =
+  '- 只回答，不要修改任何文档：不要改 Markdown，也不要改 `sources/`、`wiki/`、`self/`、`spaces/` 下的文件。';
+const ANSWER_ONLY_BATCH_RULE =
+  '求通俗解释、求类比对比、求实践题 / 带练、核对我的理解 这四类意图只回答，不要修改任何文档；上报时不要带 `--files`。';
+
 export const KIND_LABELS = {
-  revision: '文档修订',
+  revision: '备注',
   question: '伴学疑问',
   note: '伴学笔记',
 };
@@ -154,13 +166,13 @@ export function normalizeKbRelPath(input) {
   }
   const layer = segments[0];
   if (layer === 'studio') {
-    fail('invalid-path', 'studio/ 创作层在第一版保持隔离，不接入修订队列');
+    fail('invalid-path', 'studio/ 创作层在第一版保持隔离，不接入备注队列');
   }
   if (!CORE_LAYERS.includes(layer)) {
     fail('invalid-path', '仅支持 sources/ wiki/ self/ spaces/ 四层内的文档路径');
   }
   if (!/\.(md|html?)$/i.test(raw)) {
-    fail('invalid-path', '修订项只能绑定 .md 文档；sources/ 下可额外绑定 .html/.htm');
+    fail('invalid-path', '备注只能绑定 .md 文档；sources/ 下可额外绑定 .html/.htm');
   }
   if (/\.html?$/i.test(raw) && layer !== 'sources') {
     fail('invalid-path', '只有 sources/ 允许 .html/.htm 原始资料');
@@ -237,7 +249,7 @@ function normalizeAiSnapshot(input) {
  */
 export function validateRevisionInput(input) {
   if (!input || typeof input !== 'object') {
-    fail('invalid-input', '修订项参数必须是对象');
+    fail('invalid-input', '备注参数必须是对象');
   }
   const relPath = normalizeKbRelPath(input.relPath);
   const layer = layerForPath(relPath);
@@ -245,14 +257,14 @@ export function validateRevisionInput(input) {
   let channel = 'manual';
   if (input.channel !== undefined && input.channel !== null && input.channel !== '') {
     if (!REVISION_CHANNELS.includes(input.channel)) {
-      fail('invalid-channel', `未知的修订来源渠道：${input.channel}`);
+      fail('invalid-channel', `未知的备注来源渠道：${input.channel}`);
     }
     channel = input.channel;
   }
   const kind = REVISION_KINDS.includes(input.kind) ? input.kind : 'revision';
   const planId = cleanText(input.planId, 500) || null;
   const note = cleanText(input.note, 4000);
-  if (!note) fail('note-required', '请填写一句话修订备注');
+  if (!note) fail('note-required', '请填写一句话备注');
 
   let intent = null;
   if (input.intent !== undefined && input.intent !== null && input.intent !== '') {
@@ -265,7 +277,7 @@ export function validateRevisionInput(input) {
   let targetPath = null;
   if (input.targetPath !== undefined && input.targetPath !== null && String(input.targetPath).trim()) {
     if (layer !== 'sources') {
-      fail('invalid-target', '只有 sources/ 修订项可以填写目标 wiki/ 路径');
+      fail('invalid-target', '只有 sources/ 备注可以填写目标 wiki/ 路径');
     }
     targetPath = normalizeWikiTargetPath(String(input.targetPath));
   }
@@ -321,7 +333,7 @@ export function createRevisionItem(input, now = new Date()) {
 
 function findItem(queue, id) {
   const item = queue.items.find((candidate) => candidate.id === id);
-  if (!item) fail('not-found', `未找到修订项：${id}`);
+  if (!item) fail('not-found', `未找到备注：${id}`);
   return item;
 }
 
@@ -500,14 +512,14 @@ function normalizeStoredItem(raw) {
 
 function normalizeQueue(raw, { salvage = false } = {}) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) {
-    fail('corrupt-queue', '修订队列文件结构无效');
+    fail('corrupt-queue', '备注队列文件结构无效');
   }
   const items = [];
   const dropped = [];
   for (const candidate of raw.items) {
     const item = normalizeStoredItem(candidate);
     if (item) items.push(item);
-    else if (!salvage) fail('corrupt-queue', '修订队列包含无法识别的条目');
+    else if (!salvage) fail('corrupt-queue', '备注队列包含无法识别的条目');
     else dropped.push(candidate);
   }
   return {
@@ -548,7 +560,7 @@ export function loadQueueFile(kbRoot, now = new Date()) {
   } catch (err) {
     // Read failures must never be turned into an empty queue: a subsequent
     // mutation would overwrite a file that may still be valid on disk.
-    fail('queue-read-failed', `无法读取修订队列文件：${err instanceof Error ? err.message : err}`);
+    fail('queue-read-failed', `无法读取备注队列文件：${err instanceof Error ? err.message : err}`);
   }
   let parsed;
   try {
@@ -748,7 +760,7 @@ export function withQueueFileLock(kbRoot, fn, options = {}) {
     } catch (err) {
       if (!err || err.code !== 'EEXIST') throw err;
       if (Date.now() >= deadline) {
-        fail('queue-locked', '修订队列正被其他进程写入，请稍后重试');
+        fail('queue-locked', '备注队列正被其他进程写入，请稍后重试');
       }
       reclaimQueueLock(lockPath);
       sleepSync(LOCK_RETRY_MS);
@@ -788,7 +800,7 @@ export async function withQueueFileLockAsync(kbRoot, fn, options = {}) {
     } catch (err) {
       if (!err || err.code !== 'EEXIST') throw err;
       if (Date.now() >= deadline) {
-        fail('queue-locked', '修订队列正被其他进程写入，请稍后重试');
+        fail('queue-locked', '备注队列正被其他进程写入，请稍后重试');
       }
       reclaimQueueLock(lockPath);
       await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
@@ -864,7 +876,7 @@ const HISTORY_LABELS = {
 
 export function renderItemHandoffPrompt(item) {
   const lines = [];
-  lines.push(`### 修订项 ${item.id}（${STATUS_LABELS[item.status] ?? item.status}）`);
+  lines.push(`### 备注 ${item.id}（${STATUS_LABELS[item.status] ?? item.status}）`);
   lines.push(
     `- 源文档：\`${item.relPath}\`（${item.layer} 层${item.docKind === 'html' ? ' · HTML 原始资料' : ''}）`
   );
@@ -874,6 +886,7 @@ export function renderItemHandoffPrompt(item) {
     if (item.anchor.contextAfter) lines.push(`- 下文：${item.anchor.contextAfter}`);
   }
   if (item.intent) lines.push(`- 快捷意图：${INTENT_LABELS[item.intent] ?? item.intent}`);
+  if (isAnswerOnlyIntent(item.intent)) lines.push(ANSWER_ONLY_GUARDRAIL);
   lines.push(`- 备注：${item.note}`);
   if (item.aiSnapshot) {
     const snapshot = item.aiSnapshot;
@@ -881,7 +894,7 @@ export function renderItemHandoffPrompt(item) {
     if (snapshot.answer) lines.push(`- 当轮回答：${snapshot.answer}`);
     if (snapshot.critique) lines.push(`- 当轮点评：${snapshot.critique}`);
   }
-  lines.push(...guardrailLines(item));
+  if (!isAnswerOnlyIntent(item.intent)) lines.push(...guardrailLines(item));
   if (item.changeSummary) lines.push(`- 上一轮变更摘要：${item.changeSummary}`);
   if (item.changedFiles?.length) {
     lines.push(`- 上一轮改动文件：${item.changedFiles.map((file) => `\`${file}\``).join('、')}`);
@@ -896,7 +909,9 @@ export function renderItemHandoffPrompt(item) {
     }
   }
   lines.push(
-    `- 完成后上报：\`synova queue apply ${item.id} --summary "<变更摘要>" --files "<改动的 .md 相对路径，逗号分隔>"\``
+    isAnswerOnlyIntent(item.intent)
+      ? `- 完成后上报：\`synova queue apply ${item.id} --summary "<回答了什么>"\``
+      : `- 完成后上报：\`synova queue apply ${item.id} --summary "<变更摘要>" --files "<改动的 .md 相对路径，逗号分隔>"\``
   );
   lines.push(`- 需要补充事实时：\`synova queue ask ${item.id} --question "<追问>"\``);
   return lines.join('\n');
@@ -905,8 +920,8 @@ export function renderItemHandoffPrompt(item) {
 const HANDOFF_RULES = [
   '## 交接纪律',
   '1. 按文档归组处理；每改完一条立即执行 `synova queue apply <id> --summary "..." --files "..."`，不要憋到最后批量上报。',
-  '2. `sources/` 修订项只做消化提炼，更新 `wiki/`；不得修改 `sources/` 原文，`.html/.htm` 仅整篇处理。',
-  '3. `self/` 修订项严守事实口径；缺数字、角色或结果时留白或使用 `synova queue ask <id> --question "..."`，严禁编造。',
+  '2. `sources/` 备注只做消化提炼，更新 `wiki/`；不得修改 `sources/` 原文，`.html/.htm` 仅整篇处理。',
+  '3. `self/` 备注严守事实口径；缺数字、角色或结果时留白或使用 `synova queue ask <id> --question "..."`，严禁编造。',
   '4. 遇意图歧义先 ask 并继续处理其余条目，不阻断整批。',
   '5. 不要自动执行 `git commit` / `git push`；把改动留在工作区供人工验收。',
   '6. 不要手工编辑 `.kb/` 下的队列 JSON，统一使用 `synova queue` 读写。',
@@ -914,7 +929,7 @@ const HANDOFF_RULES = [
 
 export function renderBatchHandoffPrompt(items) {
   if (!items || items.length === 0) {
-    return '当前没有可交接的修订项。';
+    return '当前没有可交接的备注。';
   }
   const groups = new Map();
   for (const item of items) {
@@ -923,9 +938,9 @@ export function renderBatchHandoffPrompt(items) {
     groups.get(key).push(item);
   }
   const lines = [
-    '# Synova 修订队列 · 交接 Prompt',
+    '# Synova 备注队列 · 交接 Prompt',
     '',
-    `共 ${items.length} 条修订项，分布在 ${groups.size} 篇文档。请按文档归组逐条处理。`,
+    `共 ${items.length} 条备注，分布在 ${groups.size} 篇文档。请按文档归组逐条处理。`,
   ];
   for (const [relPath, groupItems] of groups) {
     lines.push('', `## 文档 \`${relPath}\``, '');
@@ -933,7 +948,11 @@ export function renderBatchHandoffPrompt(items) {
       lines.push(renderItemHandoffPrompt(item), '');
     }
   }
-  lines.push(...HANDOFF_RULES);
+  const rules = [...HANDOFF_RULES];
+  if (items.some((item) => isAnswerOnlyIntent(item.intent))) {
+    rules.push(`7. ${ANSWER_ONLY_BATCH_RULE}`);
+  }
+  lines.push(...rules);
   return lines.join('\n').trimEnd();
 }
 
@@ -973,15 +992,18 @@ export function renderStudyItemContext(item, meta = {}) {
     if (item.anchor.contextAfter) lines.push(`- 下文：${item.anchor.contextAfter}`);
   }
   if (item.intent) lines.push(`- 伴学意图：${INTENT_LABELS[item.intent] ?? item.intent}`);
+  if (isAnswerOnlyIntent(item.intent)) lines.push(ANSWER_ONLY_GUARDRAIL);
   lines.push(`- 用户${item.kind === 'note' ? '笔记' : '疑问'}：${item.note}`);
   if (item.aiSnapshot) {
     if (item.aiSnapshot.question) lines.push(`- AI 抽测问题：${item.aiSnapshot.question}`);
     if (item.aiSnapshot.answer) lines.push(`- 当轮回答：${item.aiSnapshot.answer}`);
     if (item.aiSnapshot.critique) lines.push(`- 当轮点评：${item.aiSnapshot.critique}`);
   }
-  lines.push(...guardrailLines(item));
+  if (!isAnswerOnlyIntent(item.intent)) lines.push(...guardrailLines(item));
   lines.push(
-    `- 完成后上报：\`synova queue apply ${item.id} --summary "<已解答 / 已记录>"\``
+    isAnswerOnlyIntent(item.intent)
+      ? `- 完成后上报：\`synova queue apply ${item.id} --summary "<回答了什么>"\``
+      : `- 完成后上报：\`synova queue apply ${item.id} --summary "<已解答 / 已记录>"\``
   );
   if (planId && item.docKind === 'md') {
     lines.push(
@@ -1025,8 +1047,16 @@ export function renderStudyBatchContext(entries) {
       }
     }
   }
-  lines.push(...STUDY_HANDOFF_RULES);
+  lines.push(...buildStudyRules(entries));
   return lines.join('\n').trimEnd();
+}
+
+function buildStudyRules(entries) {
+  const rules = [...STUDY_HANDOFF_RULES];
+  if (entries.some((entry) => isAnswerOnlyIntent(entry.item?.intent))) {
+    rules.push(`6. ${ANSWER_ONLY_BATCH_RULE}`);
+  }
+  return rules;
 }
   export function filterRevisionItems(items, filters = {}) {
   const includeClosed = filters.includeClosed ?? true;

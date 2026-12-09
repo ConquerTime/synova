@@ -490,7 +490,7 @@ export function AiRecallPanel({
                         disabled={captureBusy}
                         className="text-[11px] font-medium text-violet-700 hover:underline disabled:opacity-50"
                       >
-                        {captureBusy ? '沉淀中…' : '沉淀为修订项'}
+                        {captureBusy ? '沉淀中…' : '沉淀为备注'}
                       </button>
                     ) : null}
                     <button
@@ -705,7 +705,7 @@ export function AiRecallPanel({
                         disabled={captureBusy}
                         className="mt-1.5 text-[11px] font-medium text-violet-700 hover:underline disabled:opacity-50"
                       >
-                        {captureBusy ? '沉淀中…' : '沉淀为修订项'}
+                        {captureBusy ? '沉淀中…' : '沉淀为备注'}
                       </button>
                     ) : null}
                   </div>

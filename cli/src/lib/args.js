@@ -102,15 +102,15 @@ export const HELP_TEXT = `Synova · 星脑 CLI
   synova update [options]       更新 App 运行时，不改动 KB
   synova sync [options]         对比并同步 AGENTS.md / skills
   synova doctor [options]       检查 Node、KB、配置、运行时与端口
-  synova queue <子命令>         离线读写修订队列（修订项交接）
+  synova queue <子命令>         离线读写备注队列（备注交接）
   synova plan <子命令>          离线查看与推进学习计划
   synova study brief            聚合学习计划、待处理伴学条目与弱点作为开场包
   synova palace validate        扫描知识库或指定范围的宫殿围栏（离线校验）
 
 queue 子命令:
-  synova queue list             列出修订项（--status / --path / --kind / --plan，--json）
-  synova queue show <id>        查看单条修订项详情与四层护栏（--json）
-  synova queue add <文档>       为指定文档新增修订项（--note 必填，--kind / --plan，--json）
+  synova queue list             列出备注（--status / --path / --kind / --plan，--json）
+  synova queue show <id>        查看单条备注详情与四层护栏（--json）
+  synova queue add <文档>       为指定文档新增备注（--note 必填，--kind / --plan，--json）
   synova queue apply <id>       Agent 完成后上报变更摘要与改动文件
   synova queue ask <id>         Agent 缺少事实或意图歧义时提交追问
 
@@ -161,8 +161,8 @@ queue 选项:
   --kb <path>                  知识库根目录（优先级同其他命令）
   --json                       输出机器可读 JSON
   --status <状态>              list 过滤：open / needs-info / applied / resolved / dismissed
-  --path <相对路径>            list 过滤：只显示指定文档的修订项
-  --note <文本>                add 必填：一句话修订备注
+  --path <相对路径>            list 过滤：只显示指定文档的备注
+  --note <文本>                add 必填：一句话备注
   --anchor <类型>              add 锚点：document（默认）/ section / selection
   --heading <标题>             section / selection 锚点的小节标题
   --heading-id <id>            section / selection 锚点的稳定标题 ID
@@ -170,7 +170,7 @@ queue 选项:
   --intent <芯片>              可选意图：deepen / verify / distill-wiki / fix-link / explain / analogy / practice / check-understanding / pitfall-note
   --kind <类型>                add/list 过滤：revision / question / note
   --plan <计划>                add/list 过滤：关联学习计划 id 或 slug
-  --target <wiki 路径>         sources 修订项的目标 wiki 文档
+  --target <wiki 路径>         sources 备注的目标 wiki 文档
   --channel <渠道>             add 来源渠道（默认 cli）
   --summary <文本>             apply 必填：变更摘要
   --files <a.md,b.md>          apply 可选：改动文件列表

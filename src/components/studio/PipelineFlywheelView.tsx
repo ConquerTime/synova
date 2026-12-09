@@ -1026,7 +1026,7 @@ export function PipelineFlywheelView({
                 <span>评论区知识回流飞轮（Knowledge Flywheel Checklist）</span>
               </h2>
               <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                收集文章/视频发布后的读者高价值提问、边界质疑与实测新结论，绑定目标 <code className="font-mono">wiki/</code> 或 <code className="font-mono">self/</code> 文档，支持直接阅读或一键在本地 IDE 打开修订。
+                收集文章/视频发布后的读者高价值提问、边界质疑与实测新结论，绑定目标 <code className="font-mono">wiki/</code> 或 <code className="font-mono">self/</code> 文档，支持直接阅读或一键在本地 IDE 打开备注。
               </p>
             </div>
 

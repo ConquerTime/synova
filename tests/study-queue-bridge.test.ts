@@ -132,3 +132,51 @@ test('伴学上下文包包含计划/阶段/锚点/护栏与 CLI 回写提示，
 test('空伴学上下文包返回提示而不是空字符串', () => {
   assert.equal(queueCore.renderStudyBatchContext([]), '当前没有可交接的伴学条目。');
 });
+test('答疑类意图的伴学上下文只回答且不改文档，pitfall-note 不套禁改', () => {
+  const noEdit = /只回答，不要修改任何文档/;
+  let explainItem: any = null;
+  for (const intent of ['explain', 'analogy', 'practice', 'check-understanding']) {
+    const item = queueCore.addRevisionItem(queueCore.emptyQueue(), {
+      ...baseInput(),
+      kind: 'question',
+      intent,
+    }).item;
+    if (intent === 'explain') explainItem = item;
+    const context = queueCore.renderStudyBatchContext([{ item }]);
+    assert.match(context, noEdit, intent);
+    assert.match(
+      context,
+      new RegExp(`synova queue apply ${item.id} --summary "<回答了什么>"`),
+      intent
+    );
+    assert.doesNotMatch(context, /只修改目标文档/, intent);
+  }
+
+  const pitfall = queueCore.addRevisionItem(queueCore.emptyQueue(), {
+    ...baseInput(),
+    kind: 'note',
+    intent: 'pitfall-note',
+  }).item;
+  const pitfallContext = queueCore.renderStudyBatchContext([{ item: pitfall }]);
+  assert.doesNotMatch(pitfallContext, noEdit);
+
+  const mixed = queueCore.renderStudyBatchContext([
+    { item: explainItem },
+    { item: pitfall },
+  ]);
+  assert.equal((mixed.match(/^- 只回答，不要修改任何文档/gm) ?? []).length, 1);
+  assert.match(mixed, /这四类意图只回答，不要修改任何文档/);
+});
+
+test('四条答疑意图组成的伴学批量：每条都禁改且整批只加一句纪律', () => {
+  const items = ['explain', 'analogy', 'practice', 'check-understanding'].map((intent) =>
+    queueCore.addRevisionItem(queueCore.emptyQueue(), {
+      ...baseInput(),
+      kind: 'question',
+      intent,
+    }).item
+  );
+  const batch = queueCore.renderStudyBatchContext(items.map((item) => ({ item })));
+  assert.equal((batch.match(/^- 只回答，不要修改任何文档/gm) ?? []).length, 4);
+  assert.match(batch, /这四类意图只回答，不要修改任何文档/);
+});

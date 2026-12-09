@@ -286,11 +286,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             type="button"
             onClick={() => openQueueDrawer()}
             className="mt-2 flex w-full items-center justify-between rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-secondary)] transition hover:border-slate-300 hover:text-[var(--ink-primary)]"
-            title="打开修订队列"
+            title="打开备注队列"
           >
             <span className="flex items-center gap-2">
               <ListChecks className="h-3.5 w-3.5" />
-              <span>修订队列</span>
+              <span>备注队列</span>
             </span>
             {queueCount > 0 ? (
               <span className="tabular-nums rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-semibold text-white">
@@ -315,8 +315,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => openQueueDrawer()}
-            title={`修订队列${queueCount > 0 ? `：${queueCount} 条未关闭` : ''}`}
-            aria-label={`修订队列${queueCount > 0 ? `，${queueCount} 条未关闭` : ''}`}
+            title={`备注队列${queueCount > 0 ? `：${queueCount} 条未关闭` : ''}`}
+            aria-label={`备注队列${queueCount > 0 ? `，${queueCount} 条未关闭` : ''}`}
             className="relative mt-2 rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-2 text-[var(--ink-secondary)] transition hover:border-slate-300 hover:text-[var(--ink-primary)]"
           >
             <ListChecks className="h-4 w-4" />
