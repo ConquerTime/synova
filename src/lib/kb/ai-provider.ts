@@ -217,6 +217,32 @@ function truncateText(text: string, maxChars: number): string {
 export interface RecallPromptOptions {
   /** 弱点聚焦：目标 H2 分组 key（'h2:<anchorId>'）或 Mermaid 图块 key。 */
   focusWeakSpotKeys?: string[];
+  /** 快测避重记忆：当前文档现存历史中最新最多 30 道题的题型与题干（不含提示与得分要点）。 */
+  previousQuizQuestions?: Array<{
+    type: 'concept' | 'tradeoff' | 'scenario';
+    question: string;
+  }>;
+}
+
+const QUIZ_DEDUP_TYPE_LABEL: Record<'concept' | 'tradeoff' | 'scenario', string> = {
+  concept: '概念辨析',
+  tradeoff: '取舍与边界',
+  scenario: '场景追问',
+};
+
+function buildQuizDedupSection(
+  items: NonNullable<RecallPromptOptions['previousQuizQuestions']>
+): string[] {
+  const lines = [
+    `【历史已出题目（共 ${items.length} 道，请务必避重）】`,
+    '以下题目此前已针对本篇文档出过，请勿重复考察相同视角或仅换壳复述原题；请换新角度、换失效边界，或转为反例辨析与跨模块综合追问：',
+  ];
+  items.forEach((item, index) => {
+    const label = QUIZ_DEDUP_TYPE_LABEL[item.type] ?? item.type;
+    const oneLine = item.question.replace(/\s+/g, ' ').trim();
+    lines.push(`${index + 1}. [${label}] ${oneLine}`);
+  });
+  return lines;
 }
 
 interface FocusSpotContext {
@@ -374,6 +400,10 @@ export function buildRecallSystemPrompt(
     ].join('\n');
   }
 
+  const dedupItems = options?.previousQuizQuestions ?? [];
+  const dedupLines: string[] =
+    dedupItems.length > 0 ? ['', ...buildQuizDedupSection(dedupItems)] : [];
+
   return [
     '你是一位精准的知识出题助手，请严格围绕下方文档及 1 跳关联资料出 3 道高质量自测题（中文）。',
     '题型应覆盖：1 道核心概念/机制辨析题、1 道工程取舍/失效边界题、1 道结合关联场景的应用或追问题。',
@@ -388,5 +418,6 @@ export function buildRecallSystemPrompt(
     '【1 跳关联文档摘要】',
     neighborContext,
     ...focusLines,
+    ...dedupLines,
   ].join('\n');
 }

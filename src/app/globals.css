@@ -181,20 +181,30 @@
   font-size: 1.21em;
 }
 
-/* 主阅读器深色代码块语法高亮 token（参考 GitHub Dark 色板） */
+/* 主阅读器与 AI 抽测气泡深色代码块语法高亮 token（参考 GitHub Dark 色板） */
 .md-prose pre code.hljs .hljs-doctag,
 .md-prose pre code.hljs .hljs-keyword,
 .md-prose pre code.hljs .hljs-meta .hljs-keyword,
 .md-prose pre code.hljs .hljs-template-tag,
 .md-prose pre code.hljs .hljs-template-variable,
 .md-prose pre code.hljs .hljs-type,
-.md-prose pre code.hljs .hljs-variable.language_ {
+.md-prose pre code.hljs .hljs-variable.language_,
+.chat-md pre code.hljs .hljs-doctag,
+.chat-md pre code.hljs .hljs-keyword,
+.chat-md pre code.hljs .hljs-meta .hljs-keyword,
+.chat-md pre code.hljs .hljs-template-tag,
+.chat-md pre code.hljs .hljs-template-variable,
+.chat-md pre code.hljs .hljs-type,
+.chat-md pre code.hljs .hljs-variable.language_ {
   color: #ff7b72;
 }
 
 .md-prose pre code.hljs .hljs-title,
 .md-prose pre code.hljs .hljs-title.class_,
-.md-prose pre code.hljs .hljs-title.function_ {
+.md-prose pre code.hljs .hljs-title.function_,
+.chat-md pre code.hljs .hljs-title,
+.chat-md pre code.hljs .hljs-title.class_,
+.chat-md pre code.hljs .hljs-title.function_ {
   color: #d2a8ff;
 }
 
@@ -207,59 +217,87 @@
 .md-prose pre code.hljs .hljs-variable,
 .md-prose pre code.hljs .hljs-selector-attr,
 .md-prose pre code.hljs .hljs-selector-class,
-.md-prose pre code.hljs .hljs-selector-id {
+.md-prose pre code.hljs .hljs-selector-id,
+.chat-md pre code.hljs .hljs-attr,
+.chat-md pre code.hljs .hljs-attribute,
+.chat-md pre code.hljs .hljs-literal,
+.chat-md pre code.hljs .hljs-meta,
+.chat-md pre code.hljs .hljs-number,
+.chat-md pre code.hljs .hljs-operator,
+.chat-md pre code.hljs .hljs-variable,
+.chat-md pre code.hljs .hljs-selector-attr,
+.chat-md pre code.hljs .hljs-selector-class,
+.chat-md pre code.hljs .hljs-selector-id {
   color: #79c0ff;
 }
 
 .md-prose pre code.hljs .hljs-regexp,
 .md-prose pre code.hljs .hljs-string,
-.md-prose pre code.hljs .hljs-meta .hljs-string {
+.md-prose pre code.hljs .hljs-meta .hljs-string,
+.chat-md pre code.hljs .hljs-regexp,
+.chat-md pre code.hljs .hljs-string,
+.chat-md pre code.hljs .hljs-meta .hljs-string {
   color: #a5d6ff;
 }
 
 .md-prose pre code.hljs .hljs-built_in,
-.md-prose pre code.hljs .hljs-title.class_.inherited__ {
+.md-prose pre code.hljs .hljs-title.class_.inherited__,
+.chat-md pre code.hljs .hljs-built_in,
+.chat-md pre code.hljs .hljs-title.class_.inherited__ {
   color: #ffa657;
 }
 
 .md-prose pre code.hljs .hljs-comment,
 .md-prose pre code.hljs .hljs-code,
-.md-prose pre code.hljs .hljs-formula {
+.md-prose pre code.hljs .hljs-formula,
+.chat-md pre code.hljs .hljs-comment,
+.chat-md pre code.hljs .hljs-code,
+.chat-md pre code.hljs .hljs-formula {
   color: #8b949e;
 }
 
 .md-prose pre code.hljs .hljs-name,
 .md-prose pre code.hljs .hljs-quote,
 .md-prose pre code.hljs .hljs-selector-tag,
-.md-prose pre code.hljs .hljs-selector-pseudo {
+.md-prose pre code.hljs .hljs-selector-pseudo,
+.chat-md pre code.hljs .hljs-name,
+.chat-md pre code.hljs .hljs-quote,
+.chat-md pre code.hljs .hljs-selector-tag,
+.chat-md pre code.hljs .hljs-selector-pseudo {
   color: #7ee787;
 }
 
-.md-prose pre code.hljs .hljs-section {
+.md-prose pre code.hljs .hljs-section,
+.chat-md pre code.hljs .hljs-section {
   color: #1f6feb;
   font-weight: 600;
 }
 
-.md-prose pre code.hljs .hljs-bullet {
+.md-prose pre code.hljs .hljs-bullet,
+.chat-md pre code.hljs .hljs-bullet {
   color: #f2cc60;
 }
 
-.md-prose pre code.hljs .hljs-emphasis {
+.md-prose pre code.hljs .hljs-emphasis,
+.chat-md pre code.hljs .hljs-emphasis {
   color: #c9d1d9;
   font-style: italic;
 }
 
-.md-prose pre code.hljs .hljs-strong {
+.md-prose pre code.hljs .hljs-strong,
+.chat-md pre code.hljs .hljs-strong {
   color: #c9d1d9;
   font-weight: 600;
 }
 
-.md-prose pre code.hljs .hljs-addition {
+.md-prose pre code.hljs .hljs-addition,
+.chat-md pre code.hljs .hljs-addition {
   color: #aff5b4;
   background-color: #033a16;
 }
 
-.md-prose pre code.hljs .hljs-deletion {
+.md-prose pre code.hljs .hljs-deletion,
+.chat-md pre code.hljs .hljs-deletion {
   color: #ffdcd7;
   background-color: #67060c;
 }
@@ -503,6 +541,214 @@
 .interview-md th {
   background: var(--bg-tint);
   font-weight: 600;
+}
+
+/* Compact Markdown for AI recall bubbles & quiz cards */
+.chat-md {
+  font-size: 12.5px;
+  line-height: 1.62;
+  color: var(--ink-primary);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.chat-md-inline {
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.chat-md > *:first-child {
+  margin-top: 0;
+}
+
+.chat-md > *:last-child {
+  margin-bottom: 0;
+}
+
+.chat-md h1,
+.chat-md h2,
+.chat-md h3,
+.chat-md h4 {
+  font-weight: 700;
+  color: var(--ink-primary);
+  margin: 0.7em 0 0.35em;
+  line-height: 1.35;
+}
+
+.chat-md h1 {
+  font-size: 14px;
+}
+
+.chat-md h2 {
+  font-size: 13.5px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--line-hairline);
+}
+
+.chat-md h3 {
+  font-size: 12.8px;
+}
+
+.chat-md h4 {
+  font-size: 12.2px;
+  color: var(--ink-secondary);
+}
+
+.chat-md p {
+  margin: 0.42em 0;
+}
+
+.chat-md-inline p {
+  margin: 0.2em 0;
+}
+
+.chat-md ul,
+.chat-md ol {
+  margin: 0.4em 0;
+  padding-left: 1.25rem;
+}
+
+.chat-md ul {
+  list-style-type: disc;
+}
+
+.chat-md ol {
+  list-style-type: decimal;
+}
+
+.chat-md li {
+  margin: 0.18em 0;
+}
+
+.chat-md strong {
+  font-weight: 650;
+  color: var(--ink-primary);
+}
+
+.chat-md blockquote {
+  border-left: 3px solid var(--accent-primary);
+  background: var(--bg-canvas);
+  padding: 5px 9px;
+  margin: 0.55em 0;
+  color: var(--ink-primary);
+  border-radius: 0 6px 6px 0;
+}
+
+.chat-md-user blockquote {
+  background: var(--bg-surface);
+}
+
+.chat-md code {
+  font-size: 11.5px;
+  background: var(--bg-tint);
+  padding: 1px 4px;
+  border-radius: 4px;
+  color: var(--ink-primary);
+}
+
+.chat-md-user code {
+  background: var(--layer-wiki-bg);
+  color: var(--layer-wiki-fg);
+}
+
+.chat-md pre {
+  background: #0f172a;
+  color: #e2e8f0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  overflow-x: auto;
+  max-width: 100%;
+  margin: 0.55em 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.chat-md pre code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+  white-space: pre;
+}
+
+.chat-md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0.55em 0;
+  border: 1px solid var(--line-hairline);
+  border-radius: 6px;
+  background: var(--bg-surface);
+}
+
+.chat-md table {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+  font-size: 11.5px;
+  margin: 0;
+}
+
+.chat-md th,
+.chat-md td {
+  border-bottom: 1px solid var(--line-hairline);
+  border-right: 1px solid var(--line-hairline);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.chat-md tr:last-child td {
+  border-bottom: 0;
+}
+
+.chat-md th:last-child,
+.chat-md td:last-child {
+  border-right: 0;
+}
+
+.chat-md th {
+  background: var(--bg-tint);
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.chat-md hr {
+  border: 0;
+  border-top: 1px solid var(--line-hairline);
+  margin: 0.7em 0;
+}
+
+.chat-md .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+
+.chat-md .katex {
+  font-size: 1em;
+}
+
+.chat-md .katex-display .katex {
+  font-size: 1.1em;
+}
+
+.chat-md-mermaid-host {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.chat-md-mermaid-host > div {
+  margin-top: 0.55em;
+  margin-bottom: 0.55em;
+  padding: 1.75rem 0.5rem 0.5rem;
+}
+
+.chat-md-mermaid-host svg {
+  max-width: 100%;
+  height: auto;
 }
 
 /* Desktop collapsible navigation rail.
