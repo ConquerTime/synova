@@ -12,6 +12,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { ExternalLink, Maximize2, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import {
@@ -304,12 +305,7 @@ export function ReadingLightboxProvider({
     else router.push(docHref(docId));
   };
 
-  return (
-    <LightboxContext.Provider value={controller}>
-      <div ref={contentRef} className="contents">
-        {children}
-      </div>
-      {session ? (
+  const modalNode = session ? (
         <div
           ref={overlayRef}
           role="dialog"
@@ -438,7 +434,16 @@ export function ReadingLightboxProvider({
             </div>
           ) : null}
         </div>
-      ) : null}
+      ) : null;
+
+  return (
+    <LightboxContext.Provider value={controller}>
+      <div ref={contentRef} className="contents">
+        {children}
+      </div>
+      {modalNode && typeof document !== 'undefined'
+        ? createPortal(modalNode, document.body)
+        : modalNode}
     </LightboxContext.Provider>
   );
 }

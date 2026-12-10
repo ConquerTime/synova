@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Clock, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Clock, Trash2 } from 'lucide-react';
 
 export interface AiHistoryItemView {
   id: string;
@@ -101,11 +101,11 @@ export function AiHistoryBar({
         >
           <Clock className="h-3 w-3 shrink-0 text-[var(--ink-secondary)]" />
           <span className="truncate">历史记录 ({items.length})</span>
-          <ChevronDown
-            className={`h-3 w-3 shrink-0 text-[var(--ink-secondary)] transition-transform ${
-              open ? 'rotate-180' : ''
-            }`}
-          />
+          {open ? (
+            <ChevronUp className="h-3 w-3 shrink-0 text-[var(--ink-secondary)]" />
+          ) : (
+            <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ink-secondary)]" />
+          )}
         </button>
 
         <div className="shrink-0">{rightSlot}</div>

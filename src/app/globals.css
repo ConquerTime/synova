@@ -743,7 +743,7 @@
 .chat-md-mermaid-host > div {
   margin-top: 0.55em;
   margin-bottom: 0.55em;
-  padding: 0.5rem;
+  padding: 1.75rem 0.5rem 0.5rem;
 }
 
 .chat-md-mermaid-host svg {
