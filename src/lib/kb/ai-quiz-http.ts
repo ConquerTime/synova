@@ -184,11 +184,22 @@ export function createAiQuizPostHandler(deps: AiQuizHttpDeps = {}) {
       );
     }
 
-    // Ensure non-empty unique question ids within this set
-    const normalizedQuestions = questions.map((q, idx) => ({
-      ...q,
-      id: q.id?.trim() ? q.id.trim() : `q-${idx + 1}`,
-    }));
+    // Ensure strictly unique, non-empty question ids within this set
+    const seenIds = new Set<string>();
+    const normalizedQuestions = questions.map((q, idx) => {
+      const baseId = q.id?.trim() ? q.id.trim() : `q-${idx + 1}`;
+      let uniqueId = baseId;
+      let suffix = 2;
+      while (seenIds.has(uniqueId)) {
+        uniqueId = `${baseId}-${suffix}`;
+        suffix += 1;
+      }
+      seenIds.add(uniqueId);
+      return {
+        ...q,
+        id: uniqueId,
+      };
+    });
 
     const saveOutcome = await withKbWrite(() => {
       const writeStore = new AiSessionStore(resolveManager().kbRoot);

@@ -7,6 +7,7 @@ import {
   deriveQuizSessionTitle,
   isSafeAiSessionId,
   normalizeAiSessionRecord,
+  normalizeFocusKeys,
   shouldPersistChatTurn,
   type AiChatMessageRecord,
   type AiChatMode,
@@ -37,19 +38,6 @@ function generateSessionId(prefix: string, now: Date): string {
   const stamp = now.getTime().toString(36);
   const rand = crypto.randomBytes(4).toString('hex');
   return `ai-${prefix}-${stamp}-${rand}`;
-}
-
-function normalizeFocusKeysInput(keys?: string[]): string[] | undefined {
-  if (!keys || keys.length === 0) return undefined;
-  const seen = new Set<string>();
-  const clean: string[] = [];
-  for (const key of keys) {
-    const trimmed = key.trim();
-    if (!trimmed || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    clean.push(trimmed);
-  }
-  return clean.length > 0 ? clean : undefined;
 }
 
 export class AiSessionStore {
@@ -259,7 +247,7 @@ export class AiSessionStore {
       throw new AiSessionValidationError('unsafe-path', '会话存储路径越界或包含符号链接');
     }
 
-    const focusKeys = normalizeFocusKeysInput(input.focusWeakSpotKeys);
+    const focusKeys = normalizeFocusKeys(input.focusWeakSpotKeys);
     const record: AiChatSessionRecord = {
       version: 1,
       id,
@@ -282,7 +270,6 @@ export class AiSessionStore {
     docId: string;
     questions: AiQuizQuestionRecord[];
     focusWeakSpotKeys?: string[];
-    sessionId?: string;
     now?: Date;
   }): AiQuizSessionRecord {
     const docId = input.docId.trim();
@@ -295,17 +282,14 @@ export class AiSessionStore {
 
     const now = input.now ?? new Date();
     const nowIso = now.toISOString();
-    const id = input.sessionId ?? generateSessionId('quiz', now);
-    if (!isSafeAiSessionId(id)) {
-      throw new AiSessionValidationError('invalid-session-id', '会话 ID 非法');
-    }
+    const id = generateSessionId('quiz', now);
 
     const resolved = this.resolveSafeTargetPath(id, true);
     if (!resolved) {
       throw new AiSessionValidationError('unsafe-path', '会话存储路径越界或包含符号链接');
     }
 
-    const focusKeys = normalizeFocusKeysInput(input.focusWeakSpotKeys);
+    const focusKeys = normalizeFocusKeys(input.focusWeakSpotKeys);
     const record: AiQuizSessionRecord = {
       version: 1,
       id,

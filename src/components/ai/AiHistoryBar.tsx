@@ -37,7 +37,7 @@ export function AiHistoryBar({
   deleteConfirmPrompt: string;
   popoverAriaLabel: string;
   onSelect: (id: string) => void;
-  onDelete: (id: string) => Promise<void> | void;
+  onDelete: (id: string) => Promise<boolean | void> | boolean | void;
 }) {
   const [open, setOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -78,8 +78,12 @@ export function AiHistoryBar({
     if (deletingId) return;
     setDeletingId(id);
     try {
-      await onDelete(id);
-      setConfirmDeleteId(null);
+      const outcome = await onDelete(id);
+      if (outcome !== false) {
+        setConfirmDeleteId(null);
+      }
+    } catch {
+      // Caller surfaces the error; keep row interactive without unhandled rejections.
     } finally {
       setDeletingId(null);
     }

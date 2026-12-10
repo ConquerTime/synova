@@ -27,11 +27,15 @@ import {
   buildQuizGenerateLabel,
   collectQuizDedupMemory,
   compareSessionsDesc,
+  consumeActiveStreamMeta,
   countChatTurns,
   formatSessionTimestamp,
   QUIZ_DEDUP_LIMIT,
   resolveActiveSessionAfterDelete,
+  resolveStreamFinishContext,
   shouldPersistChatTurn,
+  type ActiveStreamMeta,
+  type ActiveStreamMetaMap,
   type AiChatMessageRecord,
   type AiChatMode,
   type AiChatSessionRecord,
@@ -63,17 +67,18 @@ const EMPTY_DOC_SESSIONS: AiDocSessionsMap = {
   interviewer: [],
 };
 
-type MessageLike = { role: string; parts: Array<{ type: string; text?: string }> };
-
-function messageText(message: MessageLike): string {
+function messageText(message: UIMessage): string {
   return message.parts
-    .filter((part) => part.type === 'text' && part.text)
+    .filter(
+      (part): part is { type: 'text'; text: string } =>
+        part.type === 'text' && typeof part.text === 'string' && part.text.length > 0
+    )
     .map((part) => part.text)
     .join('')
     .trim();
 }
 
-function previousUserText(messages: MessageLike[], index: number): string {
+function previousUserText(messages: readonly UIMessage[], index: number): string {
   for (let i = index - 1; i >= 0; i -= 1) {
     if (messages[i].role === 'user') return messageText(messages[i]);
   }
@@ -128,20 +133,9 @@ function toChatRecords(
   return out;
 }
 
-function upsertChatSession(
-  list: readonly AiChatSessionRecord[],
-  session: AiChatSessionRecord
-): AiChatSessionRecord[] {
-  const next = list.filter((item) => item.id !== session.id);
-  next.push(session);
-  next.sort(compareSessionsDesc);
-  return next;
-}
-
-function upsertQuizSession(
-  list: readonly AiQuizSessionRecord[],
-  session: AiQuizSessionRecord
-): AiQuizSessionRecord[] {
+function upsertSessionRecord<
+  T extends { id: string; createdAt: string; updatedAt: string },
+>(list: readonly T[], session: T): T[] {
   const next = list.filter((item) => item.id !== session.id);
   next.push(session);
   next.sort(compareSessionsDesc);
@@ -225,6 +219,10 @@ export function AiRecallPanel({
     feynman: '',
     interviewer: '',
   });
+  const activeStreamMetaRef = useRef<ActiveStreamMetaMap>({
+    feynman: null,
+    interviewer: null,
+  });
 
   const existingDocIds = useMemo(
     () => new Set((corpus?.docs ?? []).map((item) => item.id)),
@@ -262,11 +260,6 @@ export function AiRecallPanel({
     effectiveFocusKeys
   );
 
-  const focusModeRef = useRef(focusMode);
-  focusModeRef.current = focusMode;
-  const effectiveFocusKeysRef = useRef(effectiveFocusKeys);
-  effectiveFocusKeysRef.current = effectiveFocusKeys;
-
   // 切换文档或定向聚焦项时重置聚焦/判定 UI 状态（切换弱点聚焦不清空当前显示的 3 题）
   useEffect(() => {
     quizSeqRef.current += 1;
@@ -298,9 +291,14 @@ export function AiRecallPanel({
     async (
       mode: AiChatMode,
       uiMessages: readonly UIMessage[],
-      options: { isAbort: boolean; targetDocId?: string }
+      meta: ActiveStreamMeta,
+      options: { isAbort: boolean }
     ) => {
-      const targetDocId = options.targetDocId ?? docIdRef.current;
+      const {
+        docId: targetDocId,
+        sessionId: targetSessionId,
+        focusWeakSpotKeys: targetFocusKeys,
+      } = meta;
       const records = toChatRecords(
         uiMessages,
         partialMessageIdsRef.current,
@@ -309,14 +307,17 @@ export function AiRecallPanel({
       if (!shouldPersistChatTurn(records)) return;
 
       const last = records[records.length - 1];
-      const sessionId = activeChatSessionIdRef.current[mode];
-      const fingerprint = `${targetDocId}::${mode}::${sessionId ?? 'new'}::${records.length}::${last.id}::${last.text}`;
+      const fingerprint = `${targetDocId}::${mode}::${targetSessionId ?? 'new'}::${records.length}::${last.id}::${last.text}`;
       if (persistedTurnFingerprintRef.current[mode] === fingerprint) {
         return;
       }
       persistedTurnFingerprintRef.current[mode] = fingerprint;
 
-      if (options.isAbort && last.role === 'assistant') {
+      if (
+        options.isAbort &&
+        last.role === 'assistant' &&
+        docIdRef.current === targetDocId
+      ) {
         setPartialMessageIds((prev) => {
           const next = new Set(prev);
           next.add(last.id);
@@ -331,15 +332,17 @@ export function AiRecallPanel({
           body: JSON.stringify({
             docId: targetDocId,
             mode,
-            ...(sessionId ? { sessionId } : {}),
-            ...(focusModeRef.current && effectiveFocusKeysRef.current.length > 0
-              ? { focusWeakSpotKeys: effectiveFocusKeysRef.current }
+            ...(targetSessionId ? { sessionId: targetSessionId } : {}),
+            ...(targetFocusKeys && targetFocusKeys.length > 0
+              ? { focusWeakSpotKeys: targetFocusKeys }
               : {}),
             messages: records,
           }),
         });
         if (!res.ok) {
-          persistedTurnFingerprintRef.current[mode] = '';
+          if (docIdRef.current === targetDocId) {
+            persistedTurnFingerprintRef.current[mode] = '';
+          }
           return;
         }
         const payload = (await res.json()) as {
@@ -347,14 +350,16 @@ export function AiRecallPanel({
           session?: AiChatSessionRecord;
         };
         if (!payload.ok || !payload.session) {
-          persistedTurnFingerprintRef.current[mode] = '';
+          if (docIdRef.current === targetDocId) {
+            persistedTurnFingerprintRef.current[mode] = '';
+          }
           return;
         }
         if (docIdRef.current !== targetDocId) return;
         const saved = payload.session;
         setDocSessions((prev) => ({
           ...prev,
-          [mode]: upsertChatSession(prev[mode], saved),
+          [mode]: upsertSessionRecord(prev[mode], saved),
         }));
         setActiveChatSessionId((prev) => ({
           ...prev,
@@ -362,7 +367,9 @@ export function AiRecallPanel({
         }));
         setSessionsError('');
       } catch {
-        persistedTurnFingerprintRef.current[mode] = '';
+        if (docIdRef.current === targetDocId) {
+          persistedTurnFingerprintRef.current[mode] = '';
+        }
       }
     },
     []
@@ -371,6 +378,7 @@ export function AiRecallPanel({
   const onChatFinishRef = useRef<
     (
       mode: AiChatMode,
+      boundDocId: string,
       event: {
         messages: UIMessage[];
         isAbort: boolean;
@@ -379,25 +387,48 @@ export function AiRecallPanel({
     ) => void
   >(() => {});
 
-  onChatFinishRef.current = (mode, event) => {
-    if (event.isError) return;
-    void persistChatTurn(mode, event.messages, {
+  onChatFinishRef.current = (mode, boundDocId, event) => {
+    const meta = resolveStreamFinishContext(
+      activeStreamMetaRef.current,
+      mode,
+      boundDocId,
+      event.isError
+    );
+    if (!meta) return;
+    void persistChatTurn(mode, event.messages, meta, {
       isAbort: event.isAbort,
-      targetDocId: docIdRef.current,
     });
   };
 
+  const boundDocId = doc.id;
+
   const feynmanChat = useChat({
-    id: `${doc.id}-feynman`,
+    id: `${boundDocId}-feynman`,
     transport,
-    onFinish: (event) => onChatFinishRef.current('feynman', event),
+    onFinish: (event) => onChatFinishRef.current('feynman', boundDocId, event),
+    onError: () => {
+      consumeActiveStreamMeta(activeStreamMetaRef.current, 'feynman', boundDocId);
+    },
   });
 
   const interviewerChat = useChat({
-    id: `${doc.id}-interviewer`,
+    id: `${boundDocId}-interviewer`,
     transport,
-    onFinish: (event) => onChatFinishRef.current('interviewer', event),
+    onFinish: (event) =>
+      onChatFinishRef.current('interviewer', boundDocId, event),
+    onError: () => {
+      consumeActiveStreamMeta(
+        activeStreamMetaRef.current,
+        'interviewer',
+        boundDocId
+      );
+    },
   });
+
+  const feynmanMessagesRef = useRef(feynmanChat.messages);
+  feynmanMessagesRef.current = feynmanChat.messages;
+  const interviewerMessagesRef = useRef(interviewerChat.messages);
+  interviewerMessagesRef.current = interviewerChat.messages;
 
   const feynmanSetMessagesRef = useRef(feynmanChat.setMessages);
   feynmanSetMessagesRef.current = feynmanChat.setMessages;
@@ -409,6 +440,7 @@ export function AiRecallPanel({
     const seq = loadSeqRef.current + 1;
     loadSeqRef.current = seq;
     persistedTurnFingerprintRef.current = { feynman: '', interviewer: '' };
+    activeStreamMetaRef.current = { feynman: null, interviewer: null };
     setSessionsLoading(true);
     setSessionsError('');
     setDocSessions(EMPTY_DOC_SESSIONS);
@@ -513,7 +545,16 @@ export function AiRecallPanel({
     const text = (customText ?? draft).trim();
     if (!text || isAnyStreaming || sessionsLoading) return;
     if (!customText) setDraft('');
+    const requestFocusKeys =
+      focusMode && effectiveFocusKeys.length > 0
+        ? [...effectiveFocusKeys]
+        : undefined;
     persistedTurnFingerprintRef.current[chatMode] = '';
+    activeStreamMetaRef.current[chatMode] = {
+      docId: doc.id,
+      sessionId: activeChatSessionIdRef.current[chatMode],
+      focusWeakSpotKeys: requestFocusKeys,
+    };
     await sendMessage(
       { text },
       {
@@ -521,23 +562,34 @@ export function AiRecallPanel({
           docId: doc.id,
           mode: chatMode,
           providerConfig: aiOverride,
-          ...(focusMode && effectiveFocusKeys.length > 0
-            ? { focusWeakSpotKeys: effectiveFocusKeys }
-            : {}),
+          ...(requestFocusKeys ? { focusWeakSpotKeys: requestFocusKeys } : {}),
         },
       }
     );
-    if (focusMode && effectiveFocusKeys.length > 0) {
+    if (requestFocusKeys) {
       void touchWeakSpots(doc.id, storedFocusKeys);
     }
   };
 
   const handleStopChat = async () => {
     const mode = chatMode;
-    const snapshot = [...messages];
     const targetDocId = doc.id;
     await stop();
-    await persistChatTurn(mode, snapshot, { isAbort: true, targetDocId });
+    // onFinish({ isAbort: true }) is the single authoritative persistence path;
+    // only fall back here if stop() settled without triggering onFinish.
+    const unconsumedMeta = consumeActiveStreamMeta(
+      activeStreamMetaRef.current,
+      mode,
+      targetDocId
+    );
+    if (!unconsumedMeta) return;
+    const latestMessages =
+      mode === 'interviewer'
+        ? interviewerMessagesRef.current
+        : feynmanMessagesRef.current;
+    await persistChatTurn(mode, latestMessages, unconsumedMeta, {
+      isAbort: true,
+    });
   };
 
   const handleSelectChatSession = (mode: AiChatMode, sessionId: string) => {
@@ -567,42 +619,54 @@ export function AiRecallPanel({
     persistedTurnFingerprintRef.current[mode] = '';
   };
 
-  const handleDeleteChatSession = async (mode: AiChatMode, sessionId: string) => {
-    if (isAnyStreaming || sessionsLoading) return;
-    const res = await fetch(`/api/ai/sessions/${encodeURIComponent(sessionId)}`, {
-      method: 'DELETE',
-    });
-    if (!res.ok) {
-      setSessionsError(`删除历史记录失败 (${res.status})`);
-      return;
+  const handleDeleteChatSession = async (
+    mode: AiChatMode,
+    sessionId: string
+  ): Promise<boolean> => {
+    if (isAnyStreaming || sessionsLoading) return false;
+    try {
+      const res = await fetch(
+        `/api/ai/sessions/${encodeURIComponent(sessionId)}`,
+        {
+          method: 'DELETE',
+        }
+      );
+      if (!res.ok) {
+        setSessionsError(`删除历史记录失败 (${res.status})`);
+        return false;
+      }
+
+      const currentList = docSessions[mode];
+      const nextList = currentList.filter((s) => s.id !== sessionId);
+      const prevActive = activeChatSessionId[mode];
+      const nextActiveId = resolveActiveSessionAfterDelete(
+        currentList,
+        prevActive,
+        sessionId
+      );
+
+      setDocSessions((prev) => ({
+        ...prev,
+        [mode]: nextList,
+      }));
+      setActiveChatSessionId((prev) => ({
+        ...prev,
+        [mode]: nextActiveId,
+      }));
+
+      if (prevActive === sessionId) {
+        const chat = mode === 'interviewer' ? interviewerChat : feynmanChat;
+        chat.clearError();
+        const nextSession = nextList.find((s) => s.id === nextActiveId) ?? null;
+        chat.setMessages(nextSession ? toUiMessages(nextSession.messages) : []);
+        persistedTurnFingerprintRef.current[mode] = '';
+      }
+      setSessionsError('');
+      return true;
+    } catch (err) {
+      setSessionsError(formatClientError(err));
+      return false;
     }
-
-    const currentList = docSessions[mode];
-    const nextList = currentList.filter((s) => s.id !== sessionId);
-    const prevActive = activeChatSessionId[mode];
-    const nextActiveId = resolveActiveSessionAfterDelete(
-      currentList,
-      prevActive,
-      sessionId
-    );
-
-    setDocSessions((prev) => ({
-      ...prev,
-      [mode]: nextList,
-    }));
-    setActiveChatSessionId((prev) => ({
-      ...prev,
-      [mode]: nextActiveId,
-    }));
-
-    if (prevActive === sessionId) {
-      const chat = mode === 'interviewer' ? interviewerChat : feynmanChat;
-      chat.clearError();
-      const nextSession = nextList.find((s) => s.id === nextActiveId) ?? null;
-      chat.setMessages(nextSession ? toUiMessages(nextSession.messages) : []);
-      persistedTurnFingerprintRef.current[mode] = '';
-    }
-    setSessionsError('');
   };
 
   const handleGenerateQuiz = async () => {
@@ -634,26 +698,14 @@ export function AiRecallPanel({
         session?: AiQuizSessionRecord;
         error?: string;
       };
-      if (!res.ok || !data.questions) {
+      if (!res.ok || !data.questions || !data.session) {
         throw new Error(data.error || '生成题目失败');
       }
       if (seq !== quizSeqRef.current) return;
-      const savedSession: AiQuizSessionRecord = data.session ?? {
-        version: 1,
-        id: `ai-quiz-${Date.now()}`,
-        docId: doc.id,
-        mode: 'quiz',
-        title: data.questions[0]?.question ?? '3 题快测',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        ...(focusMode && effectiveFocusKeys.length > 0
-          ? { focusWeakSpotKeys: effectiveFocusKeys }
-          : {}),
-        questions: data.questions,
-      };
+      const savedSession = data.session;
       setDocSessions((prev) => ({
         ...prev,
-        quiz: upsertQuizSession(prev.quiz, savedSession),
+        quiz: upsertSessionRecord(prev.quiz, savedSession),
       }));
       setActiveQuizSessionId(savedSession.id);
       setRevealedQuizIds(new Set());
@@ -680,33 +732,42 @@ export function AiRecallPanel({
     setQuizError('');
   };
 
-  const handleDeleteQuizSession = async (sessionId: string) => {
-    if (quizLoading || sessionsLoading) return;
-    const res = await fetch(`/api/ai/sessions/${encodeURIComponent(sessionId)}`, {
-      method: 'DELETE',
-    });
-    if (!res.ok) {
-      setSessionsError(`删除快测历史失败 (${res.status})`);
-      return;
-    }
+  const handleDeleteQuizSession = async (sessionId: string): Promise<boolean> => {
+    if (quizLoading || sessionsLoading) return false;
+    try {
+      const res = await fetch(
+        `/api/ai/sessions/${encodeURIComponent(sessionId)}`,
+        {
+          method: 'DELETE',
+        }
+      );
+      if (!res.ok) {
+        setSessionsError(`删除快测历史失败 (${res.status})`);
+        return false;
+      }
 
-    const currentList = docSessions.quiz;
-    const nextList = currentList.filter((s) => s.id !== sessionId);
-    const nextActiveId = resolveActiveSessionAfterDelete(
-      currentList,
-      activeQuizSessionId,
-      sessionId
-    );
-    setDocSessions((prev) => ({
-      ...prev,
-      quiz: nextList,
-    }));
-    setActiveQuizSessionId(nextActiveId);
-    if (activeQuizSessionId === sessionId) {
-      setRevealedHints(new Set());
-      setRevealedQuizIds(new Set());
+      const currentList = docSessions.quiz;
+      const nextList = currentList.filter((s) => s.id !== sessionId);
+      const nextActiveId = resolveActiveSessionAfterDelete(
+        currentList,
+        activeQuizSessionId,
+        sessionId
+      );
+      setDocSessions((prev) => ({
+        ...prev,
+        quiz: nextList,
+      }));
+      setActiveQuizSessionId(nextActiveId);
+      if (activeQuizSessionId === sessionId) {
+        setRevealedHints(new Set());
+        setRevealedQuizIds(new Set());
+      }
+      setSessionsError('');
+      return true;
+    } catch (err) {
+      setSessionsError(formatClientError(err));
+      return false;
     }
-    setSessionsError('');
   };
 
   const focusTitleFor = (key: string): string => {
@@ -1387,7 +1448,7 @@ export function AiRecallPanel({
                         onClick={() => {
                           const answer = parsed.text;
                           const question = previousUserText(
-                            messages as unknown as MessageLike[],
+                            messages,
                             messageIndex
                           );
                           void captureRevision(

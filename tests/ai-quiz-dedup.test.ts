@@ -245,3 +245,51 @@ test('POST /api/ai/quiz injects active dedup memory (<=30, no hints/keyPoints), 
     removeTempKb(kbRoot);
   }
 });
+
+test('POST /api/ai/quiz deduplicates repeated or empty question ids from model output', async () => {
+  const kbRoot = makeTempKb('sb-ai-quiz-ids-', {
+    'wiki/topic/idempotency.md': '# 分布式幂等\n\n## 幂等键\n\n正文。\n',
+  });
+  const manager = new KbIndexManager(kbRoot, { watchEnabled: false });
+
+  const quizPost = createAiQuizPostHandler({
+    getIndexManager: () => manager,
+    resolveLanguageModel: () => ({
+      model: {} as any,
+      provider: 'openai-compatible',
+      modelId: 'mock-model',
+    }),
+    generateQuiz: async () => [
+      { id: 'q1', type: 'concept', question: '题一', hint: 'h1', keyPoints: ['k1'] },
+      { id: 'q1', type: 'tradeoff', question: '题二', hint: 'h2', keyPoints: ['k2'] },
+      { id: '   ', type: 'scenario', question: '题三', hint: 'h3', keyPoints: ['k3'] },
+      { id: 'q-3', type: 'concept', question: '题四', hint: 'h4', keyPoints: ['k4'] },
+    ],
+  });
+
+  try {
+    const res = await quizPost(
+      new Request('http://localhost:3210/api/ai/quiz', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          host: 'localhost:3210',
+          origin: 'http://localhost:3210',
+        },
+        body: JSON.stringify({ docId: 'wiki/topic/idempotency' }),
+      })
+    );
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as any;
+    const ids = (body.questions as Array<{ id: string }>).map((q) => q.id);
+    assert.equal(new Set(ids).size, ids.length, `expected strictly unique ids, got ${ids.join(', ')}`);
+    assert.deepEqual(ids, ['q1', 'q1-2', 'q-3', 'q-3-2']);
+    assert.deepEqual(
+      (body.session.questions as Array<{ id: string }>).map((q) => q.id),
+      ids
+    );
+  } finally {
+    manager.close();
+    removeTempKb(kbRoot);
+  }
+});

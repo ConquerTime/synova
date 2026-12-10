@@ -2,12 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   compareSessionsDesc,
+  consumeActiveStreamMeta,
   deriveChatSessionTitle,
   isSafeAiSessionId,
   normalizeAiSessionRecord,
+  normalizeFocusKeys,
   resolveActiveSessionAfterDelete,
   resolveDefaultRecallTab,
+  resolveStreamFinishContext,
   shouldPersistChatTurn,
+  type ActiveStreamMetaMap,
   type AiChatSessionRecord,
   type AiQuizSessionRecord,
 } from '../src/lib/kb/ai-session-state';
@@ -268,4 +272,44 @@ test('deriveChatSessionTitle strips markdown noise and truncates cleanly', () =>
     },
   ]);
   assert.equal(title, '先看 Redis SET NX 与 网关文档 的关系 第二行细节');
+});
+
+test('resolveStreamFinishContext & consumeActiveStreamMeta enforce cross-document isolation and single consumption', () => {
+  const store: ActiveStreamMetaMap = {
+    feynman: {
+      docId: 'wiki/topic/doc-a',
+      sessionId: 'ai-feynman-a1',
+      focusWeakSpotKeys: ['h2:spot-a'],
+    },
+    interviewer: null,
+  };
+
+  // Cross-doc abort after switching from doc-a to doc-b: boundDocId is doc-b -> must ignore and NOT overwrite or consume doc-a meta
+  const crossDoc = resolveStreamFinishContext(store, 'feynman', 'wiki/topic/doc-b', false);
+  assert.equal(crossDoc, null);
+  assert.equal(store.feynman?.docId, 'wiki/topic/doc-a');
+
+  // Matching doc consumes exactly once so stop() fallback cannot double-persist
+  const matched = resolveStreamFinishContext(store, 'feynman', 'wiki/topic/doc-a', false);
+  assert.deepEqual(matched, {
+    docId: 'wiki/topic/doc-a',
+    sessionId: 'ai-feynman-a1',
+    focusWeakSpotKeys: ['h2:spot-a'],
+  });
+  assert.equal(store.feynman, null);
+
+  // Subsequent stop() fallback check returns null (no double write)
+  assert.equal(consumeActiveStreamMeta(store, 'feynman', 'wiki/topic/doc-a'), null);
+
+  // Error finish releases matching meta without returning a persistable context
+  store.interviewer = {
+    docId: 'wiki/topic/doc-b',
+    sessionId: null,
+  };
+  assert.equal(resolveStreamFinishContext(store, 'interviewer', 'wiki/topic/doc-b', true), null);
+  assert.equal(store.interviewer, null);
+
+  // normalizeFocusKeys deduplicates and strips blanks
+  assert.deepEqual(normalizeFocusKeys([' h2:a ', '', 'h2:a', 'h2:b']), ['h2:a', 'h2:b']);
+  assert.equal(normalizeFocusKeys(['  ']), undefined);
 });

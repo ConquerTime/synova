@@ -66,6 +66,14 @@ export interface QuizDedupItem {
   question: string;
 }
 
+export interface ActiveStreamMeta {
+  docId: string;
+  sessionId: string | null;
+  focusWeakSpotKeys?: string[];
+}
+
+export type ActiveStreamMetaMap = Record<AiChatMode, ActiveStreamMeta | null>;
+
 export const QUIZ_DEDUP_LIMIT = 30;
 export const SAFE_AI_SESSION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/;
 
@@ -89,7 +97,7 @@ function normalizeIsoTimestamp(value: unknown): string | null {
   return new Date(parsed).toISOString();
 }
 
-function normalizeFocusKeys(raw: unknown): string[] | undefined {
+export function normalizeFocusKeys(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const seen = new Set<string>();
   const out: string[] = [];
@@ -408,4 +416,40 @@ export function formatSessionTimestamp(iso: string, now = new Date()): string {
 export function countChatTurns(messages: ReadonlyArray<{ role: string }>): number {
   const userTurns = messages.filter((m) => m.role === 'user').length;
   return Math.max(1, userTurns);
+}
+
+/**
+ * Consumes the immutable stream context captured when a chat request started.
+ * Returns null without mutating another document's active stream metadata if
+ * no metadata exists or its docId does not match the chat instance's boundDocId.
+ */
+export function consumeActiveStreamMeta(
+  store: ActiveStreamMetaMap,
+  mode: AiChatMode,
+  boundDocId: string
+): ActiveStreamMeta | null {
+  const meta = store[mode];
+  if (!meta || meta.docId !== boundDocId) {
+    return null;
+  }
+  store[mode] = null;
+  return meta;
+}
+
+/**
+ * Resolves and consumes the stream persistence context inside `onFinish`.
+ * Cross-document aborts (meta.docId !== boundDocId) are ignored safely;
+ * errored streams release their matching metadata without persisting.
+ */
+export function resolveStreamFinishContext(
+  store: ActiveStreamMetaMap,
+  mode: AiChatMode,
+  boundDocId: string,
+  isError: boolean
+): ActiveStreamMeta | null {
+  const meta = consumeActiveStreamMeta(store, mode, boundDocId);
+  if (!meta || isError) {
+    return null;
+  }
+  return meta;
 }
