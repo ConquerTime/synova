@@ -180,3 +180,27 @@ test('palace validate 不写知识库，且异常路径清晰报错', { skip: no
   assert.equal(missing.code, 1);
   assert.match(`${missing.stdout}${missing.stderr}`, /不存在|找不到/);
 });
+
+test('palace validate 拒绝会崩渲染层的坏形状（cheatStrip / pipes）', { skip: node24Only }, async () => {
+  const base = makeTempDir('synova-palace-render-shape-');
+  const env = envFor(base);
+  const kb = makeKb(path.join(base, 'brain'));
+  writeFile(
+    path.join(kb, 'wiki/demo/bad-cheatstrip.md'),
+    palaceNote(validPalace({ cheatStrip: {} }))
+  );
+  writeFile(
+    path.join(kb, 'wiki/demo/bad-pipes.md'),
+    palaceNote(validPalace({ pipes: {} }))
+  );
+
+  const result = await runCli(['palace', 'validate', '--json', '--kb', kb], { cwd: base, env });
+  assert.equal(result.code, 1, result.stderr);
+  const report = parseJson(result.stdout);
+  assert.equal(report.ok, false);
+  assert.equal(report.failures.length, 2);
+
+  const byFile = new Map(report.failures.map((failure) => [failure.file, failure]));
+  assert.match(byFile.get('wiki/demo/bad-cheatstrip.md').errors.join(' '), /cheatStrip/);
+  assert.match(byFile.get('wiki/demo/bad-pipes.md').errors.join(' '), /pipes/);
+});
