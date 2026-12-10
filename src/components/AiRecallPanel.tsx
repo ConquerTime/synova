@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { useKb } from './KbProvider';
 import { AiHistoryBar, type AiHistoryItemView } from './ai/AiHistoryBar';
+import { ChatMarkdown } from './ai/ChatMarkdown';
+import { ReadingLightboxProvider } from './doc/ReadingLightbox';
 import { formatClientError } from '@/lib/kb/ui-meta';
 import type { RevisionAiSnapshot } from '@/lib/kb/revision-queue/types';
 import { parseAssistantMessage, type SynovaVerdict } from '@/lib/kb/ai-verdict';
@@ -223,6 +225,11 @@ export function AiRecallPanel({
     feynman: '',
     interviewer: '',
   });
+
+  const existingDocIds = useMemo(
+    () => new Set((corpus?.docs ?? []).map((item) => item.id)),
+    [corpus?.docs]
+  );
 
   const weakSpots = corpus?.reviewState.docs[doc.id]?.weakSpots;
   const activeMatches = useMemo(
@@ -963,7 +970,11 @@ export function AiRecallPanel({
   );
 
   return (
-    <div className="flex h-full min-w-0 flex-col overflow-hidden">
+    <ReadingLightboxProvider
+      currentRelPath={doc.relPath}
+      existingDocIds={existingDocIds}
+    >
+    <div className="flex h-full min-w-0 flex-col overflow-x-hidden">
       {/* Mode Selector */}
       <div className="mb-3 grid shrink-0 grid-cols-3 gap-1 rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-1 text-xs font-medium">
         {(
@@ -1042,7 +1053,7 @@ export function AiRecallPanel({
       {focusBar}
 
       {tab === 'quiz' ? (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-[380px] min-w-0 flex-1 flex-col">
           <AiHistoryBar
             items={quizHistoryItems}
             activeId={activeQuizSessionId}
@@ -1144,14 +1155,23 @@ export function AiRecallPanel({
                       </div>
                     )}
 
-                    <p className="font-medium leading-relaxed text-[var(--ink-primary)] break-words">
-                      {q.question}
-                    </p>
+                    <div className="min-w-0 font-medium text-[var(--ink-primary)]">
+                      <ChatMarkdown
+                        content={q.question}
+                        currentRelPath={doc.relPath}
+                        existingDocIds={existingDocIds}
+                      />
+                    </div>
 
                     {showHint && (
-                      <p className="mt-2 rounded bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900 break-words">
-                        提示：{q.hint}
-                      </p>
+                      <div className="mt-2 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
+                        <ChatMarkdown
+                          content={`**提示：** ${q.hint}`}
+                          currentRelPath={doc.relPath}
+                          existingDocIds={existingDocIds}
+                          variant="inline"
+                        />
+                      </div>
                     )}
 
                     <button
@@ -1173,9 +1193,16 @@ export function AiRecallPanel({
                     {showAnswer && (
                       <ul className="mt-2 space-y-1 border-t border-[var(--line-hairline)] pt-2 text-[11px] text-slate-700">
                         {q.keyPoints.map((kp, i) => (
-                          <li key={i} className="flex items-start gap-1.5">
+                          <li key={i} className="flex min-w-0 items-start gap-1.5">
                             <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />
-                            <span className="min-w-0 flex-1 break-words">{kp}</span>
+                            <div className="min-w-0 flex-1">
+                              <ChatMarkdown
+                                content={kp}
+                                currentRelPath={doc.relPath}
+                                existingDocIds={existingDocIds}
+                                variant="inline"
+                              />
+                            </div>
                           </li>
                         ))}
                       </ul>
@@ -1187,7 +1214,7 @@ export function AiRecallPanel({
           </div>
         </div>
       ) : (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-[380px] min-w-0 flex-1 flex-col">
           <AiHistoryBar
             items={chatHistoryItems}
             activeId={currentChatActiveId}
@@ -1247,19 +1274,24 @@ export function AiRecallPanel({
             ) : (
               messages.map((m, messageIndex) => {
                 if (m.role === 'user') {
+                  const userText = m.parts
+                    .map((part) => (part.type === 'text' ? part.text : ''))
+                    .join('');
                   return (
                     <div
                       key={m.id}
-                      className="ml-4 min-w-0 rounded-lg bg-blue-600 px-3 py-2 leading-relaxed text-white break-words [overflow-wrap:anywhere]"
+                      data-bubble-role="user"
+                      className="ml-4 min-w-0 rounded-lg border border-blue-200 bg-[var(--accent-soft)] px-3 py-2 text-[var(--ink-primary)] break-words [overflow-wrap:anywhere]"
                     >
-                      <div className="mb-0.5 text-[10px] opacity-70">我</div>
-                      <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                        {m.parts.map((part, idx) =>
-                          part.type === 'text' ? (
-                            <span key={idx}>{part.text}</span>
-                          ) : null
-                        )}
+                      <div className="mb-1 text-[10px] font-semibold text-blue-800/85">
+                        我
                       </div>
+                      <ChatMarkdown
+                        content={userText}
+                        currentRelPath={doc.relPath}
+                        existingDocIds={existingDocIds}
+                        variant="user"
+                      />
                     </div>
                   );
                 }
@@ -1293,9 +1325,10 @@ export function AiRecallPanel({
                 return (
                   <div
                     key={m.id}
-                    className="mr-2 min-w-0 rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-3 py-2 leading-relaxed text-[var(--ink-primary)] break-words [overflow-wrap:anywhere]"
+                    data-bubble-role="assistant"
+                    className="mr-2 min-w-0 rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[var(--ink-primary)] break-words [overflow-wrap:anywhere]"
                   >
-                    <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px] text-[var(--ink-secondary)]">
+                    <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold text-[var(--ink-secondary)]">
                       <span>{chatMode === 'feynman' ? '费曼听众' : 'AI 面试官'}</span>
                       {isStreamingThisMsg ? (
                         <span className="font-medium text-[var(--accent-primary)]">
@@ -1307,9 +1340,12 @@ export function AiRecallPanel({
                         </span>
                       ) : null}
                     </div>
-                    <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                      {parsed.text}
-                    </div>
+                    <ChatMarkdown
+                      content={parsed.text}
+                      currentRelPath={doc.relPath}
+                      existingDocIds={existingDocIds}
+                      streaming={isStreamingThisMsg}
+                    />
 
                     {canConfirm && parsed.verdict && verdictMatch && (
                       <button
@@ -1406,8 +1442,8 @@ export function AiRecallPanel({
               }}
               placeholder={
                 focusMode
-                  ? '先口述当前卡壳项的核心机制与边界（Enter 发送，Shift+Enter 换行）…'
-                  : '输入你的复述或回答（Enter 发送，Shift+Enter 换行）…'
+                  ? '先口述当前卡壳项的核心机制与边界（支持 Markdown，Enter 发送，Shift+Enter 换行）…'
+                  : '输入你的复述或回答（支持 Markdown，Enter 发送，Shift+Enter 换行）…'
               }
               className="min-w-0 flex-1 resize-none rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none disabled:opacity-60"
             />
@@ -1435,6 +1471,7 @@ export function AiRecallPanel({
         </div>
       )}
     </div>
+    </ReadingLightboxProvider>
   );
 }
 
