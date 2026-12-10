@@ -22,9 +22,12 @@ import { formatClientError } from '@/lib/kb/ui-meta';
 import type { RevisionAiSnapshot } from '@/lib/kb/revision-queue/types';
 import { parseAssistantMessage, type SynovaVerdict } from '@/lib/kb/ai-verdict';
 import {
+  buildQuizGenerateLabel,
+  collectQuizDedupMemory,
   compareSessionsDesc,
   countChatTurns,
   formatSessionTimestamp,
+  QUIZ_DEDUP_LIMIT,
   resolveActiveSessionAfterDelete,
   shouldPersistChatTurn,
   type AiChatMessageRecord,
@@ -33,6 +36,7 @@ import {
   type AiDocSessionsMap,
   type AiDocSessionsPayload,
   type AiQuizQuestionRecord,
+  type AiQuizSessionRecord,
   type AiRecallMode,
 } from '@/lib/kb/ai-session-state';
 import {
@@ -132,6 +136,16 @@ function upsertChatSession(
   return next;
 }
 
+function upsertQuizSession(
+  list: readonly AiQuizSessionRecord[],
+  session: AiQuizSessionRecord
+): AiQuizSessionRecord[] {
+  const next = list.filter((item) => item.id !== session.id);
+  next.push(session);
+  next.sort(compareSessionsDesc);
+  return next;
+}
+
 export function AiRecallPanel({
   doc,
   focusWeakSpotKeys,
@@ -176,11 +190,11 @@ export function AiRecallPanel({
     interviewer: null,
   });
   const [partialMessageIds, setPartialMessageIds] = useState<Set<string>>(() => new Set());
+  const [activeQuizSessionId, setActiveQuizSessionId] = useState<string | null>(null);
 
   // Quick Quiz state
   const [quizLoading, setQuizLoading] = useState(false);
   const [quizError, setQuizError] = useState('');
-  const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [revealedQuizIds, setRevealedQuizIds] = useState<Set<string>>(() => new Set());
   const [revealedHints, setRevealedHints] = useState<Set<string>>(() => new Set());
 
@@ -246,7 +260,7 @@ export function AiRecallPanel({
   const effectiveFocusKeysRef = useRef(effectiveFocusKeys);
   effectiveFocusKeysRef.current = effectiveFocusKeys;
 
-  // 切换文档或定向聚焦项时重置聚焦/判定 UI 状态
+  // 切换文档或定向聚焦项时重置聚焦/判定 UI 状态（切换弱点聚焦不清空当前显示的 3 题）
   useEffect(() => {
     quizSeqRef.current += 1;
     setFocusOverride(null);
@@ -258,16 +272,6 @@ export function AiRecallPanel({
     setRevealedQuizIds(new Set());
     setRevealedHints(new Set());
   }, [doc.id, focusSignature]);
-
-  // 用户手动进入/切出弱点聚焦时，在 #63 移除前保持现有逻辑
-  useEffect(() => {
-    quizSeqRef.current += 1;
-    setQuizLoading(false);
-    setQuizError('');
-    setQuestions([]);
-    setRevealedQuizIds(new Set());
-    setRevealedHints(new Set());
-  }, [focusMode]);
 
   const activeProvider =
     aiOverride.provider ?? aiStatus?.activeProvider ?? 'openai-compatible';
@@ -402,8 +406,11 @@ export function AiRecallPanel({
     setSessionsError('');
     setDocSessions(EMPTY_DOC_SESSIONS);
     setActiveChatSessionId({ feynman: null, interviewer: null });
+    setActiveQuizSessionId(null);
     setPartialMessageIds(new Set());
     setDraftByMode({ feynman: '', interviewer: '' });
+    setRevealedHints(new Set());
+    setRevealedQuizIds(new Set());
     feynmanSetMessagesRef.current([]);
     interviewerSetMessagesRef.current([]);
 
@@ -424,6 +431,7 @@ export function AiRecallPanel({
         const sessions = data.sessions ?? EMPTY_DOC_SESSIONS;
         const latestFeynman = sessions.feynman[0] ?? null;
         const latestInterviewer = sessions.interviewer[0] ?? null;
+        const latestQuiz = sessions.quiz[0] ?? null;
 
         const restoredPartials = new Set<string>();
         for (const msg of latestFeynman?.messages ?? []) {
@@ -438,6 +446,9 @@ export function AiRecallPanel({
           feynman: latestFeynman?.id ?? null,
           interviewer: latestInterviewer?.id ?? null,
         });
+        setActiveQuizSessionId(latestQuiz?.id ?? null);
+        setRevealedHints(new Set());
+        setRevealedQuizIds(new Set());
         setPartialMessageIds(restoredPartials);
         feynmanSetMessagesRef.current(
           latestFeynman ? toUiMessages(latestFeynman.messages) : []
@@ -613,13 +624,33 @@ export function AiRecallPanel({
       }
       const data = (await res.json()) as {
         questions?: QuizQuestion[];
+        session?: AiQuizSessionRecord;
         error?: string;
       };
       if (!res.ok || !data.questions) {
         throw new Error(data.error || '生成题目失败');
       }
       if (seq !== quizSeqRef.current) return;
-      setQuestions(data.questions);
+      const savedSession: AiQuizSessionRecord = data.session ?? {
+        version: 1,
+        id: `ai-quiz-${Date.now()}`,
+        docId: doc.id,
+        mode: 'quiz',
+        title: data.questions[0]?.question ?? '3 题快测',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        ...(focusMode && effectiveFocusKeys.length > 0
+          ? { focusWeakSpotKeys: effectiveFocusKeys }
+          : {}),
+        questions: data.questions,
+      };
+      setDocSessions((prev) => ({
+        ...prev,
+        quiz: upsertQuizSession(prev.quiz, savedSession),
+      }));
+      setActiveQuizSessionId(savedSession.id);
+      setRevealedQuizIds(new Set());
+      setRevealedHints(new Set());
       if (focusMode && storedFocusKeys.length > 0) {
         void touchWeakSpots(doc.id, storedFocusKeys);
       }
@@ -632,6 +663,43 @@ export function AiRecallPanel({
         setQuizLoading(false);
       }
     }
+  };
+
+  const handleSelectQuizSession = (sessionId: string) => {
+    if (quizLoading || sessionsLoading) return;
+    setActiveQuizSessionId(sessionId);
+    setRevealedHints(new Set());
+    setRevealedQuizIds(new Set());
+    setQuizError('');
+  };
+
+  const handleDeleteQuizSession = async (sessionId: string) => {
+    if (quizLoading || sessionsLoading) return;
+    const res = await fetch(`/api/ai/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) {
+      setSessionsError(`删除快测历史失败 (${res.status})`);
+      return;
+    }
+
+    const currentList = docSessions.quiz;
+    const nextList = currentList.filter((s) => s.id !== sessionId);
+    const nextActiveId = resolveActiveSessionAfterDelete(
+      currentList,
+      activeQuizSessionId,
+      sessionId
+    );
+    setDocSessions((prev) => ({
+      ...prev,
+      quiz: nextList,
+    }));
+    setActiveQuizSessionId(nextActiveId);
+    if (activeQuizSessionId === sessionId) {
+      setRevealedHints(new Set());
+      setRevealedQuizIds(new Set());
+    }
+    setSessionsError('');
   };
 
   const focusTitleFor = (key: string): string => {
@@ -747,6 +815,101 @@ export function AiRecallPanel({
         : '结合 1 跳关联项目做真实面试追问'}
     </div>
   );
+
+  const quizSessions = docSessions.quiz;
+  const activeQuizIndex = quizSessions.findIndex(
+    (s) => s.id === activeQuizSessionId
+  );
+  const activeQuizSession =
+    activeQuizIndex >= 0 ? quizSessions[activeQuizIndex] : null;
+  const displayedQuestions = activeQuizSession?.questions ?? [];
+  const totalQuizQuestionCount = useMemo(
+    () => quizSessions.reduce((sum, s) => sum + s.questions.length, 0),
+    [quizSessions]
+  );
+  const quizDedupCount = useMemo(
+    () => collectQuizDedupMemory(quizSessions, QUIZ_DEDUP_LIMIT).length,
+    [quizSessions]
+  );
+
+  const quizHistoryItems: AiHistoryItemView[] = useMemo(
+    () =>
+      quizSessions.map((session, idx) => ({
+        id: session.id,
+        title: session.title,
+        updatedLabel: formatSessionTimestamp(session.updatedAt),
+        metaLabel: `${session.questions.length} 题`,
+        isLatest: idx === 0,
+        isFocused: Boolean(session.focusWeakSpotKeys?.length),
+      })),
+    [quizSessions]
+  );
+
+  const quizDedupBadge = (
+    <span
+      title="服务端自动带本篇文档现存历史题干与题型避重（最多 30 题，已删除记录不计入）"
+      className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
+        totalQuizQuestionCount === 0
+          ? 'border-[var(--line-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-secondary)]'
+          : 'border-blue-200 bg-[var(--accent-soft)] text-blue-800'
+      }`}
+    >
+      {totalQuizQuestionCount === 0 ? (
+        <span>首次出题</span>
+      ) : (
+        <>
+          <Brain className="h-3 w-3 shrink-0" />
+          <span>
+            {totalQuizQuestionCount >= QUIZ_DEDUP_LIMIT
+              ? `避重上限 ${QUIZ_DEDUP_LIMIT} 题`
+              : `避重记忆 ${quizDedupCount} 题`}
+          </span>
+        </>
+      )}
+    </span>
+  );
+
+  const quizContextStrip = sessionsLoading ? (
+    <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+      正在从知识库加载快测历史…
+    </div>
+  ) : activeQuizSession && activeQuizIndex === 0 ? (
+    <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+      最近一套 · {formatSessionTimestamp(activeQuizSession.updatedAt)} ·{' '}
+      {activeQuizSession.questions.length} 题
+      {activeQuizSession.focusWeakSpotKeys?.length ? ' · 弱点聚焦' : ''}
+    </div>
+  ) : activeQuizSession && activeQuizIndex > 0 ? (
+    <div className="flex items-center justify-between gap-2 rounded-md bg-[var(--bg-tint)] px-2 py-1 text-[11px] text-[var(--ink-primary)]">
+      <span className="min-w-0 truncate">
+        回看旧题 · {formatSessionTimestamp(activeQuizSession.updatedAt)} ·{' '}
+        {activeQuizSession.questions.length} 题
+        {activeQuizSession.focusWeakSpotKeys?.length ? ' · 弱点聚焦' : ''}
+      </span>
+      <button
+        type="button"
+        disabled={quizLoading}
+        onClick={() => {
+          const latest = quizSessions[0];
+          if (latest) handleSelectQuizSession(latest.id);
+        }}
+        className="shrink-0 font-semibold text-[var(--accent-primary)] hover:underline disabled:opacity-50"
+      >
+        回到最近
+      </button>
+    </div>
+  ) : (
+    <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+      基于文档与 1 跳关联节点生成 3 道主动回忆自测题
+    </div>
+  );
+
+  const quizHasFocus = focusMode && effectiveFocusKeys.length > 0;
+  const quizGenerateLabel = buildQuizGenerateLabel({
+    loading: quizLoading,
+    focusMode: quizHasFocus,
+    dedupCount: quizDedupCount,
+  });
 
   const focusBar = focusMode ? (
     <div className="mb-3 shrink-0 rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 text-xs text-amber-900">
@@ -879,131 +1042,149 @@ export function AiRecallPanel({
       {focusBar}
 
       {tab === 'quiz' ? (
-        <div className="min-w-0 flex-1 space-y-3 overflow-y-auto pr-0.5">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <AiHistoryBar
+            items={quizHistoryItems}
+            activeId={activeQuizSessionId}
+            loading={sessionsLoading}
+            disabled={quizLoading}
+            disabledReason="出题期间暂不可切换历史套题"
+            emptyPopoverText="当前文档暂无快测历史记录"
+            deleteConfirmPrompt="删除后不再计入避重记忆，确认？"
+            popoverAriaLabel="3 题快测历史套题列表"
+            onSelect={handleSelectQuizSession}
+            onDelete={handleDeleteQuizSession}
+            rightSlot={quizDedupBadge}
+            contextStrip={quizContextStrip}
+          />
+
           <button
             type="button"
-            disabled={quizLoading}
+            disabled={quizLoading || sessionsLoading}
             onClick={() => void handleGenerateQuiz()}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-60"
+            className="mb-2.5 flex w-full shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-60"
           >
             {quizLoading ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>{focusMode ? '围绕卡壳点出题中…' : '基于文档与关联项目出题中…'}</span>
-              </>
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
             ) : (
-              <>
-                <Brain className="h-3.5 w-3.5" />
-                <span>
-                  {questions.length > 0
-                    ? '重新生成 3 题'
-                    : focusMode
-                      ? '围绕卡壳点生成 3 题'
-                      : '围绕当前知识生成 3 题'}
-                </span>
-              </>
+              <Brain className="h-3.5 w-3.5 shrink-0" />
             )}
+            <span className="truncate">{quizGenerateLabel}</span>
           </button>
 
           {quizError && (
-            <div className="max-h-36 overflow-y-auto rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-700 break-words [overflow-wrap:anywhere]">
+            <div className="mb-2.5 max-h-36 shrink-0 overflow-y-auto rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-700 break-words [overflow-wrap:anywhere]">
               {quizError}
             </div>
           )}
 
-          {questions.map((q, idx) => {
-            const showAnswer = revealedQuizIds.has(q.id);
-            const showHint = revealedHints.has(q.id);
-            return (
-              <div
-                key={q.id}
-                className="rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-3 text-xs"
-              >
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-800">
-                    Q{idx + 1} · {QUIZ_TYPE_LABEL[q.type]}
-                  </span>
-                  <span className="flex items-center gap-2">
-                    {onCaptureRevision ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void captureRevision(
-                            { question: q.question, critique: q.keyPoints.join('\n') },
-                            `沉淀快测题「${shorten(q.question)}」的疑点与补充`
-                          )
-                        }
-                        disabled={captureBusy}
-                        className="text-[11px] font-medium text-violet-700 hover:underline disabled:opacity-50"
-                      >
-                        {captureBusy ? '沉淀中…' : '沉淀为备注'}
-                      </button>
-                    ) : null}
+          <div className="min-h-0 min-w-0 flex-1 space-y-2.5 overflow-x-hidden overflow-y-auto pr-0.5">
+            {sessionsLoading ? (
+              <div className="space-y-2.5 py-1" aria-label="正在加载快测历史">
+                <div className="h-24 animate-pulse rounded-lg bg-[var(--bg-tint)]" />
+                <div className="h-24 animate-pulse rounded-lg bg-[var(--bg-tint)]" />
+                <div className="h-24 animate-pulse rounded-lg bg-[var(--bg-tint)]" />
+              </div>
+            ) : displayedQuestions.length === 0 ? (
+              <div className="rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-3 py-8 text-center text-xs text-[var(--ink-secondary)]">
+                当前文档暂无快测记录。点击上方按钮立即生成 3 题，生成后自动保存至知识库历史。
+              </div>
+            ) : (
+              displayedQuestions.map((q, idx) => {
+                const showAnswer = revealedQuizIds.has(q.id);
+                const showHint = revealedHints.has(q.id);
+                return (
+                  <div
+                    key={`${activeQuizSession?.id ?? 'quiz'}-${q.id}-${idx}`}
+                    className="min-w-0 rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-3 text-xs break-words [overflow-wrap:anywhere]"
+                  >
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="shrink-0 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-800">
+                        Q{idx + 1} · {QUIZ_TYPE_LABEL[q.type]}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2">
+                        {onCaptureRevision ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void captureRevision(
+                                { question: q.question, critique: q.keyPoints.join('\n') },
+                                `沉淀快测题「${shorten(q.question)}」的疑点与补充`
+                              )
+                            }
+                            disabled={captureBusy}
+                            className="text-[11px] font-medium text-violet-700 hover:underline disabled:opacity-50"
+                          >
+                            {captureBusy ? '沉淀中…' : '沉淀为备注'}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealedHints((prev) => {
+                              const n = new Set(prev);
+                              if (n.has(q.id)) n.delete(q.id);
+                              else n.add(q.id);
+                              return n;
+                            })
+                          }
+                          className="text-[11px] text-[var(--ink-secondary)] hover:text-blue-700"
+                        >
+                          {showHint ? '收起提示' : '查看提示'}
+                        </button>
+                      </span>
+                    </div>
+
+                    {(q.weakSpotTitle || q.weakSpotKey) && (
+                      <div className="mb-1.5 inline-flex max-w-full items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
+                        <Target className="h-3 w-3 shrink-0" />
+                        <span className="truncate">
+                          卡壳项 · {q.weakSpotTitle ?? q.weakSpotKey}
+                        </span>
+                      </div>
+                    )}
+
+                    <p className="font-medium leading-relaxed text-[var(--ink-primary)] break-words">
+                      {q.question}
+                    </p>
+
+                    {showHint && (
+                      <p className="mt-2 rounded bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900 break-words">
+                        提示：{q.hint}
+                      </p>
+                    )}
+
                     <button
                       type="button"
                       onClick={() =>
-                        setRevealedHints((prev) => {
+                        setRevealedQuizIds((prev) => {
                           const n = new Set(prev);
                           if (n.has(q.id)) n.delete(q.id);
                           else n.add(q.id);
                           return n;
                         })
                       }
-                      className="text-[11px] text-[var(--ink-secondary)] hover:text-blue-700"
+                      className="mt-2.5 inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline"
                     >
-                      {showHint ? '收起提示' : '查看提示'}
+                      <Eye className="h-3 w-3" />
+                      <span>{showAnswer ? '隐藏得分要点' : '核对参考要点'}</span>
                     </button>
-                  </span>
-                </div>
 
-                {(q.weakSpotTitle || q.weakSpotKey) && (
-                  <div className="mb-1.5 inline-flex max-w-full items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
-                    <Target className="h-3 w-3 shrink-0" />
-                    <span className="truncate">
-                      卡壳项 · {q.weakSpotTitle ?? q.weakSpotKey}
-                    </span>
+                    {showAnswer && (
+                      <ul className="mt-2 space-y-1 border-t border-[var(--line-hairline)] pt-2 text-[11px] text-slate-700">
+                        {q.keyPoints.map((kp, i) => (
+                          <li key={i} className="flex items-start gap-1.5">
+                            <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />
+                            <span className="min-w-0 flex-1 break-words">{kp}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
-                )}
-
-                <p className="font-medium leading-relaxed text-[var(--ink-primary)] break-words">
-                  {q.question}
-                </p>
-
-                {showHint && (
-                  <p className="mt-2 rounded bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900 break-words">
-                    提示：{q.hint}
-                  </p>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setRevealedQuizIds((prev) => {
-                      const n = new Set(prev);
-                      if (n.has(q.id)) n.delete(q.id);
-                      else n.add(q.id);
-                      return n;
-                    })
-                  }
-                  className="mt-2.5 inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline"
-                >
-                  <Eye className="h-3 w-3" />
-                  <span>{showAnswer ? '隐藏得分要点' : '核对参考要点'}</span>
-                </button>
-
-                {showAnswer && (
-                  <ul className="mt-2 space-y-1 border-t border-[var(--line-hairline)] pt-2 text-[11px] text-slate-700">
-                    {q.keyPoints.map((kp, i) => (
-                      <li key={i} className="flex items-start gap-1.5">
-                        <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />
-                        <span className="min-w-0 flex-1 break-words">{kp}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            );
-          })}
+                );
+              })
+            )}
+          </div>
         </div>
       ) : (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
