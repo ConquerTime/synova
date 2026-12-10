@@ -1,25 +1,40 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useChat } from '@ai-sdk/react';
-import { DefaultChatTransport } from 'ai';
+import { DefaultChatTransport, type UIMessage } from 'ai';
 import {
   AlertCircle,
   Brain,
   CheckCircle2,
   Eye,
   Loader2,
+  Plus,
   RefreshCw,
   Send,
   Settings,
-  Sparkles,
   Square,
   Target,
 } from 'lucide-react';
 import { useKb } from './KbProvider';
+import { AiHistoryBar, type AiHistoryItemView } from './ai/AiHistoryBar';
 import { formatClientError } from '@/lib/kb/ui-meta';
 import type { RevisionAiSnapshot } from '@/lib/kb/revision-queue/types';
 import { parseAssistantMessage, type SynovaVerdict } from '@/lib/kb/ai-verdict';
+import {
+  compareSessionsDesc,
+  countChatTurns,
+  formatSessionTimestamp,
+  resolveActiveSessionAfterDelete,
+  shouldPersistChatTurn,
+  type AiChatMessageRecord,
+  type AiChatMode,
+  type AiChatSessionRecord,
+  type AiDocSessionsMap,
+  type AiDocSessionsPayload,
+  type AiQuizQuestionRecord,
+  type AiRecallMode,
+} from '@/lib/kb/ai-session-state';
 import {
   reconcileWeakSpots,
   resolveStoredWeakSpotKeys,
@@ -27,22 +42,19 @@ import {
 } from '@/lib/kb/weak-spots';
 import type { KbDocDetail } from '@/lib/kb/types';
 
-type AiTab = 'feynman' | 'quiz' | 'interviewer';
-
-interface QuizQuestion {
-  id: string;
-  type: 'concept' | 'tradeoff' | 'scenario';
-  question: string;
-  hint: string;
-  keyPoints: string[];
-  weakSpotKey?: string;
-  weakSpotTitle?: string;
-}
+type AiTab = AiRecallMode;
+type QuizQuestion = AiQuizQuestionRecord;
 
 const QUIZ_TYPE_LABEL: Record<QuizQuestion['type'], string> = {
   concept: '概念辨析',
   tradeoff: '取舍与边界',
   scenario: '场景追问',
+};
+
+const EMPTY_DOC_SESSIONS: AiDocSessionsMap = {
+  feynman: [],
+  quiz: [],
+  interviewer: [],
 };
 
 type MessageLike = { role: string; parts: Array<{ type: string; text?: string }> };
@@ -51,7 +63,7 @@ function messageText(message: MessageLike): string {
   return message.parts
     .filter((part) => part.type === 'text' && part.text)
     .map((part) => part.text)
-    .join('\n')
+    .join('')
     .trim();
 }
 
@@ -65,6 +77,59 @@ function previousUserText(messages: MessageLike[], index: number): string {
 function shorten(text: string, max = 24): string {
   const clean = text.replace(/\s+/g, ' ').trim();
   return clean.length > max ? `${clean.slice(0, max)}…` : clean;
+}
+
+function toUiMessages(records: readonly AiChatMessageRecord[]): UIMessage[] {
+  return records.map((record) => ({
+    id: record.id,
+    role: record.role,
+    parts: [{ type: 'text' as const, text: record.text }],
+  }));
+}
+
+function toChatRecords(
+  uiMessages: readonly UIMessage[],
+  partialIds: ReadonlySet<string>,
+  markLastAssistantPartial = false
+): AiChatMessageRecord[] {
+  const out: AiChatMessageRecord[] = [];
+  for (const msg of uiMessages) {
+    if (msg.role !== 'user' && msg.role !== 'assistant') continue;
+    const text = msg.parts
+      .filter(
+        (part): part is { type: 'text'; text: string } =>
+          part.type === 'text' && typeof part.text === 'string'
+      )
+      .map((part) => part.text)
+      .join('');
+    if (!text.trim()) continue;
+    const record: AiChatMessageRecord = {
+      id: msg.id,
+      role: msg.role,
+      text,
+    };
+    if (partialIds.has(msg.id)) {
+      record.partial = true;
+    }
+    out.push(record);
+  }
+  if (markLastAssistantPartial && out.length > 0) {
+    const last = out[out.length - 1];
+    if (last.role === 'assistant') {
+      last.partial = true;
+    }
+  }
+  return out;
+}
+
+function upsertChatSession(
+  list: readonly AiChatSessionRecord[],
+  session: AiChatSessionRecord
+): AiChatSessionRecord[] {
+  const next = list.filter((item) => item.id !== session.id);
+  next.push(session);
+  next.sort(compareSessionsDesc);
+  return next;
 }
 
 export function AiRecallPanel({
@@ -93,9 +158,24 @@ export function AiRecallPanel({
     touchWeakSpots,
   } = useKb();
   const [tab, setTab] = useState<AiTab>('feynman');
-  const [draft, setDraft] = useState('');
+  const [draftByMode, setDraftByMode] = useState<Record<AiChatMode, string>>({
+    feynman: '',
+    interviewer: '',
+  });
   const [captureBusy, setCaptureBusy] = useState(false);
   const captureLockRef = useRef(false);
+
+  // Persisted sessions state
+  const [docSessions, setDocSessions] = useState<AiDocSessionsMap>(EMPTY_DOC_SESSIONS);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
+  const [sessionsError, setSessionsError] = useState('');
+  const [activeChatSessionId, setActiveChatSessionId] = useState<
+    Record<AiChatMode, string | null>
+  >({
+    feynman: null,
+    interviewer: null,
+  });
+  const [partialMessageIds, setPartialMessageIds] = useState<Set<string>>(() => new Set());
 
   // Quick Quiz state
   const [quizLoading, setQuizLoading] = useState(false);
@@ -113,21 +193,22 @@ export function AiRecallPanel({
   const [confirmPendingKey, setConfirmPendingKey] = useState<string | null>(null);
   const [confirmError, setConfirmError] = useState('');
   const quizSeqRef = useRef(0);
+  const loadSeqRef = useRef(0);
   const focusSignature = (focusWeakSpotKeys ?? []).join('|');
 
-  useEffect(() => {
-    // 切换文档或定向聚焦项时，废弃在途出题请求并清空上一篇的题目/揭示状态。
-    quizSeqRef.current += 1;
-    setFocusOverride(null);
-    setSelectedFocusKeys(null);
-    setConfirmedVerdictKeys(new Set());
-    setConfirmError('');
-    setQuizLoading(false);
-    setQuizError('');
-    setQuestions([]);
-    setRevealedQuizIds(new Set());
-    setRevealedHints(new Set());
-  }, [doc.id, focusSignature]);
+  const activeChatSessionIdRef = useRef(activeChatSessionId);
+  activeChatSessionIdRef.current = activeChatSessionId;
+
+  const partialMessageIdsRef = useRef(partialMessageIds);
+  partialMessageIdsRef.current = partialMessageIds;
+
+  const docIdRef = useRef(doc.id);
+  docIdRef.current = doc.id;
+
+  const persistedTurnFingerprintRef = useRef<Record<AiChatMode, string>>({
+    feynman: '',
+    interviewer: '',
+  });
 
   const weakSpots = corpus?.reviewState.docs[doc.id]?.weakSpots;
   const activeMatches = useMemo(
@@ -160,7 +241,25 @@ export function AiRecallPanel({
     effectiveFocusKeys
   );
 
-  // 用户手动进入/切出弱点聚焦时，也清空旧的全篇快测题，避免模式错配。
+  const focusModeRef = useRef(focusMode);
+  focusModeRef.current = focusMode;
+  const effectiveFocusKeysRef = useRef(effectiveFocusKeys);
+  effectiveFocusKeysRef.current = effectiveFocusKeys;
+
+  // 切换文档或定向聚焦项时重置聚焦/判定 UI 状态
+  useEffect(() => {
+    quizSeqRef.current += 1;
+    setFocusOverride(null);
+    setSelectedFocusKeys(null);
+    setConfirmedVerdictKeys(new Set());
+    setConfirmError('');
+    setQuizLoading(false);
+    setQuizError('');
+    setRevealedQuizIds(new Set());
+    setRevealedHints(new Set());
+  }, [doc.id, focusSignature]);
+
+  // 用户手动进入/切出弱点聚焦时，在 #63 移除前保持现有逻辑
   useEffect(() => {
     quizSeqRef.current += 1;
     setQuizLoading(false);
@@ -176,7 +275,7 @@ export function AiRecallPanel({
     Boolean(aiOverride.apiKey) ||
     Boolean(aiStatus?.providers[activeProvider]?.configured);
 
-  const chatMode: 'feynman' | 'interviewer' =
+  const chatMode: AiChatMode =
     tab === 'interviewer' ? 'interviewer' : 'feynman';
 
   const transport = useMemo(
@@ -184,17 +283,204 @@ export function AiRecallPanel({
     []
   );
 
-  const { messages, sendMessage, status, stop, error, setMessages } = useChat({
-    id: `${doc.id}-${chatMode}`,
+  const persistChatTurn = useCallback(
+    async (
+      mode: AiChatMode,
+      uiMessages: readonly UIMessage[],
+      options: { isAbort: boolean; targetDocId?: string }
+    ) => {
+      const targetDocId = options.targetDocId ?? docIdRef.current;
+      const records = toChatRecords(
+        uiMessages,
+        partialMessageIdsRef.current,
+        options.isAbort
+      );
+      if (!shouldPersistChatTurn(records)) return;
+
+      const last = records[records.length - 1];
+      const sessionId = activeChatSessionIdRef.current[mode];
+      const fingerprint = `${targetDocId}::${mode}::${sessionId ?? 'new'}::${records.length}::${last.id}::${last.text}`;
+      if (persistedTurnFingerprintRef.current[mode] === fingerprint) {
+        return;
+      }
+      persistedTurnFingerprintRef.current[mode] = fingerprint;
+
+      if (options.isAbort && last.role === 'assistant') {
+        setPartialMessageIds((prev) => {
+          const next = new Set(prev);
+          next.add(last.id);
+          return next;
+        });
+      }
+
+      try {
+        const res = await fetch('/api/ai/sessions', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            docId: targetDocId,
+            mode,
+            ...(sessionId ? { sessionId } : {}),
+            ...(focusModeRef.current && effectiveFocusKeysRef.current.length > 0
+              ? { focusWeakSpotKeys: effectiveFocusKeysRef.current }
+              : {}),
+            messages: records,
+          }),
+        });
+        if (!res.ok) {
+          persistedTurnFingerprintRef.current[mode] = '';
+          return;
+        }
+        const payload = (await res.json()) as {
+          ok?: boolean;
+          session?: AiChatSessionRecord;
+        };
+        if (!payload.ok || !payload.session) {
+          persistedTurnFingerprintRef.current[mode] = '';
+          return;
+        }
+        if (docIdRef.current !== targetDocId) return;
+        const saved = payload.session;
+        setDocSessions((prev) => ({
+          ...prev,
+          [mode]: upsertChatSession(prev[mode], saved),
+        }));
+        setActiveChatSessionId((prev) => ({
+          ...prev,
+          [mode]: saved.id,
+        }));
+        setSessionsError('');
+      } catch {
+        persistedTurnFingerprintRef.current[mode] = '';
+      }
+    },
+    []
+  );
+
+  const onChatFinishRef = useRef<
+    (
+      mode: AiChatMode,
+      event: {
+        messages: UIMessage[];
+        isAbort: boolean;
+        isError: boolean;
+      }
+    ) => void
+  >(() => {});
+
+  onChatFinishRef.current = (mode, event) => {
+    if (event.isError) return;
+    void persistChatTurn(mode, event.messages, {
+      isAbort: event.isAbort,
+      targetDocId: docIdRef.current,
+    });
+  };
+
+  const feynmanChat = useChat({
+    id: `${doc.id}-feynman`,
     transport,
+    onFinish: (event) => onChatFinishRef.current('feynman', event),
   });
 
+  const interviewerChat = useChat({
+    id: `${doc.id}-interviewer`,
+    transport,
+    onFinish: (event) => onChatFinishRef.current('interviewer', event),
+  });
+
+  const feynmanSetMessagesRef = useRef(feynmanChat.setMessages);
+  feynmanSetMessagesRef.current = feynmanChat.setMessages;
+  const interviewerSetMessagesRef = useRef(interviewerChat.setMessages);
+  interviewerSetMessagesRef.current = interviewerChat.setMessages;
+
+  // Hydrate persisted sessions whenever doc.id changes
+  useEffect(() => {
+    const seq = loadSeqRef.current + 1;
+    loadSeqRef.current = seq;
+    persistedTurnFingerprintRef.current = { feynman: '', interviewer: '' };
+    setSessionsLoading(true);
+    setSessionsError('');
+    setDocSessions(EMPTY_DOC_SESSIONS);
+    setActiveChatSessionId({ feynman: null, interviewer: null });
+    setPartialMessageIds(new Set());
+    setDraftByMode({ feynman: '', interviewer: '' });
+    feynmanSetMessagesRef.current([]);
+    interviewerSetMessagesRef.current([]);
+
+    const controller = new AbortController();
+
+    fetch(`/api/ai/sessions?docId=${encodeURIComponent(doc.id)}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(`加载历史会话失败 (${res.status})`);
+        }
+        return (await res.json()) as AiDocSessionsPayload;
+      })
+      .then((data) => {
+        if (seq !== loadSeqRef.current) return;
+        const sessions = data.sessions ?? EMPTY_DOC_SESSIONS;
+        const latestFeynman = sessions.feynman[0] ?? null;
+        const latestInterviewer = sessions.interviewer[0] ?? null;
+
+        const restoredPartials = new Set<string>();
+        for (const msg of latestFeynman?.messages ?? []) {
+          if (msg.partial) restoredPartials.add(msg.id);
+        }
+        for (const msg of latestInterviewer?.messages ?? []) {
+          if (msg.partial) restoredPartials.add(msg.id);
+        }
+
+        setDocSessions(sessions);
+        setActiveChatSessionId({
+          feynman: latestFeynman?.id ?? null,
+          interviewer: latestInterviewer?.id ?? null,
+        });
+        setPartialMessageIds(restoredPartials);
+        feynmanSetMessagesRef.current(
+          latestFeynman ? toUiMessages(latestFeynman.messages) : []
+        );
+        interviewerSetMessagesRef.current(
+          latestInterviewer ? toUiMessages(latestInterviewer.messages) : []
+        );
+        setTab(data.defaultMode ?? 'feynman');
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || seq !== loadSeqRef.current) return;
+        setSessionsError(formatClientError(err));
+        setTab('feynman');
+      })
+      .finally(() => {
+        if (seq === loadSeqRef.current) {
+          setSessionsLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [doc.id]);
+
+  const activeChat = chatMode === 'interviewer' ? interviewerChat : feynmanChat;
+  const { messages, sendMessage, status, stop, error } = activeChat;
+
+  const isFeynmanStreaming =
+    feynmanChat.status === 'submitted' || feynmanChat.status === 'streaming';
+  const isInterviewerStreaming =
+    interviewerChat.status === 'submitted' || interviewerChat.status === 'streaming';
+  const isAnyStreaming = isFeynmanStreaming || isInterviewerStreaming;
   const isStreaming = status === 'submitted' || status === 'streaming';
+  const isModeSwitchLocked = isAnyStreaming || quizLoading;
+
+  const draft = draftByMode[chatMode];
+  const setDraft = (value: string) => {
+    setDraftByMode((prev) => ({ ...prev, [chatMode]: value }));
+  };
 
   const captureRevision = async (snapshot: RevisionAiSnapshot, note: string) => {
     if (!onCaptureRevision || captureLockRef.current) return;
-    // Ref-based synchronous lock: a rapid double click cannot create two items
-    // before React commits the busy state.
     captureLockRef.current = true;
     setCaptureBusy(true);
     try {
@@ -207,8 +493,9 @@ export function AiRecallPanel({
 
   const handleSend = async (customText?: string) => {
     const text = (customText ?? draft).trim();
-    if (!text || isStreaming) return;
+    if (!text || isAnyStreaming || sessionsLoading) return;
     if (!customText) setDraft('');
+    persistedTurnFingerprintRef.current[chatMode] = '';
     await sendMessage(
       { text },
       {
@@ -225,6 +512,79 @@ export function AiRecallPanel({
     if (focusMode && effectiveFocusKeys.length > 0) {
       void touchWeakSpots(doc.id, storedFocusKeys);
     }
+  };
+
+  const handleStopChat = async () => {
+    const mode = chatMode;
+    const snapshot = [...messages];
+    const targetDocId = doc.id;
+    await stop();
+    await persistChatTurn(mode, snapshot, { isAbort: true, targetDocId });
+  };
+
+  const handleSelectChatSession = (mode: AiChatMode, sessionId: string) => {
+    if (isAnyStreaming || sessionsLoading) return;
+    const found = docSessions[mode].find((s) => s.id === sessionId);
+    if (!found) return;
+    setActiveChatSessionId((prev) => ({ ...prev, [mode]: found.id }));
+    setPartialMessageIds((prev) => {
+      const next = new Set(prev);
+      for (const msg of found.messages) {
+        if (msg.partial) next.add(msg.id);
+      }
+      return next;
+    });
+    const chat = mode === 'interviewer' ? interviewerChat : feynmanChat;
+    chat.clearError();
+    chat.setMessages(toUiMessages(found.messages));
+    persistedTurnFingerprintRef.current[mode] = '';
+  };
+
+  const handleNewChat = (mode: AiChatMode) => {
+    if (isAnyStreaming || sessionsLoading) return;
+    setActiveChatSessionId((prev) => ({ ...prev, [mode]: null }));
+    const chat = mode === 'interviewer' ? interviewerChat : feynmanChat;
+    chat.clearError();
+    chat.setMessages([]);
+    persistedTurnFingerprintRef.current[mode] = '';
+  };
+
+  const handleDeleteChatSession = async (mode: AiChatMode, sessionId: string) => {
+    if (isAnyStreaming || sessionsLoading) return;
+    const res = await fetch(`/api/ai/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) {
+      setSessionsError(`删除历史记录失败 (${res.status})`);
+      return;
+    }
+
+    const currentList = docSessions[mode];
+    const nextList = currentList.filter((s) => s.id !== sessionId);
+    const prevActive = activeChatSessionId[mode];
+    const nextActiveId = resolveActiveSessionAfterDelete(
+      currentList,
+      prevActive,
+      sessionId
+    );
+
+    setDocSessions((prev) => ({
+      ...prev,
+      [mode]: nextList,
+    }));
+    setActiveChatSessionId((prev) => ({
+      ...prev,
+      [mode]: nextActiveId,
+    }));
+
+    if (prevActive === sessionId) {
+      const chat = mode === 'interviewer' ? interviewerChat : feynmanChat;
+      chat.clearError();
+      const nextSession = nextList.find((s) => s.id === nextActiveId) ?? null;
+      chat.setMessages(nextSession ? toUiMessages(nextSession.messages) : []);
+      persistedTurnFingerprintRef.current[mode] = '';
+    }
+    setSessionsError('');
   };
 
   const handleGenerateQuiz = async () => {
@@ -317,8 +677,79 @@ export function AiRecallPanel({
     setSelectedFocusKeys(null);
   };
 
+  const modeChatSessions = docSessions[chatMode];
+  const currentChatActiveId = activeChatSessionId[chatMode];
+  const currentChatActiveIndex = modeChatSessions.findIndex(
+    (s) => s.id === currentChatActiveId
+  );
+  const currentChatSession =
+    currentChatActiveIndex >= 0 ? modeChatSessions[currentChatActiveIndex] : null;
+
+  const chatHistoryItems: AiHistoryItemView[] = useMemo(
+    () =>
+      modeChatSessions.map((session, idx) => ({
+        id: session.id,
+        title: session.title,
+        updatedLabel: formatSessionTimestamp(session.updatedAt),
+        metaLabel: `${countChatTurns(session.messages)} 轮`,
+        isLatest: idx === 0,
+        isFocused: Boolean(session.focusWeakSpotKeys?.length),
+      })),
+    [modeChatSessions]
+  );
+
+  const chatContextStrip = sessionsLoading ? (
+    <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+      正在从知识库加载历史会话…
+    </div>
+  ) : currentChatSession && currentChatActiveIndex === 0 ? (
+    <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+      最近一次 · {formatSessionTimestamp(currentChatSession.updatedAt)} ·{' '}
+      {countChatTurns(currentChatSession.messages)} 轮
+    </div>
+  ) : currentChatSession && currentChatActiveIndex > 0 ? (
+    <div className="flex items-center justify-between gap-2 rounded-md bg-[var(--bg-tint)] px-2 py-1 text-[11px] text-[var(--ink-primary)]">
+      <span className="min-w-0 truncate">
+        回看旧对话 · {formatSessionTimestamp(currentChatSession.updatedAt)}
+        （续聊将更新为最近一次）
+      </span>
+      <button
+        type="button"
+        disabled={isAnyStreaming}
+        onClick={() => {
+          const latest = modeChatSessions[0];
+          if (latest) handleSelectChatSession(chatMode, latest.id);
+        }}
+        className="shrink-0 font-semibold text-[var(--accent-primary)] hover:underline disabled:opacity-50"
+      >
+        回到最近
+      </button>
+    </div>
+  ) : modeChatSessions.length > 0 ? (
+    <div className="flex items-center justify-between gap-2 rounded-md border border-dashed border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] text-[var(--ink-secondary)]">
+      <span className="min-w-0 truncate">新对话草稿 · 首轮完成后自动保存</span>
+      <button
+        type="button"
+        disabled={isAnyStreaming}
+        onClick={() => {
+          const latest = modeChatSessions[0];
+          if (latest) handleSelectChatSession(chatMode, latest.id);
+        }}
+        className="shrink-0 font-semibold text-[var(--accent-primary)] hover:underline disabled:opacity-50"
+      >
+        回到最近
+      </button>
+    </div>
+  ) : (
+    <div className="truncate text-[11px] text-[var(--ink-secondary)]">
+      {chatMode === 'feynman'
+        ? '试着用自己的话讲一遍，AI 帮你挑漏洞'
+        : '结合 1 跳关联项目做真实面试追问'}
+    </div>
+  );
+
   const focusBar = focusMode ? (
-    <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 text-xs text-amber-900">
+    <div className="mb-3 shrink-0 rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 text-xs text-amber-900">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1 font-medium">
@@ -360,7 +791,7 @@ export function AiRecallPanel({
       <button
         type="button"
         onClick={enterFocus}
-        className="mb-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
+        className="mb-3 flex w-full shrink-0 items-center justify-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
       >
         <Target className="h-3.5 w-3.5" />
         <span>进入弱点聚焦（{activeMatches.length}）</span>
@@ -371,7 +802,7 @@ export function AiRecallPanel({
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden">
       {/* Mode Selector */}
-      <div className="mb-3 grid grid-cols-3 gap-1 rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-1 text-xs font-medium">
+      <div className="mb-3 grid shrink-0 grid-cols-3 gap-1 rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-1 text-xs font-medium">
         {(
           [
             { id: 'feynman', label: '费曼听众' },
@@ -382,8 +813,17 @@ export function AiRecallPanel({
           <button
             key={item.id}
             type="button"
-            onClick={() => setTab(item.id)}
-            className={`rounded-md py-1.5 transition ${
+            disabled={isModeSwitchLocked && tab !== item.id}
+            title={
+              isModeSwitchLocked && tab !== item.id
+                ? '正在生成中，请稍候或先停止后再切换模式'
+                : undefined
+            }
+            onClick={() => {
+              if (isModeSwitchLocked) return;
+              setTab(item.id);
+            }}
+            className={`rounded-md py-1.5 transition disabled:cursor-not-allowed disabled:opacity-50 ${
               tab === item.id
                 ? 'bg-[var(--accent-primary)] text-white'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -395,7 +835,7 @@ export function AiRecallPanel({
       </div>
 
       {aiStatusError ? (
-        <div className="mb-3 min-w-0 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800">
+        <div className="mb-3 min-w-0 shrink-0 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800">
           <div className="flex items-start justify-between gap-2">
             <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
               {aiStatusError}
@@ -412,7 +852,7 @@ export function AiRecallPanel({
         </div>
       ) : (
         !activeConfigured && (
-          <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+          <div className="mb-3 shrink-0 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
             <div className="flex items-start justify-between gap-2">
               <span className="min-w-0 flex-1 break-words">
                 尚未检测到 {activeProvider === 'anthropic' ? 'Anthropic' : 'OpenAI 兼容'} API Key。
@@ -428,6 +868,12 @@ export function AiRecallPanel({
             </div>
           </div>
         )
+      )}
+
+      {sessionsError && (
+        <div className="mb-2 shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+          {sessionsError}
+        </div>
       )}
 
       {focusBar}
@@ -560,26 +1006,44 @@ export function AiRecallPanel({
           })}
         </div>
       ) : (
-        <div className="flex min-h-[380px] min-w-0 flex-1 flex-col">
-          <div className="mb-2 flex items-center justify-between text-[11px] text-[var(--ink-secondary)]">
-            <span className="truncate">
-              {chatMode === 'feynman'
-                ? '试着用自己的话讲一遍，AI 帮你挑漏洞'
-                : '结合 1 跳关联项目做真实面试追问'}
-            </span>
-            {messages.length > 0 && (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <AiHistoryBar
+            items={chatHistoryItems}
+            activeId={currentChatActiveId}
+            loading={sessionsLoading}
+            disabled={isAnyStreaming}
+            disabledReason="流式输出期间暂不可切换会话"
+            emptyPopoverText="当前文档在此模式下暂无历史记录"
+            deleteConfirmPrompt="确认永久删除这条记录？"
+            popoverAriaLabel="本模式历史对话列表"
+            onSelect={(id) => handleSelectChatSession(chatMode, id)}
+            onDelete={(id) => handleDeleteChatSession(chatMode, id)}
+            rightSlot={
               <button
                 type="button"
-                onClick={() => setMessages([])}
-                className="shrink-0 hover:text-[var(--ink-primary)]"
+                disabled={
+                  isAnyStreaming ||
+                  sessionsLoading ||
+                  (currentChatActiveId === null && messages.length === 0)
+                }
+                onClick={() => handleNewChat(chatMode)}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--accent-primary)] transition hover:border-blue-200 hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-45"
               >
-                清空对话
+                <Plus className="h-3 w-3" />
+                <span>新对话</span>
               </button>
-            )}
-          </div>
+            }
+            contextStrip={chatContextStrip}
+          />
 
-          <div className="min-w-0 flex-1 space-y-2.5 overflow-y-auto rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-3 text-xs">
-            {messages.length === 0 ? (
+          <div className="min-h-0 min-w-0 flex-1 space-y-2.5 overflow-x-hidden overflow-y-auto rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-3 text-xs">
+            {sessionsLoading ? (
+              <div className="space-y-2.5 py-1" aria-label="正在加载历史会话">
+                <div className="ml-8 h-12 animate-pulse rounded-lg bg-[var(--bg-tint)]" />
+                <div className="mr-4 h-24 animate-pulse rounded-lg bg-[var(--bg-tint)]" />
+                <div className="mr-8 h-14 animate-pulse rounded-lg bg-[var(--bg-tint)]" />
+              </div>
+            ) : messages.length === 0 ? (
               <div className="py-8 text-center">
                 <p className="text-[var(--ink-secondary)]">
                   {focusMode && effectiveFocusKeys.length > 0
@@ -588,10 +1052,11 @@ export function AiRecallPanel({
                 </p>
                 <button
                   type="button"
+                  disabled={isAnyStreaming}
                   onClick={() =>
                     void handleGenerateStarter(chatMode, handleSend)
                   }
-                  className="mt-3 rounded-lg border border-blue-200 bg-white px-3 py-1.5 font-medium text-blue-800 hover:bg-blue-50"
+                  className="mt-3 rounded-lg border border-blue-200 bg-white px-3 py-1.5 font-medium text-blue-800 hover:bg-[var(--accent-soft)] disabled:opacity-50"
                 >
                   {chatMode === 'feynman'
                     ? '开始费曼抽测（请先听我讲）'
@@ -622,6 +1087,9 @@ export function AiRecallPanel({
                   .map((part) => (part.type === 'text' ? part.text : ''))
                   .join('');
                 const parsed = parseAssistantMessage(raw);
+                const isPartialMsg = partialMessageIds.has(m.id);
+                const isStreamingThisMsg =
+                  isStreaming && messageIndex === messages.length - 1;
                 const verdictMatch = parsed.verdict
                   ? activeMatches.find(
                       (item) =>
@@ -632,7 +1100,8 @@ export function AiRecallPanel({
                 const canConfirm =
                   parsed.verdict?.verdict === 'pass' &&
                   Boolean(verdictMatch) &&
-                  effectiveFocusKeys.includes(parsed.verdict.weakSpotKey) &&
+                  (effectiveFocusKeys.includes(verdictMatch!.currentKey) ||
+                    effectiveFocusKeys.includes(parsed.verdict.weakSpotKey)) &&
                   !confirmedVerdictKeys.has(parsed.verdict.weakSpotKey) &&
                   !isStreaming;
                 const showMissing =
@@ -643,10 +1112,19 @@ export function AiRecallPanel({
                 return (
                   <div
                     key={m.id}
-                    className="mr-2 min-w-0 rounded-lg border border-[var(--line-hairline)] bg-white px-3 py-2 leading-relaxed text-[var(--ink-primary)] break-words [overflow-wrap:anywhere]"
+                    className="mr-2 min-w-0 rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-3 py-2 leading-relaxed text-[var(--ink-primary)] break-words [overflow-wrap:anywhere]"
                   >
-                    <div className="mb-0.5 text-[10px] opacity-70">
-                      {chatMode === 'feynman' ? '费曼听众' : 'AI 面试官'}
+                    <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px] text-[var(--ink-secondary)]">
+                      <span>{chatMode === 'feynman' ? '费曼听众' : 'AI 面试官'}</span>
+                      {isStreamingThisMsg ? (
+                        <span className="font-medium text-[var(--accent-primary)]">
+                          流式生成中…
+                        </span>
+                      ) : isPartialMsg ? (
+                        <span className="rounded border border-amber-200 bg-amber-50 px-1 text-[10px] font-medium text-amber-800">
+                          已中断并保留
+                        </span>
+                      ) : null}
                     </div>
                     <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                       {parsed.text}
@@ -686,12 +1164,10 @@ export function AiRecallPanel({
                       </details>
                     )}
 
-                    {onCaptureRevision ? (
+                    {onCaptureRevision && !isStreamingThisMsg ? (
                       <button
                         type="button"
                         onClick={() => {
-                          // Use parsed visible text so hidden SYNOVA_VERDICT
-                          // protocol markers never enter the revision snapshot.
                           const answer = parsed.text;
                           const question = previousUserText(
                             messages as unknown as MessageLike[],
@@ -715,13 +1191,13 @@ export function AiRecallPanel({
           </div>
 
           {confirmError && (
-            <div className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700">
+            <div className="mt-2 shrink-0 rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700">
               {confirmError}
             </div>
           )}
 
           {error && (
-            <div className="mt-2 flex max-h-36 min-w-0 items-start gap-1.5 overflow-y-auto rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">
+            <div className="mt-2 flex max-h-36 min-w-0 shrink-0 items-start gap-1.5 overflow-y-auto rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
                 {formatClientError(error)}
@@ -734,11 +1210,12 @@ export function AiRecallPanel({
               e.preventDefault();
               void handleSend();
             }}
-            className="mt-2.5 flex gap-1.5"
+            className="mt-2.5 flex shrink-0 gap-1.5"
           >
             <textarea
               rows={2}
               value={draft}
+              disabled={isStreaming || sessionsLoading}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
@@ -751,22 +1228,23 @@ export function AiRecallPanel({
                   ? '先口述当前卡壳项的核心机制与边界（Enter 发送，Shift+Enter 换行）…'
                   : '输入你的复述或回答（Enter 发送，Shift+Enter 换行）…'
               }
-              className="min-w-0 flex-1 resize-none rounded-lg border border-[var(--line-hairline)] bg-white px-2.5 py-2 text-xs text-[var(--ink-primary)] focus:border-blue-600 focus:outline-none"
+              className="min-w-0 flex-1 resize-none rounded-lg border border-[var(--line-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none disabled:opacity-60"
             />
             {isStreaming ? (
               <button
                 type="button"
-                onClick={() => void stop()}
-                className="inline-flex items-center justify-center rounded-lg border border-red-200 bg-red-50 px-3 text-red-700 hover:bg-red-100"
-                title="停止生成"
+                onClick={() => void handleStopChat()}
+                className="inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-medium text-red-700 hover:bg-red-100"
+                title="停止生成并保留已输出正文"
               >
                 <Square className="h-3.5 w-3.5" />
+                <span>停止</span>
               </button>
             ) : (
               <button
                 type="submit"
-                disabled={!draft.trim()}
-                className="inline-flex items-center justify-center rounded-lg bg-[var(--accent-primary)] px-3 text-white hover:bg-blue-800 disabled:opacity-45"
+                disabled={!draft.trim() || sessionsLoading || isAnyStreaming}
+                className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-3 text-white hover:bg-blue-800 disabled:opacity-45"
                 title="发送"
               >
                 <Send className="h-3.5 w-3.5" />
@@ -780,7 +1258,7 @@ export function AiRecallPanel({
 }
 
 function handleGenerateStarter(
-  mode: 'feynman' | 'interviewer',
+  mode: AiChatMode,
   send: (text: string) => Promise<void>
 ) {
   return send(
