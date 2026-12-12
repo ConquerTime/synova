@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { MatchedWeakSpot } from './weak-spots';
 
 /**
  * Relay 安全的末尾判定协议：
@@ -78,6 +79,44 @@ export function parseAssistantMessage(raw: string): ParsedAssistantMessage {
     text: text.replace(/[ \t]+\n/g, '\n').trimEnd(),
     verdict,
   };
+}
+
+export interface VerdictBubbleInput {
+  /** parseAssistantMessage 解析出的最后一条合法判定；缺失为 null。 */
+  verdict: SynovaVerdict | null;
+  /** findMatchedWeakSpot 按判定 key 对账到的活跃弱点；未命中为 null。 */
+  match: MatchedWeakSpot | null;
+  /** 当前有效聚焦 key 集合。 */
+  focusKeys: readonly string[];
+  /** 本会话已确认消红的判定 key 集合。 */
+  confirmedKeys: ReadonlySet<string>;
+  isStreaming: boolean;
+}
+
+export interface VerdictBubbleState {
+  /** 「确认消红」按钮可用：pass + 命中聚焦弱点 + 未确认过 + 非流式。 */
+  canConfirm: boolean;
+  /** 展示缺失要点折叠条：非 pass 判定且非流式。 */
+  showMissing: boolean;
+}
+
+/**
+ * 助手气泡的判定呈现规则。聚焦归属同时接受当前结构 key（match.currentKey）
+ * 与判定携带的存储 key，容忍改名回退后的漂移。
+ */
+export function resolveVerdictBubbleState(input: VerdictBubbleInput): VerdictBubbleState {
+  const { verdict, match, focusKeys, confirmedKeys, isStreaming } = input;
+  const canConfirm =
+    verdict !== null &&
+    verdict.verdict === 'pass' &&
+    match !== null &&
+    (focusKeys.includes(match.currentKey) ||
+      focusKeys.includes(verdict.weakSpotKey)) &&
+    !confirmedKeys.has(verdict.weakSpotKey) &&
+    !isStreaming;
+  const showMissing =
+    verdict !== null && verdict.verdict !== 'pass' && !isStreaming;
+  return { canConfirm, showMissing };
 }
 
 /** 供提示词与路由复用的协议指令（仅在弱点聚焦模式注入）。 */

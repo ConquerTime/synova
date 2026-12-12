@@ -22,7 +22,7 @@ import { ChatMarkdown } from './ai/ChatMarkdown';
 import { ReadingLightboxProvider } from './doc/ReadingLightbox';
 import { formatClientError } from '@/lib/kb/ui-meta';
 import type { RevisionAiSnapshot } from '@/lib/kb/revision-queue/types';
-import { parseAssistantMessage, type SynovaVerdict } from '@/lib/kb/ai-verdict';
+import { parseAssistantMessage, resolveVerdictBubbleState, type SynovaVerdict } from '@/lib/kb/ai-verdict';
 import {
   buildQuizGenerateLabel,
   collectQuizDedupMemory,
@@ -46,8 +46,9 @@ import {
   type AiRecallMode,
 } from '@/lib/kb/ai-session-state';
 import {
+  findMatchedWeakSpot,
   reconcileWeakSpots,
-  resolveStoredWeakSpotKeys,
+  resolveWeakSpotFocus,
   type MatchedWeakSpot,
 } from '@/lib/kb/weak-spots';
 import type { KbDocDetail } from '@/lib/kb/types';
@@ -240,25 +241,15 @@ export function AiRecallPanel({
     [doc.headingGroups, doc.mermaidBlocks, weakSpots]
   );
 
-  const autoFocusKeys = activeMatches.map((match) => match.currentKey);
-  const providedFocusKeys = (focusWeakSpotKeys ?? []).filter(Boolean);
-  const validFocusKeys = new Set([
-    ...doc.headingGroups.map((group) => group.key),
-    ...doc.mermaidBlocks.map((block) => block.weakSpotKey),
-  ]);
-  const defaultFocusKeys = (
-    providedFocusKeys.length > 0 ? providedFocusKeys : autoFocusKeys
-  ).filter((key) => validFocusKeys.has(key));
-  const effectiveFocusKeys = (selectedFocusKeys ?? defaultFocusKeys).filter(
-    (key) => validFocusKeys.has(key)
-  );
-  const focusMode =
-    focusOverride ??
-    (providedFocusKeys.length > 0 || activeMatches.length > 0);
-  const storedFocusKeys = resolveStoredWeakSpotKeys(
-    activeMatches,
-    effectiveFocusKeys
-  );
+  const focus = resolveWeakSpotFocus({
+    headingGroups: doc.headingGroups,
+    mermaidBlocks: doc.mermaidBlocks,
+    matches: activeMatches,
+    providedKeys: focusWeakSpotKeys,
+    override: focusOverride,
+    selected: selectedFocusKeys,
+  });
+  const { focusMode, effectiveFocusKeys, storedFocusKeys } = focus;
 
   // 切换文档或定向聚焦项时重置聚焦/判定 UI 状态（切换弱点聚焦不清空当前显示的 3 题）
   useEffect(() => {
@@ -545,10 +536,7 @@ export function AiRecallPanel({
     const text = (customText ?? draft).trim();
     if (!text || isAnyStreaming || sessionsLoading) return;
     if (!customText) setDraft('');
-    const requestFocusKeys =
-      focusMode && effectiveFocusKeys.length > 0
-        ? [...effectiveFocusKeys]
-        : undefined;
+    const requestFocusKeys = focus.requestFocusKeys;
     persistedTurnFingerprintRef.current[chatMode] = '';
     activeStreamMetaRef.current[chatMode] = {
       docId: doc.id,
@@ -683,8 +671,8 @@ export function AiRecallPanel({
         body: JSON.stringify({
           docId: doc.id,
           providerConfig: aiOverride,
-          ...(focusMode && effectiveFocusKeys.length > 0
-            ? { focusWeakSpotKeys: effectiveFocusKeys }
+          ...(focus.requestFocusKeys
+            ? { focusWeakSpotKeys: focus.requestFocusKeys }
             : {}),
         }),
       });
@@ -770,12 +758,8 @@ export function AiRecallPanel({
     }
   };
 
-  const focusTitleFor = (key: string): string => {
-    const match = activeMatches.find(
-      (item) => item.currentKey === key || item.key === key
-    );
-    return match?.title ?? key;
-  };
+  const focusTitleFor = (key: string): string =>
+    findMatchedWeakSpot(activeMatches, key)?.title ?? key;
 
   const handleConfirmVerdict = async (
     verdict: SynovaVerdict,
@@ -972,7 +956,7 @@ export function AiRecallPanel({
     </div>
   );
 
-  const quizHasFocus = focusMode && effectiveFocusKeys.length > 0;
+  const quizHasFocus = focus.requestFocusKeys !== undefined;
   const quizGenerateLabel = buildQuizGenerateLabel({
     loading: quizLoading,
     focusMode: quizHasFocus,
@@ -1315,7 +1299,7 @@ export function AiRecallPanel({
             ) : messages.length === 0 ? (
               <div className="py-8 text-center">
                 <p className="text-[var(--ink-secondary)]">
-                  {focusMode && effectiveFocusKeys.length > 0
+                  {focus.requestFocusKeys
                     ? `已自动注入《${doc.title}》与 ${effectiveFocusKeys.length} 个聚焦卡壳点上下文。`
                     : `已自动注入《${doc.title}》及 1 跳关联节点上下文。`}
                 </p>
@@ -1365,23 +1349,15 @@ export function AiRecallPanel({
                 const isStreamingThisMsg =
                   isStreaming && messageIndex === messages.length - 1;
                 const verdictMatch = parsed.verdict
-                  ? activeMatches.find(
-                      (item) =>
-                        item.currentKey === parsed.verdict!.weakSpotKey ||
-                        item.key === parsed.verdict!.weakSpotKey
-                    )
-                  : undefined;
-                const canConfirm =
-                  parsed.verdict?.verdict === 'pass' &&
-                  Boolean(verdictMatch) &&
-                  (effectiveFocusKeys.includes(verdictMatch!.currentKey) ||
-                    effectiveFocusKeys.includes(parsed.verdict.weakSpotKey)) &&
-                  !confirmedVerdictKeys.has(parsed.verdict.weakSpotKey) &&
-                  !isStreaming;
-                const showMissing =
-                  parsed.verdict &&
-                  parsed.verdict.verdict !== 'pass' &&
-                  !isStreaming;
+                  ? findMatchedWeakSpot(activeMatches, parsed.verdict.weakSpotKey)
+                  : null;
+                const { canConfirm, showMissing } = resolveVerdictBubbleState({
+                  verdict: parsed.verdict,
+                  match: verdictMatch,
+                  focusKeys: effectiveFocusKeys,
+                  confirmedKeys: confirmedVerdictKeys,
+                  isStreaming,
+                });
 
                 return (
                   <div
