@@ -3,8 +3,11 @@ import test from 'node:test';
 import {
   buildVerdictProtocolInstruction,
   parseAssistantMessage,
+  resolveVerdictBubbleState,
   SYNOVA_VERDICT_MARKER,
+  type SynovaVerdict,
 } from '../src/lib/kb/ai-verdict';
+import type { MatchedWeakSpot } from '../src/lib/kb/weak-spots';
 import {
   buildRecallSystemPrompt,
   collectFocusSpotContext,
@@ -160,4 +163,134 @@ test('buildRecallSystemPrompt injects focus context and verdict protocol only in
   assert.ok(quiz.includes('weakSpotKey'));
   assert.ok(quiz.includes('weakSpotTitle'));
   assert.equal(quiz.includes(SYNOVA_VERDICT_MARKER), false);
+});
+
+// 改名回退后的对账结果：存储 key 与当前结构 key 不同。
+const DRIFTED_MATCH: MatchedWeakSpot = {
+  key: 'h2:旧架构',
+  currentKey: 'h2:架构',
+  kind: 'h2',
+  anchorId: '架构',
+  title: '架构',
+  titleSnapshot: '旧架构',
+  stuckCount: 1,
+  markedAt: '2026-12-01T00:00:00.000Z',
+};
+
+function verdictOf(overrides: Partial<SynovaVerdict>): SynovaVerdict {
+  return {
+    verdict: 'pass',
+    weakSpotKey: 'h2:架构',
+    reason: '覆盖核心机制',
+    missingPoints: [],
+    ...overrides,
+  };
+}
+
+const BUBBLE_BASE = {
+  verdict: verdictOf({}),
+  match: DRIFTED_MATCH,
+  focusKeys: ['h2:架构'],
+  confirmedKeys: new Set<string>(),
+  isStreaming: false,
+};
+
+test('resolveVerdictBubbleState allows confirmation only when all five conditions hold', () => {
+  assert.deepEqual(resolveVerdictBubbleState(BUBBLE_BASE), {
+    canConfirm: true,
+    showMissing: false,
+  });
+
+  // 聚焦归属同时接受当前结构 key 与判定携带的存储 key。
+  assert.equal(
+    resolveVerdictBubbleState({
+      ...BUBBLE_BASE,
+      verdict: verdictOf({ weakSpotKey: 'h2:旧架构' }),
+      focusKeys: ['h2:旧架构'],
+    }).canConfirm,
+    true
+  );
+  assert.equal(
+    resolveVerdictBubbleState({
+      ...BUBBLE_BASE,
+      verdict: verdictOf({ weakSpotKey: 'h2:旧架构' }),
+      focusKeys: ['h2:架构'],
+    }).canConfirm,
+    true
+  );
+});
+
+test('resolveVerdictBubbleState rejects confirmation when any single condition fails', () => {
+  // 无判定 / 非 pass 判定
+  assert.equal(
+    resolveVerdictBubbleState({ ...BUBBLE_BASE, verdict: null }).canConfirm,
+    false
+  );
+  assert.equal(
+    resolveVerdictBubbleState({
+      ...BUBBLE_BASE,
+      verdict: verdictOf({ verdict: 'partial' }),
+    }).canConfirm,
+    false
+  );
+  // 判定 key 未对账到活跃弱点
+  assert.equal(
+    resolveVerdictBubbleState({ ...BUBBLE_BASE, match: null }).canConfirm,
+    false
+  );
+  // 判定 key 不在当前聚焦集合
+  assert.equal(
+    resolveVerdictBubbleState({ ...BUBBLE_BASE, focusKeys: [] }).canConfirm,
+    false
+  );
+  assert.equal(
+    resolveVerdictBubbleState({
+      ...BUBBLE_BASE,
+      focusKeys: ['h2:其他'],
+    }).canConfirm,
+    false
+  );
+  // 已确认过同一判定 key
+  assert.equal(
+    resolveVerdictBubbleState({
+      ...BUBBLE_BASE,
+      confirmedKeys: new Set(['h2:架构']),
+    }).canConfirm,
+    false
+  );
+  // 流式期间禁止确认
+  assert.equal(
+    resolveVerdictBubbleState({ ...BUBBLE_BASE, isStreaming: true }).canConfirm,
+    false
+  );
+});
+
+test('resolveVerdictBubbleState shows missing points only for non-pass verdicts outside streaming', () => {
+  assert.equal(
+    resolveVerdictBubbleState({
+      ...BUBBLE_BASE,
+      verdict: verdictOf({ verdict: 'partial', missingPoints: ['超时边界'] }),
+    }).showMissing,
+    true
+  );
+  assert.equal(
+    resolveVerdictBubbleState({
+      ...BUBBLE_BASE,
+      verdict: verdictOf({ verdict: 'fail' }),
+    }).showMissing,
+    true
+  );
+  assert.equal(resolveVerdictBubbleState(BUBBLE_BASE).showMissing, false);
+  assert.equal(
+    resolveVerdictBubbleState({ ...BUBBLE_BASE, verdict: null }).showMissing,
+    false
+  );
+  assert.equal(
+    resolveVerdictBubbleState({
+      ...BUBBLE_BASE,
+      verdict: verdictOf({ verdict: 'fail' }),
+      isStreaming: true,
+    }).showMissing,
+    false
+  );
 });

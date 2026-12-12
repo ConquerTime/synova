@@ -12,9 +12,11 @@ import {
 import { ReviewStore } from '../src/lib/kb/review-store';
 import {
   buildWeakSpotSummary,
+  findMatchedWeakSpot,
   hasActiveWeakSpots,
   reconcileWeakSpots,
   resolveStoredWeakSpotKeys,
+  resolveWeakSpotFocus,
 } from '../src/lib/kb/weak-spots';
 import { KbIndexManager } from '../src/lib/kb/index-manager';
 import { makeTempKb, removeTempKb } from './helpers/kb-fixtures';
@@ -844,4 +846,156 @@ domain: demo
   } finally {
     removeTempKb(kbRoot);
   }
+});
+
+test('findMatchedWeakSpot matches by current or stored key and rejects unknown keys', () => {
+  const doc = parseMarkdownDoc(
+    '/tmp/kb/wiki/demo/groups.md',
+    '/tmp/kb',
+    GROUP_DOC,
+    1733000000000
+  );
+  const renamed = weakSpot({
+    key: 'h2:旧标题',
+    kind: 'h2',
+    titleSnapshot: '有正文',
+    anchorId: '旧标题',
+  });
+  const { matched } = reconcileWeakSpots(doc.headingGroups, doc.mermaidBlocks, {
+    [renamed.key]: renamed,
+  });
+
+  // 回退匹配后 currentKey 与存储 key 不同，两个方向都必须命中同一记录。
+  const byCurrent = findMatchedWeakSpot(matched, 'h2:有正文');
+  assert.equal(byCurrent?.key, 'h2:旧标题');
+  const byStored = findMatchedWeakSpot(matched, 'h2:旧标题');
+  assert.equal(byStored?.currentKey, 'h2:有正文');
+
+  assert.equal(findMatchedWeakSpot(matched, 'h2:不存在'), null);
+  assert.equal(findMatchedWeakSpot(matched, ''), null);
+  assert.equal(findMatchedWeakSpot([], 'h2:有正文'), null);
+});
+
+test('resolveWeakSpotFocus derives auto focus from matched spots and maps stored keys', () => {
+  const doc = parseMarkdownDoc(
+    '/tmp/kb/wiki/demo/groups.md',
+    '/tmp/kb',
+    GROUP_DOC,
+    1733000000000
+  );
+  const renamed = weakSpot({
+    key: 'h2:旧标题',
+    kind: 'h2',
+    titleSnapshot: '有正文',
+    anchorId: '旧标题',
+  });
+  const { matched } = reconcileWeakSpots(doc.headingGroups, doc.mermaidBlocks, {
+    [renamed.key]: renamed,
+  });
+
+  const focus = resolveWeakSpotFocus({
+    headingGroups: doc.headingGroups,
+    mermaidBlocks: doc.mermaidBlocks,
+    matches: matched,
+    override: null,
+    selected: null,
+  });
+  assert.equal(focus.focusMode, true);
+  assert.deepEqual(focus.effectiveFocusKeys, ['h2:有正文']);
+  assert.deepEqual(focus.storedFocusKeys, ['h2:旧标题']);
+  assert.deepEqual(focus.requestFocusKeys, ['h2:有正文']);
+});
+
+test('resolveWeakSpotFocus prefers provided keys, filters invalid ones, and honors override/selected', () => {
+  const doc = parseMarkdownDoc(
+    '/tmp/kb/wiki/demo/groups.md',
+    '/tmp/kb',
+    GROUP_DOC,
+    1733000000000
+  );
+  const spot = weakSpot({ key: 'h2:同名', kind: 'h2', titleSnapshot: '同名' });
+  const { matched } = reconcileWeakSpots(doc.headingGroups, doc.mermaidBlocks, {
+    [spot.key]: spot,
+  });
+  const base = {
+    headingGroups: doc.headingGroups,
+    mermaidBlocks: doc.mermaidBlocks,
+    matches: matched,
+  };
+
+  // provided 优先于自动聚焦；空串与不存在的 key 被拒绝。
+  const provided = resolveWeakSpotFocus({
+    ...base,
+    providedKeys: ['', 'h2:不存在', 'h2:有正文'],
+    override: null,
+    selected: null,
+  });
+  assert.equal(provided.focusMode, true);
+  assert.deepEqual(provided.effectiveFocusKeys, ['h2:有正文']);
+  assert.deepEqual(provided.requestFocusKeys, ['h2:有正文']);
+
+  // 全部 provided key 失效：仍进入聚焦态（提示按全篇抽测），但请求不带 key。
+  const allInvalid = resolveWeakSpotFocus({
+    ...base,
+    matches: [],
+    providedKeys: ['h2:不存在'],
+    override: null,
+    selected: null,
+  });
+  assert.equal(allInvalid.focusMode, true);
+  assert.deepEqual(allInvalid.effectiveFocusKeys, []);
+  assert.equal(allInvalid.requestFocusKeys, undefined);
+
+  // selected 子集同样过滤失效 key。
+  const selected = resolveWeakSpotFocus({
+    ...base,
+    override: true,
+    selected: ['h2:有正文', 'h2:不存在'],
+  });
+  assert.deepEqual(selected.effectiveFocusKeys, ['h2:有正文']);
+
+  // override=false 强制退出聚焦：有效集合仍在，但请求不带 key。
+  const exited = resolveWeakSpotFocus({
+    ...base,
+    override: false,
+    selected: null,
+  });
+  assert.equal(exited.focusMode, false);
+  assert.deepEqual(exited.effectiveFocusKeys, ['h2:同名']);
+  assert.equal(exited.requestFocusKeys, undefined);
+
+  // override=true 且无任何弱点：聚焦态为空集合。
+  const forcedEmpty = resolveWeakSpotFocus({
+    ...base,
+    matches: [],
+    override: true,
+    selected: null,
+  });
+  assert.equal(forcedEmpty.focusMode, true);
+  assert.deepEqual(forcedEmpty.effectiveFocusKeys, []);
+  assert.equal(forcedEmpty.requestFocusKeys, undefined);
+
+  // 无 provided、无弱点、无 override：不进入聚焦。
+  const plain = resolveWeakSpotFocus({
+    ...base,
+    matches: [],
+    override: null,
+    selected: null,
+  });
+  assert.equal(plain.focusMode, false);
+  assert.deepEqual(plain.effectiveFocusKeys, []);
+  assert.deepEqual(plain.storedFocusKeys, []);
+  assert.equal(plain.requestFocusKeys, undefined);
+
+  // Mermaid 图块 key 同样是合法聚焦目标。
+  const mermaidKey = doc.mermaidBlocks[0].weakSpotKey;
+  const mermaidFocus = resolveWeakSpotFocus({
+    ...base,
+    matches: [],
+    providedKeys: [mermaidKey],
+    override: null,
+    selected: null,
+  });
+  assert.deepEqual(mermaidFocus.effectiveFocusKeys, [mermaidKey]);
+  assert.deepEqual(mermaidFocus.requestFocusKeys, [mermaidKey]);
 });

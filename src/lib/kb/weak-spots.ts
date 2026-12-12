@@ -301,6 +301,71 @@ export function reconcilePalaceWeakSpots(
   return { matched, drifted };
 }
 
+/**
+ * 按 UI key 查找对账后的弱点：优先当前文档结构 key（currentKey），
+ * 也接受存储 key（回退匹配后二者可能不同）。未命中返回 null。
+ */
+export function findMatchedWeakSpot(
+  matches: readonly MatchedWeakSpot[],
+  key: string
+): MatchedWeakSpot | null {
+  return (
+    matches.find((item) => item.currentKey === key || item.key === key) ?? null
+  );
+}
+
+export interface WeakSpotFocusInput {
+  headingGroups: HeadingGroup[];
+  mermaidBlocks: MermaidBlock[];
+  /** reconcileWeakSpots 对账出的活跃弱点。 */
+  matches: MatchedWeakSpot[];
+  /** 外部定向聚焦 key（如 /review 抽屉传入）；优先于自动聚焦。 */
+  providedKeys?: string[];
+  /** 用户手动进入/退出聚焦的覆盖值；null 表示按默认规则。 */
+  override: boolean | null;
+  /** 用户在聚焦态下勾选的 key 子集；null 表示用默认集合。 */
+  selected: string[] | null;
+}
+
+export interface WeakSpotFocusState {
+  focusMode: boolean;
+  /** 过滤掉不在当前文档结构中的 key 后的有效聚焦集合。 */
+  effectiveFocusKeys: string[];
+  /** 映射回存储 key 的聚焦集合，touch/resolve 等写操作必须使用它。 */
+  storedFocusKeys: string[];
+  /** 本次请求应携带的聚焦 key；非聚焦或无有效 key 时为 undefined。 */
+  requestFocusKeys: string[] | undefined;
+}
+
+/**
+ * 弱点聚焦态推导：provided 优先于自动聚焦，override 优先于默认开关，
+ * 所有 key 必须存在于当前文档结构（H2 分组或 Mermaid 图块）才有效。
+ */
+export function resolveWeakSpotFocus(input: WeakSpotFocusInput): WeakSpotFocusState {
+  const { headingGroups, mermaidBlocks, matches, providedKeys, override, selected } = input;
+  const providedFocusKeys = (providedKeys ?? []).filter(Boolean);
+  const validFocusKeys = new Set([
+    ...headingGroups.map((group) => group.key),
+    ...mermaidBlocks.map((block) => block.weakSpotKey),
+  ]);
+  const autoFocusKeys = matches.map((match) => match.currentKey);
+  const defaultFocusKeys = (
+    providedFocusKeys.length > 0 ? providedFocusKeys : autoFocusKeys
+  ).filter((key) => validFocusKeys.has(key));
+  const effectiveFocusKeys = (selected ?? defaultFocusKeys).filter((key) =>
+    validFocusKeys.has(key)
+  );
+  const focusMode =
+    override ?? (providedFocusKeys.length > 0 || matches.length > 0);
+  return {
+    focusMode,
+    effectiveFocusKeys,
+    storedFocusKeys: resolveStoredWeakSpotKeys(matches, effectiveFocusKeys),
+    requestFocusKeys:
+      focusMode && effectiveFocusKeys.length > 0 ? effectiveFocusKeys : undefined,
+  };
+}
+
 export function hasActiveWeakSpots(weakSpots: WeakSpotMap): boolean {
   if (!weakSpots) return false;
   return Object.values(weakSpots).some((record) => record.status === 'active');
